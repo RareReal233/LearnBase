@@ -44,7 +44,7 @@ export default function DocumentsPage() {
         </span>
       </div>
 
-      <div className="mt-6">
+      <div id="upload" className="mt-6 scroll-mt-6">
         <UploadForm />
       </div>
 
@@ -59,6 +59,12 @@ export default function DocumentsPage() {
             <p className="mt-1 text-body app-subtle">
               上传一个 PDF、Markdown、TXT、DOCX 或 PPTX 文件，即可在列表中看到它。
             </p>
+            <a
+              href="#upload"
+              className="mt-4 inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            >
+              导入资料
+            </a>
           </div>
         ) : (
           <div className="app-card mt-3 overflow-x-auto">

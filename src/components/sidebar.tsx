@@ -1,0 +1,125 @@
+'use client';
+
+import Link from 'next/link';
+import { usePathname } from 'next/navigation';
+import type { ReactNode } from 'react';
+
+type NavItem = {
+  href: string;
+  label: string;
+  icon: ReactNode;
+};
+
+const ICON_PROPS = {
+  width: 20,
+  height: 20,
+  viewBox: '0 0 24 24',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.8,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true,
+};
+
+const NAV_ITEMS: NavItem[] = [
+  {
+    href: '/documents',
+    label: '资料库',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <rect x="3" y="4" width="18" height="16" rx="2" />
+        <path d="M3 9h18" />
+        <path d="M8 4v5" />
+      </svg>
+    ),
+  },
+  {
+    href: '/quiz',
+    label: '刷题',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <path d="m9 11 3 3L22 4" />
+        <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+      </svg>
+    ),
+  },
+  {
+    href: '/review',
+    label: '错题本',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <path d="M12 3 2 21h20L12 3z" />
+        <path d="M12 9v5" />
+        <path d="M12 17h.01" />
+      </svg>
+    ),
+  },
+  {
+    href: '/knowledge',
+    label: '知识库',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <path d="M12 2a7 7 0 0 0-4 12.7V17h8v-2.3A7 7 0 0 0 12 2z" />
+        <path d="M9 18h6" />
+        <path d="M10 22h4" />
+      </svg>
+    ),
+  },
+  {
+    href: '/settings',
+    label: '设置',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <path d="M4 6h16M4 12h16M4 18h16" />
+        <circle cx="9" cy="6" r="2" />
+        <circle cx="15" cy="12" r="2" />
+        <circle cx="7" cy="18" r="2" />
+      </svg>
+    ),
+  },
+];
+
+export function Sidebar() {
+  const pathname = usePathname();
+
+  return (
+    <aside
+      className="fixed inset-y-0 left-0 z-30 flex w-16 flex-col border-r border-line bg-surface md:w-60"
+      aria-label="侧边导航"
+    >
+      <Link
+        href="/documents"
+        className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand md:px-5"
+      >
+        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand text-meta font-bold text-brand-contrast">
+          LB
+        </span>
+        <span className="hidden text-title font-semibold tracking-tight text-ink md:inline">LearnBase</span>
+      </Link>
+
+      <nav className="flex flex-1 flex-col gap-1 p-2 md:p-3">
+        {NAV_ITEMS.map((item) => {
+          const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+
+          return (
+            <Link
+              key={item.href}
+              href={item.href}
+              title={item.label}
+              aria-current={active ? 'page' : undefined}
+              className={`flex items-center gap-3 rounded-control px-3 py-2.5 text-body transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${
+                active ? 'bg-brand text-brand-contrast' : 'text-muted hover:bg-canvas hover:text-ink'
+              }`}
+            >
+              <span className="shrink-0">{item.icon}</span>
+              <span className="hidden md:inline">{item.label}</span>
+            </Link>
+          );
+        })}
+      </nav>
+
+      <p className="hidden px-4 py-4 text-meta app-subtle md:block">本地学习工作台</p>
+    </aside>
+  );
+}

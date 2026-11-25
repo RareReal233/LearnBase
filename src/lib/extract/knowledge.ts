@@ -153,3 +153,31 @@ export function deleteKnowledgePoints(ids: number[]): number {
     .run(...ids);
   return info.changes;
 }
+
+export type KnowledgePointListItem = {
+  id: number;
+  documentId: number;
+  filename: string;
+  title: string;
+  content: string;
+  location: string;
+  status: string;
+};
+
+/** 知识库页：全库知识点（带文档名），按文档分组展示。 */
+export function listAllKnowledgePoints(): KnowledgePointListItem[] {
+  return getDb()
+    .prepare(
+      `SELECT k.id,
+              k.document_id AS documentId,
+              d.filename,
+              k.title,
+              k.content,
+              k.location,
+              k.status
+         FROM knowledge_points k
+         JOIN documents d ON d.id = k.document_id
+        ORDER BY k.document_id DESC, k.ordinal ASC`,
+    )
+    .all() as KnowledgePointListItem[];
+}

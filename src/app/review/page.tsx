@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { listWrongAnswers } from '@/lib/practice/repository';
-import { WrongAnswerList } from './wrong-answer-list';
+import { ReviewList } from './review-list';
 
 export const dynamic = 'force-dynamic';
 
@@ -9,7 +9,7 @@ export const metadata: Metadata = {
   title: '错题本',
 };
 
-export default function WrongAnswersPage() {
+export default function ReviewPage() {
   const items = listWrongAnswers();
 
   return (
@@ -33,7 +33,7 @@ export default function WrongAnswersPage() {
           </Link>
         </div>
       ) : (
-        <WrongAnswerList items={items} />
+        <ReviewList items={items} />
       )}
     </main>
   );

@@ -26,7 +26,7 @@ type Props = {
   items: WrongItem[];
 };
 
-export function WrongAnswerList({ items }: Props) {
+export function ReviewList({ items }: Props) {
   const router = useRouter();
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
