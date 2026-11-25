@@ -29,6 +29,40 @@ CREATE TABLE IF NOT EXISTS settings (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS knowledge_points (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  ordinal     INTEGER NOT NULL,
+  title       TEXT    NOT NULL,
+  content     TEXT    NOT NULL,
+  location    TEXT    NOT NULL,
+  status      TEXT    NOT NULL DEFAULT 'draft',
+  created_at  TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_knowledge_points_document
+  ON knowledge_points (document_id, ordinal);
+
+CREATE TABLE IF NOT EXISTS questions (
+  id                  INTEGER PRIMARY KEY AUTOINCREMENT,
+  document_id         INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  knowledge_point_id  INTEGER REFERENCES knowledge_points(id) ON DELETE SET NULL,
+  type                TEXT    NOT NULL,
+  stem                TEXT    NOT NULL,
+  options             TEXT,
+  answer              TEXT    NOT NULL,
+  explanation         TEXT,
+  location            TEXT    NOT NULL,
+  status              TEXT    NOT NULL DEFAULT 'draft',
+  created_at          TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_questions_document
+  ON questions (document_id, id);
+
+CREATE INDEX IF NOT EXISTS idx_questions_knowledge_point
+  ON questions (knowledge_point_id);
 `;
 
 type SqliteDb = Database.Database;

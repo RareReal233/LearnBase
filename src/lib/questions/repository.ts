@@ -1,0 +1,117 @@
+import { getDb } from '../db';
+import type { QuestionAnswer, QuestionDraft, QuestionView } from './types';
+
+type QuestionDbRow = {
+  id: number;
+  knowledgePointId: number | null;
+  type: string;
+  stem: string;
+  options: string | null;
+  answer: string;
+  explanation: string | null;
+  location: string;
+  status: string;
+  createdAt: string;
+  kpTitle: string | null;
+};
+
+function safeParseJson(value: string | null): unknown {
+  if (!value) return null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+export function listQuestions(documentId: number): QuestionView[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT q.id,
+              q.knowledge_point_id AS knowledgePointId,
+              q.type,
+              q.stem,
+              q.options,
+              q.answer,
+              q.explanation,
+              q.location,
+              q.status,
+              q.created_at AS createdAt,
+              k.title AS kpTitle
+         FROM questions q
+         LEFT JOIN knowledge_points k ON k.id = q.knowledge_point_id
+        WHERE q.document_id = ?
+        ORDER BY q.id ASC`,
+    )
+    .all(documentId) as QuestionDbRow[];
+
+  return rows.map((row) => ({
+    id: row.id,
+    knowledgePointId: row.knowledgePointId ?? 0,
+    type: row.type as QuestionView['type'],
+    stem: row.stem,
+    options: safeParseJson(row.options) as string[] | null,
+    answer: safeParseJson(row.answer) as QuestionAnswer,
+    explanation: row.explanation,
+    location: row.location,
+    status: row.status,
+    createdAt: row.createdAt,
+    kpTitle: row.kpTitle ?? '（知识点已删除）',
+  }));
+}
+
+/** 写入习题（status 固定 draft）；同文档 + 同知识点 + 同题干视为重复。 */
+export function insertQuestions(
+  documentId: number,
+  items: QuestionDraft[],
+): { inserted: number; skippedDuplicates: number } {
+  const db = getDb();
+
+  const exists = db.prepare(
+    'SELECT 1 FROM questions WHERE document_id = ? AND knowledge_point_id = ? AND stem = ? LIMIT 1',
+  );
+  const insert = db.prepare(
+    `INSERT INTO questions
+       (document_id, knowledge_point_id, type, stem, options, answer, explanation, location, status, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'draft', ?)`,
+  );
+
+  let inserted = 0;
+  let skippedDuplicates = 0;
+
+  const run = db.transaction(() => {
+    const createdAt = new Date().toISOString();
+    for (const item of items) {
+      if (exists.get(documentId, item.knowledgePointId, item.stem)) {
+        skippedDuplicates += 1;
+        continue;
+      }
+
+      insert.run(
+        documentId,
+        item.knowledgePointId,
+        item.type,
+        item.stem,
+        item.options ? JSON.stringify(item.options) : null,
+        JSON.stringify(item.answer),
+        item.explanation,
+        item.location,
+        createdAt,
+      );
+      inserted += 1;
+    }
+  });
+
+  run();
+  return { inserted, skippedDuplicates };
+}
+
+export function setQuestionStatus(id: number, status: 'draft' | 'published'): boolean {
+  const info = getDb().prepare('UPDATE questions SET status = ? WHERE id = ?').run(status, id);
+  return info.changes > 0;
+}
+
+export function deleteQuestion(id: number): boolean {
+  const info = getDb().prepare('DELETE FROM questions WHERE id = ?').run(id);
+  return info.changes > 0;
+}

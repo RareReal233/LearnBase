@@ -2,7 +2,12 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getDocumentDetail } from '@/lib/documents';
+import { listKnowledgePoints } from '@/lib/extract/knowledge';
 import { formatBytes, formatDateTime } from '@/lib/format';
+import { listQuestions } from '@/lib/questions/repository';
+import { ExtractPanel } from './extract-panel';
+import { KnowledgePanel } from './knowledge-panel';
+import { QuestionsPanel } from './questions-panel';
 
 export const dynamic = 'force-dynamic';
 
@@ -28,6 +33,9 @@ export default async function DocumentDetailPage({
   }
 
   const { document, passages } = detail;
+  const knowledgePoints = listKnowledgePoints(documentId);
+  const questions = listQuestions(documentId);
+  const publishedCount = knowledgePoints.filter((point) => point.status === 'published').length;
 
   return (
     <main className="mx-auto w-full max-w-4xl px-6 py-10">
@@ -59,14 +67,20 @@ export default async function DocumentDetailPage({
         </div>
       </section>
 
-      <section className="mt-6 rounded-xl border border-slate-200 bg-white p-6 shadow-sm" aria-labelledby="next-stage-heading">
-        <h2 id="next-stage-heading" className="text-base font-semibold">
-          下一步
-        </h2>
-        <p className="mt-2 text-sm leading-6 text-slate-600">
-          原文已解析并落库。知识点抽取、习题生成与刷题等能力将在后续阶段接入，
-          届时知识点会带上这里记录的位置依据，方便回看原文。
-        </p>
+      <section className="mt-6">
+        <ExtractPanel documentId={document.id} passageCount={document.passageCount} />
+      </section>
+
+      <section className="mt-8">
+        <KnowledgePanel points={knowledgePoints} />
+      </section>
+
+      <section className="mt-8">
+        <QuestionsPanel
+          documentId={document.id}
+          publishedCount={publishedCount}
+          questions={questions}
+        />
       </section>
     </main>
   );

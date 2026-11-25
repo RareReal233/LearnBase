@@ -266,7 +266,8 @@ export async function requestCompletion(
   prompt: string,
   options: { maxTokens?: number; timeoutMs?: number } = {},
 ): Promise<CompletionResult> {
-  const maxTokens = Math.min(options.maxTokens ?? MAX_TEST_TOKENS, 64);
+  // 默认值仍为测试用的小额度；上限放宽以支持知识点抽取等长输出场景。
+  const maxTokens = Math.min(options.maxTokens ?? MAX_TEST_TOKENS, 4096);
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const request = prepareRequest(config, prompt, maxTokens);
 

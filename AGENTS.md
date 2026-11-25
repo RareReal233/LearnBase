@@ -1,0 +1,50 @@
+# LearnBase · Agent 常驻上下文
+
+每个开发阶段开工前先读本文件；阶段提示词只写「本轮目标 / 范围边界 / 涉及的表与文件 / 验收标准」，不再重复本文件内容。
+
+## 1. 产品定位
+- 一句话定位：LearnBase 是把 PDF / PPT / DOCX / Markdown / 文本等零散学习资料，转化为「带原文位置依据的知识点 → 习题 → 刷题 → 错题 → 间隔复习」学习闭环的**本地**学习工作台。
+- 目标用户：需要系统化消化自学资料的学习者（考研、考证、技术学习）。
+- 差异点：知识点与习题均保留原文出处（文档名 + 页码/章节/行号），可溯源。
+- 明确非目标：不做用户注册登录、云同步、多人协作、移动端。
+
+## 2. 主线顺序与进度
+P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔复习/闪卡。
+
+| 阶段 | 内容 | 状态 |
+|---|---|---|
+| Stage 0 | 项目骨架、导入解析落库、文档列表/详情 | 已完成 |
+| Stage 0.5 | /settings 模型配置页（多服务商预设 + 测试连接） | 已完成 |
+| Stage 0.5-s1 | API 写路由同源校验（Origin/Host） | 已完成 |
+| Stage 1 | AI 抽取知识点（分批、校验、落库） | 进行中 |
+| Stage 2 | 知识点审核发布 + 习题生成与审核 | 未开始 |
+| Stage 3 | 刷题页 + 错题本 | 未开始 |
+| Stage 4 | 间隔复习 + 闪卡 | 未开始 |
+
+## 3. 技术栈与结构
+- Next.js 15（App Router）+ TypeScript 5 + Tailwind 4 + better-sqlite3，Node ≥ 20；不引入新依赖、不引入官方 SDK / UI 组件库，原生协议用 `fetch` 手写。
+- 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
+- 关键文件：
+  - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。
+  - `src/lib/ai/settings.ts` / `providers.ts` — 配置读写与 10 个服务商预设。
+  - `src/lib/http/guard.ts` — 同源校验，所有写路由入口必须最先调用。
+  - `src/lib/parse/` — PDF / DOCX / 文本解析管道（PPT 明确失败报错，不阻塞其他类型）。
+  - `src/app/api/documents/`、`src/app/documents/` — 文档列表与详情。
+  - `scripts/ai-smoke.ts`、`scripts/check-kp.ts` — 验证脚本。
+- 已有表：`documents`、`raw_passages`（location 存页码/行号依据）、`settings`、`knowledge_points`（Stage 1：title/content/location/status=draft）。
+
+## 4. 安全红线（每轮必须遵守）
+- API Key 明文只存本机 SQLite 与 `.env`；任何 API 响应、日志、错误信息只允许出现掩码（如 `sk-***abcd`），文本回显前必须过 `redactSecret`。
+- Key 与用户文档内容只允许发往用户在 `/settings` 配置的 Base URL；不接任何遥测；服务端日志不记录请求体。
+- 所有写路由必须经 `src/lib/http/guard.ts` 同源校验，不得绕过或削弱；错误响应沿用 `{ ok: false, error }` + `no-store`。
+- 连通性/测试请求固定发送合成文本 `ping`；知识点抽取是唯一可发送用户文档内容的通道，且必须由用户在页面上显式触发。
+- `.gitignore` 覆盖 `.env*`（`!.env.example`）与 `data/`；任何验收里 `git status` 不得出现这两者下的文件。
+- 示例/种子数据一律为合成内容并注释声明。
+- 已知遗留（不主动修）：出站 DNS 校验 TOCTOU（单机场景接受）；Key 明文存储；限流为进程内内存；私网段放行以兼容本地模型服务。
+
+## 5. 汇报格式（每轮结束按此顺序）
+1. 改动/新建文件清单；
+2. 验收标准逐条的真实命令与输出（禁止虚构）；
+3. 已知问题与上一轮遗留项的状态；
+4. 下一阶段建议 ≤ 5 条；
+完成后停止，不进入下一阶段功能。
