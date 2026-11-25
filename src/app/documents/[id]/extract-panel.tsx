@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BATCH_SIZE } from '@/lib/extract/types';
 
 type Props = {
@@ -22,8 +22,33 @@ export function ExtractPanel({ documentId, passageCount }: Props) {
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
   const [summary, setSummary] = useState<{ extracted: number; skipped: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [startBatch, setStartBatch] = useState(0);
+  const [taskTotal, setTaskTotal] = useState<number | null>(null);
+  const [hasResume, setHasResume] = useState(false);
 
-  const totalBatches = Math.max(1, Math.ceil(passageCount / BATCH_SIZE));
+  const totalBatches = taskTotal ?? Math.max(1, Math.ceil(passageCount / BATCH_SIZE));
+
+  // 读取上次中断/失败的抽取任务，支持断点续跑。
+  useEffect(() => {
+    let active = true;
+
+    fetch(`/api/documents/${documentId}/tasks?kind=extract`)
+      .then((response) => response.json())
+      .then((data: { ok?: boolean; task?: { status: string; nextBatch: number; totalBatches: number } }) => {
+        if (!active || !data?.ok || !data.task) return;
+        const task = data.task;
+        if (task.status !== 'completed' && task.nextBatch < task.totalBatches) {
+          setStartBatch(task.nextBatch);
+          setTaskTotal(task.totalBatches);
+          setHasResume(true);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, [documentId]);
 
   async function handleExtract() {
     setRunning(true);
@@ -34,7 +59,7 @@ export function ExtractPanel({ documentId, passageCount }: Props) {
     let skipped = 0;
 
     try {
-      for (let batch = 0; batch < totalBatches; batch += 1) {
+      for (let batch = startBatch; batch < totalBatches; batch += 1) {
         setProgress({ current: batch + 1, total: totalBatches });
 
         const response = await fetch(`/api/documents/${documentId}/extract`, {
@@ -58,6 +83,9 @@ export function ExtractPanel({ documentId, passageCount }: Props) {
       setSummary({ extracted, skipped });
       setProgress(null);
       setRunning(false);
+      setHasResume(false);
+      setStartBatch(0);
+      setTaskTotal(null);
       router.refresh();
     }
   }
@@ -78,7 +106,7 @@ export function ExtractPanel({ documentId, passageCount }: Props) {
           disabled={running || passageCount === 0}
           className="inline-flex h-10 items-center justify-center rounded-lg bg-slate-900 px-5 text-sm font-medium text-white transition-colors hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {running ? '抽取中…' : 'AI 抽取知识点'}
+          {running ? '抽取中…' : hasResume ? `继续抽取（第 ${startBatch + 1}/${totalBatches} 批）` : 'AI 抽取知识点'}
         </button>
         <p className="text-xs text-slate-500">
           抽取会把该文档文本发送到你配置的模型服务商。

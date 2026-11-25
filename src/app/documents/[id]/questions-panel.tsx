@@ -1,7 +1,8 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { BATCH_SIZE } from '@/lib/extract/types';
 import { formatAnswer, QUESTION_TYPE_LABELS, type QuestionView } from '@/lib/questions/types';
 
@@ -21,9 +22,70 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
   const [summary, setSummary] = useState<{ generated: number; skipped: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
+  const [startBatch, setStartBatch] = useState(0);
+  const [taskTotal, setTaskTotal] = useState<number | null>(null);
+  const [hasResume, setHasResume] = useState(false);
 
-  const totalBatches = Math.max(1, Math.ceil(publishedCount / BATCH_SIZE));
+  const totalBatches = taskTotal ?? Math.max(1, Math.ceil(publishedCount / BATCH_SIZE));
   const publishedQuestions = questions.filter((question) => question.status === 'published').length;
+  const allSelected = questions.length > 0 && selected.length === questions.length;
+
+  // 读取上次中断/失败的生成任务，支持断点续跑。
+  useEffect(() => {
+    let active = true;
+
+    fetch(`/api/documents/${documentId}/tasks?kind=generate_questions`)
+      .then((response) => response.json())
+      .then((data: { ok?: boolean; task?: { status: string; nextBatch: number; totalBatches: number } }) => {
+        if (!active || !data?.ok || !data.task) return;
+        const task = data.task;
+        if (task.status !== 'completed' && task.nextBatch < task.totalBatches) {
+          setStartBatch(task.nextBatch);
+          setTaskTotal(task.totalBatches);
+          setHasResume(true);
+        }
+      })
+      .catch(() => undefined);
+
+    return () => {
+      active = false;
+    };
+  }, [documentId]);
+
+  function toggleSelection(id: number, checked: boolean) {
+    setSelected((current) => (checked ? [...current, id] : current.filter((value) => value !== id)));
+  }
+
+  async function runBatch(action: 'publish' | 'draft' | 'delete') {
+    if (selected.length === 0) return;
+    if (action === 'delete' && !window.confirm(`删除选中的 ${selected.length} 道习题？`)) return;
+
+    setBatchBusy(true);
+    setError(null);
+
+    try {
+      const response = await fetch('/api/questions/batch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ids: selected, action }),
+      });
+      const data = (await response.json().catch(() => null)) as ApiResponse | null;
+
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `批量操作失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      setSelected([]);
+      router.refresh();
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBatchBusy(false);
+    }
+  }
 
   async function handleGenerate() {
     setRunning(true);
@@ -34,7 +96,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
     let skipped = 0;
 
     try {
-      for (let batch = 0; batch < totalBatches; batch += 1) {
+      for (let batch = startBatch; batch < totalBatches; batch += 1) {
         setProgress({ current: batch + 1, total: totalBatches });
 
         const response = await fetch(`/api/documents/${documentId}/questions/generate`, {
@@ -58,6 +120,9 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
       setSummary({ generated, skipped });
       setProgress(null);
       setRunning(false);
+      setHasResume(false);
+      setStartBatch(0);
+      setTaskTotal(null);
       router.refresh();
     }
   }
@@ -93,9 +158,19 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
         <h2 id="questions-heading" className="text-base font-semibold">
           习题审核
         </h2>
-        <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600">
-          共 {questions.length} 条 · 已发布 {publishedQuestions} 条
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600">
+            共 {questions.length} 条 · 已发布 {publishedQuestions} 条
+          </span>
+          {publishedQuestions > 0 ? (
+            <Link
+              href={`/documents/${documentId}/practice`}
+              className="inline-flex h-8 items-center rounded-lg bg-slate-900 px-4 text-xs font-medium text-white hover:bg-slate-700"
+            >
+              开始刷题
+            </Link>
+          ) : null}
+        </div>
       </div>
 
       <div className="mt-3 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
@@ -109,7 +184,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
             disabled={running || publishedCount === 0}
             className="inline-flex h-10 items-center justify-center rounded-lg bg-slate-900 px-5 text-sm font-medium text-white transition-colors hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
           >
-            {running ? '生成中…' : 'AI 生成习题'}
+            {running ? '生成中…' : hasResume ? `继续生成（第 ${startBatch + 1}/${totalBatches} 批）` : 'AI 生成习题'}
           </button>
           <p className="text-xs text-slate-500">
             生成会把已发布知识点的内容发送到你配置的模型服务商。
@@ -139,6 +214,46 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
         </div>
       </div>
 
+      {questions.length > 0 ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={allSelected}
+              onChange={(event) =>
+                setSelected(event.target.checked ? questions.map((question) => question.id) : [])
+              }
+            />
+            全选
+          </label>
+          <span>已选 {selected.length} 条</span>
+          <button
+            type="button"
+            disabled={selected.length === 0 || batchBusy}
+            onClick={() => void runBatch('publish')}
+            className="inline-flex h-7 items-center rounded-md border border-slate-300 px-2 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            批量发布
+          </button>
+          <button
+            type="button"
+            disabled={selected.length === 0 || batchBusy}
+            onClick={() => void runBatch('draft')}
+            className="inline-flex h-7 items-center rounded-md border border-slate-300 px-2 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            批量退回
+          </button>
+          <button
+            type="button"
+            disabled={selected.length === 0 || batchBusy}
+            onClick={() => void runBatch('delete')}
+            className="inline-flex h-7 items-center rounded-md border border-red-200 px-2 text-xs text-red-700 hover:bg-red-50 disabled:opacity-50"
+          >
+            批量删除
+          </button>
+        </div>
+      ) : null}
+
       {questions.length === 0 ? (
         <div className="mt-3 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center">
           <p className="text-sm font-medium text-slate-700">还没有习题</p>
@@ -153,6 +268,12 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
               <li key={question.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(question.id)}
+                      onChange={(event) => toggleSelection(question.id, event.target.checked)}
+                      aria-label={`选择习题 ${question.id}`}
+                    />
                     <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-xs text-sky-800">
                       {QUESTION_TYPE_LABELS[question.type]}
                     </span>

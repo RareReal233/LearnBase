@@ -115,3 +115,23 @@ export function deleteQuestion(id: number): boolean {
   const info = getDb().prepare('DELETE FROM questions WHERE id = ?').run(id);
   return info.changes > 0;
 }
+
+/** 批量发布 / 退回。 */
+export function setQuestionsStatus(ids: number[], status: 'draft' | 'published'): number {
+  if (ids.length === 0) return 0;
+  const placeholders = ids.map(() => '?').join(', ');
+  const info = getDb()
+    .prepare(`UPDATE questions SET status = ? WHERE id IN (${placeholders})`)
+    .run(status, ...ids);
+  return info.changes;
+}
+
+/** 批量删除。 */
+export function deleteQuestions(ids: number[]): number {
+  if (ids.length === 0) return 0;
+  const placeholders = ids.map(() => '?').join(', ');
+  const info = getDb()
+    .prepare(`DELETE FROM questions WHERE id IN (${placeholders})`)
+    .run(...ids);
+  return info.changes;
+}

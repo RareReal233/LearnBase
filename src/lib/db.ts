@@ -63,6 +63,47 @@ CREATE INDEX IF NOT EXISTS idx_questions_document
 
 CREATE INDEX IF NOT EXISTS idx_questions_knowledge_point
   ON questions (knowledge_point_id);
+
+CREATE TABLE IF NOT EXISTS attempts (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  answer      TEXT    NOT NULL,
+  is_correct  INTEGER NOT NULL,
+  graded_by   TEXT    NOT NULL,
+  created_at  TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_attempts_question ON attempts (question_id);
+CREATE INDEX IF NOT EXISTS idx_attempts_document ON attempts (document_id);
+
+CREATE TABLE IF NOT EXISTS wrong_answers (
+  id             INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_id    INTEGER NOT NULL UNIQUE REFERENCES questions(id) ON DELETE CASCADE,
+  document_id    INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  wrong_count    INTEGER NOT NULL DEFAULT 1,
+  last_answer    TEXT    NOT NULL,
+  first_wrong_at TEXT    NOT NULL,
+  last_wrong_at  TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_wrong_answers_document ON wrong_answers (document_id);
+
+CREATE TABLE IF NOT EXISTS ai_tasks (
+  id            INTEGER PRIMARY KEY AUTOINCREMENT,
+  document_id   INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  kind          TEXT    NOT NULL,
+  total_batches INTEGER NOT NULL,
+  next_batch    INTEGER NOT NULL DEFAULT 0,
+  status        TEXT    NOT NULL DEFAULT 'running',
+  inserted      INTEGER NOT NULL DEFAULT 0,
+  skipped       INTEGER NOT NULL DEFAULT 0,
+  error         TEXT,
+  created_at    TEXT    NOT NULL,
+  updated_at    TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_tasks_document ON ai_tasks (document_id, kind);
 `;
 
 type SqliteDb = Database.Database;

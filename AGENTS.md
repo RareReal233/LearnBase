@@ -16,7 +16,8 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 0 | 项目骨架、导入解析落库、文档列表/详情 | 已完成 |
 | Stage 0.5 | /settings 模型配置页（多服务商预设 + 测试连接） | 已完成 |
 | Stage 0.5-s1 | API 写路由同源校验（Origin/Host） | 已完成 |
-| Stage 1 | AI 抽取知识点（分批、校验、落库） | 进行中 |
+| Stage 1 | AI 抽取知识点（分批、校验、落库） | 已完成 |
+| Stage 1.5 | UI 整改（设计令牌、删除 Stage 3 残留、列表层级）+ 导入补全（扫描版 PDF 降级导入、PPTX 解析）+ 原文阅读 | 进行中 |
 | Stage 2 | 知识点审核发布 + 习题生成与审核 | 未开始 |
 | Stage 3 | 刷题页 + 错题本 | 未开始 |
 | Stage 4 | 间隔复习 + 闪卡 | 未开始 |
@@ -28,7 +29,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
   - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。
   - `src/lib/ai/settings.ts` / `providers.ts` — 配置读写与 10 个服务商预设。
   - `src/lib/http/guard.ts` — 同源校验，所有写路由入口必须最先调用。
-  - `src/lib/parse/` — PDF / DOCX / 文本解析管道（PPT 明确失败报错，不阻塞其他类型）。
+  - `src/lib/parse/` — PDF / DOCX / 文本解析管道（PPTX 于 Stage 1.5 加入；.ppt 旧格式明确报错不支持）。
   - `src/app/api/documents/`、`src/app/documents/` — 文档列表与详情。
   - `scripts/ai-smoke.ts`、`scripts/check-kp.ts` — 验证脚本。
 - 已有表：`documents`、`raw_passages`（location 存页码/行号依据）、`settings`、`knowledge_points`（Stage 1：title/content/location/status=draft）。

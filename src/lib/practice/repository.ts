@@ -1,0 +1,193 @@
+import { getDb } from '../db';
+import type { QuestionAnswer, QuestionType } from '../questions/types';
+
+export type PracticeQuestion = {
+  id: number;
+  type: QuestionType;
+  stem: string;
+  options: string[] | null;
+  answer: QuestionAnswer;
+  explanation: string | null;
+  location: string;
+  kpTitle: string;
+};
+
+export type PracticeQuestionDetail = PracticeQuestion & {
+  documentId: number;
+  status: string;
+};
+
+export type WrongAnswerRow = {
+  id: number;
+  questionId: number;
+  documentId: number;
+  wrongCount: number;
+  lastAnswer: QuestionAnswer;
+  lastWrongAt: string;
+  stem: string;
+  type: QuestionType;
+  options: string[] | null;
+  answer: QuestionAnswer;
+  explanation: string | null;
+  location: string;
+  filename: string;
+};
+
+type QuestionRow = {
+  id: number;
+  documentId: number;
+  type: string;
+  stem: string;
+  options: string | null;
+  answer: string;
+  explanation: string | null;
+  location: string;
+  status: string;
+  kpTitle: string | null;
+};
+
+function safeParse(value: string | null): unknown {
+  if (!value) return null;
+  try {
+    return JSON.parse(value);
+  } catch {
+    return null;
+  }
+}
+
+const SELECT_PRACTICE = `
+  SELECT q.id,
+         q.document_id AS documentId,
+         q.type,
+         q.stem,
+         q.options,
+         q.answer,
+         q.explanation,
+         q.location,
+         q.status,
+         k.title AS kpTitle
+    FROM questions q
+    LEFT JOIN knowledge_points k ON k.id = q.knowledge_point_id`;
+
+function toPractice(row: QuestionRow): PracticeQuestionDetail {
+  return {
+    id: row.id,
+    documentId: row.documentId,
+    type: row.type as QuestionType,
+    stem: row.stem,
+    options: safeParse(row.options) as string[] | null,
+    answer: safeParse(row.answer) as QuestionAnswer,
+    explanation: row.explanation,
+    location: row.location,
+    status: row.status,
+    kpTitle: row.kpTitle ?? '（知识点已删除）',
+  };
+}
+
+/** 刷题只取已发布习题。 */
+export function listPracticeQuestions(documentId: number): PracticeQuestion[] {
+  const rows = getDb()
+    .prepare(`${SELECT_PRACTICE} WHERE q.document_id = ? AND q.status = 'published' ORDER BY q.id ASC`)
+    .all(documentId) as QuestionRow[];
+  return rows.map(toPractice);
+}
+
+export function getPracticeQuestion(questionId: number): PracticeQuestionDetail | null {
+  const row = getDb()
+    .prepare(`${SELECT_PRACTICE} WHERE q.id = ?`)
+    .get(questionId) as QuestionRow | undefined;
+  return row ? toPractice(row) : null;
+}
+
+/** 记录一次作答；错误时同步累加错题本。 */
+export function recordAttempt(input: {
+  questionId: number;
+  documentId: number;
+  answer: unknown;
+  correct: boolean;
+  gradedBy: 'auto' | 'self';
+}): void {
+  const db = getDb();
+  const now = new Date().toISOString();
+  const answerJson = JSON.stringify(input.answer ?? null);
+
+  const run = db.transaction(() => {
+    db.prepare(
+      `INSERT INTO attempts (question_id, document_id, answer, is_correct, graded_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    ).run(input.questionId, input.documentId, answerJson, input.correct ? 1 : 0, input.gradedBy, now);
+
+    if (!input.correct) {
+      db.prepare(
+        `INSERT INTO wrong_answers
+           (question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at)
+         VALUES (?, ?, 1, ?, ?, ?)
+         ON CONFLICT(question_id) DO UPDATE SET
+           wrong_count = wrong_count + 1,
+           last_answer = excluded.last_answer,
+           last_wrong_at = excluded.last_wrong_at`,
+      ).run(input.questionId, input.documentId, answerJson, now, now);
+    }
+  });
+
+  run();
+}
+
+const SELECT_WRONG = `
+  SELECT w.id,
+         w.question_id AS questionId,
+         w.document_id AS documentId,
+         w.wrong_count AS wrongCount,
+         w.last_answer AS lastAnswer,
+         w.last_wrong_at AS lastWrongAt,
+         q.stem,
+         q.type,
+         q.options,
+         q.answer,
+         q.explanation,
+         q.location,
+         d.filename
+    FROM wrong_answers w
+    JOIN questions q ON q.id = w.question_id
+    JOIN documents d ON d.id = w.document_id`;
+
+export function listWrongAnswers(): WrongAnswerRow[] {
+  const rows = getDb()
+    .prepare(`${SELECT_WRONG} ORDER BY w.last_wrong_at DESC, w.id DESC`)
+    .all() as Array<{
+    id: number;
+    questionId: number;
+    documentId: number;
+    wrongCount: number;
+    lastAnswer: string;
+    lastWrongAt: string;
+    stem: string;
+    type: string;
+    options: string | null;
+    answer: string;
+    explanation: string | null;
+    location: string;
+    filename: string;
+  }>;
+
+  return rows.map((row) => ({
+    id: row.id,
+    questionId: row.questionId,
+    documentId: row.documentId,
+    wrongCount: row.wrongCount,
+    lastAnswer: safeParse(row.lastAnswer) as QuestionAnswer,
+    lastWrongAt: row.lastWrongAt,
+    stem: row.stem,
+    type: row.type as QuestionType,
+    options: safeParse(row.options) as string[] | null,
+    answer: safeParse(row.answer) as QuestionAnswer,
+    explanation: row.explanation,
+    location: row.location,
+    filename: row.filename,
+  }));
+}
+
+export function deleteWrongAnswer(id: number): boolean {
+  const info = getDb().prepare('DELETE FROM wrong_answers WHERE id = ?').run(id);
+  return info.changes > 0;
+}

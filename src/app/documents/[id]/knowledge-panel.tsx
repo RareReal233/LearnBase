@@ -25,8 +25,44 @@ export function KnowledgePanel({ points }: Props) {
   const [editContent, setEditContent] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<number[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
 
   const publishedCount = points.filter((point) => point.status === 'published').length;
+  const allSelected = points.length > 0 && selected.length === points.length;
+
+  function toggleSelection(id: number, checked: boolean) {
+    setSelected((current) => (checked ? [...current, id] : current.filter((value) => value !== id)));
+  }
+
+  async function runBatch(action: 'publish' | 'draft' | 'delete') {
+    if (selected.length === 0) return;
+    if (action === 'delete' && !window.confirm(`删除选中的 ${selected.length} 条知识点？`)) return;
+
+    setBatchBusy(true);
+    setError(null);
+
+    try {
+      const response = await fetch('/api/knowledge-points/batch', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ ids: selected, action }),
+      });
+      const data = (await response.json().catch(() => null)) as ApiResponse | null;
+
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `批量操作失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      setSelected([]);
+      router.refresh();
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBatchBusy(false);
+    }
+  }
 
   async function send(
     id: number,
@@ -90,6 +126,46 @@ export function KnowledgePanel({ points }: Props) {
         ) : null}
       </div>
 
+      {points.length > 0 ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={allSelected}
+              onChange={(event) =>
+                setSelected(event.target.checked ? points.map((point) => point.id) : [])
+              }
+            />
+            全选
+          </label>
+          <span>已选 {selected.length} 条</span>
+          <button
+            type="button"
+            disabled={selected.length === 0 || batchBusy}
+            onClick={() => void runBatch('publish')}
+            className="inline-flex h-7 items-center rounded-md border border-slate-300 px-2 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            批量发布
+          </button>
+          <button
+            type="button"
+            disabled={selected.length === 0 || batchBusy}
+            onClick={() => void runBatch('draft')}
+            className="inline-flex h-7 items-center rounded-md border border-slate-300 px-2 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+          >
+            批量退回
+          </button>
+          <button
+            type="button"
+            disabled={selected.length === 0 || batchBusy}
+            onClick={() => void runBatch('delete')}
+            className="inline-flex h-7 items-center rounded-md border border-red-200 px-2 text-xs text-red-700 hover:bg-red-50 disabled:opacity-50"
+          >
+            批量删除
+          </button>
+        </div>
+      ) : null}
+
       {points.length === 0 ? (
         <div className="mt-3 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center">
           <p className="text-sm font-medium text-slate-700">还没有知识点</p>
@@ -150,7 +226,16 @@ export function KnowledgePanel({ points }: Props) {
                 ) : (
                   <>
                     <div className="flex flex-wrap items-start justify-between gap-2">
-                      <h3 className="text-sm font-semibold text-slate-900">{point.title}</h3>
+                      <div className="flex items-start gap-2">
+                        <input
+                          type="checkbox"
+                          checked={selected.includes(point.id)}
+                          onChange={(event) => toggleSelection(point.id, event.target.checked)}
+                          aria-label={`选择知识点 ${point.title}`}
+                          className="mt-1"
+                        />
+                        <h3 className="text-sm font-semibold text-slate-900">{point.title}</h3>
+                      </div>
                       <div className="flex items-center gap-2">
                         <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs text-slate-600">
                           {point.location}

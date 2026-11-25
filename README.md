@@ -114,6 +114,14 @@ npm run ai:smoke
 4. **落库校验**：`kpIndex` 越界、题干为空/过长、选择题选项或答案不合法、重复题目会被跳过，不写库。
 5. 生成/抽取均复用同源校验、出站地址拦截、60s 单批超时与进程内限流（各 60 次/分钟）。
 
+## 刷题与错题本
+
+- `/documents/[id]/practice`：只取已发布习题，逐题作答并即时反馈；单选/多选/判断/填空自动判分，简答/计算需对照参考答案自评。
+- 每次作答写入 `attempts`；答错时同步累加 `wrong_answers`（同一题累加错误次数，不产生重复行）。
+- `/wrong-answers`：错题本列表，展示题干、选项、你的答案、正确答案、解析与原文位置，可「去刷题」或「移出错题本」。
+- 知识点与习题列表支持全选、批量发布、批量退回、批量删除。
+- 抽取/生成任务进度写入 `ai_tasks`，页面刷新或中断后可从上次批次继续。
+
 ## 目录结构
 
 ```
@@ -148,6 +156,9 @@ raw_passages(id, document_id, ordinal, content, location)
 settings(key, value)          -- AI 配置：provider/base_url/model/api_key/updated_at
 knowledge_points(id, document_id, ordinal, title, content, location, status, created_at)
 questions(id, document_id, knowledge_point_id, type, stem, options, answer, explanation, location, status, created_at)
+attempts(id, question_id, document_id, answer, is_correct, graded_by, created_at)
+wrong_answers(id, question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at)
+ai_tasks(id, document_id, kind, total_batches, next_batch, status, inserted, skipped, error, created_at, updated_at)
 ```
 
 ## 其他命令

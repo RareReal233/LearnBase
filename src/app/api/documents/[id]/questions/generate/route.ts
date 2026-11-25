@@ -7,6 +7,7 @@ import { createRateLimiter } from '@/lib/http/rate-limit';
 import { buildQuestionPrompt } from '@/lib/questions/prompt';
 import { insertQuestions } from '@/lib/questions/repository';
 import { parseQuestionsJson, QuestionParseError, validateQuestionItems } from '@/lib/questions/validate';
+import { beginOrResumeTask, recordTaskBatch, recordTaskFailure } from '@/lib/tasks';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -89,14 +90,19 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const batch = published.slice(batchIndex * BATCH_SIZE, (batchIndex + 1) * BATCH_SIZE);
   const prompt = buildQuestionPrompt(batch);
 
+  // 任务进度落库，页面刷新后可从这里断点续跑。
+  const task = beginOrResumeTask(documentId, 'generate_questions', totalBatches);
+
   let rawText: string;
   try {
     rawText = await generateBatchText(prompt);
   } catch (error) {
     if (error instanceof AIConfigError) {
+      recordTaskFailure(task.id, batchIndex, error.message);
       return NextResponse.json({ ok: false, error: error.message }, { status: 400, headers: NO_STORE });
     }
     const message = error instanceof Error ? error.message : '未知错误';
+    recordTaskFailure(task.id, batchIndex, message);
     return NextResponse.json(
       { ok: false, error: `AI 调用失败：${message}` },
       { status: 502, headers: NO_STORE },
@@ -108,8 +114,10 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     items = parseQuestionsJson(rawText);
   } catch (error) {
     if (error instanceof QuestionParseError) {
+      recordTaskFailure(task.id, batchIndex, error.message);
       return NextResponse.json({ ok: false, error: error.message }, { status: 502, headers: NO_STORE });
     }
+    recordTaskFailure(task.id, batchIndex, 'AI 返回内容解析失败');
     return NextResponse.json(
       { ok: false, error: 'AI 返回内容解析失败，本批未写入任何习题。' },
       { status: 502, headers: NO_STORE },
@@ -119,13 +127,17 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const { accepted, skipped } = validateQuestionItems(items, batch);
   const { inserted, skippedDuplicates } = insertQuestions(documentId, accepted);
 
+  const skippedTotal = skipped + skippedDuplicates;
+  recordTaskBatch(task.id, batchIndex, totalBatches, inserted, skippedTotal);
+
   return NextResponse.json(
     {
       ok: true,
       batchIndex,
       totalBatches,
       generated: inserted,
-      skipped: skipped + skippedDuplicates,
+      skipped: skippedTotal,
+      taskId: task.id,
     },
     { headers: NO_STORE },
   );

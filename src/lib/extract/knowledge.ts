@@ -133,3 +133,23 @@ export function listPublishedKnowledgePoints(documentId: number): PublishedKnowl
     )
     .all(documentId) as PublishedKnowledgePoint[];
 }
+
+/** 批量发布 / 退回。 */
+export function setKnowledgePointsStatus(ids: number[], status: 'draft' | 'published'): number {
+  if (ids.length === 0) return 0;
+  const placeholders = ids.map(() => '?').join(', ');
+  const info = getDb()
+    .prepare(`UPDATE knowledge_points SET status = ? WHERE id IN (${placeholders})`)
+    .run(status, ...ids);
+  return info.changes;
+}
+
+/** 批量删除。 */
+export function deleteKnowledgePoints(ids: number[]): number {
+  if (ids.length === 0) return 0;
+  const placeholders = ids.map(() => '?').join(', ');
+  const info = getDb()
+    .prepare(`DELETE FROM knowledge_points WHERE id IN (${placeholders})`)
+    .run(...ids);
+  return info.changes;
+}

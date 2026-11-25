@@ -38,7 +38,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
               >
                 设置
               </Link>
-              <span className="hidden text-xs text-slate-400 sm:inline">Stage 0.5</span>
+              <Link
+                href="/wrong-answers"
+                className="rounded-md text-slate-600 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+              >
+                错题本
+              </Link>
+              <span className="hidden text-xs text-slate-400 sm:inline">Stage 3</span>
             </nav>
           </div>
         </header>
