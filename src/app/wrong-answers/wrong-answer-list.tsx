@@ -56,7 +56,7 @@ export function WrongAnswerList({ items }: Props) {
     <>
       <div aria-live="polite" className="mt-4 space-y-2 empty:mt-0">
         {error ? (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-body text-red-800">
             {error}
           </p>
         ) : null}
@@ -64,25 +64,25 @@ export function WrongAnswerList({ items }: Props) {
 
       <ul className="mt-4 space-y-3">
         {items.map((item) => (
-          <li key={item.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+          <li key={item.id} className="rounded-card border border-slate-200 bg-surface p-5 shadow-card">
             <div className="flex flex-wrap items-start justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-xs text-sky-800">
+                <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-meta text-sky-800">
                   {QUESTION_TYPE_LABELS[item.type]}
                 </span>
-                <span className="rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-xs text-red-700">
+                <span className="rounded-md border border-red-200 bg-red-50 px-2 py-0.5 text-meta text-red-700">
                   错 {item.wrongCount} 次
                 </span>
               </div>
-              <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs text-slate-600">
+              <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-meta app-muted">
                 {item.location}
               </span>
             </div>
 
-            <p className="mt-2 text-sm font-medium leading-6 text-slate-900">{item.stem}</p>
+            <p className="mt-2 text-body font-medium leading-6 text-ink">{item.stem}</p>
 
             {item.options ? (
-              <ul className="mt-2 space-y-1 text-sm text-slate-700">
+              <ul className="mt-2 space-y-1 text-body text-slate-700">
                 {item.options.map((option, index) => (
                   <li key={`${item.id}-${index}`}>
                     {String.fromCharCode(65 + index)}. {option}
@@ -91,31 +91,31 @@ export function WrongAnswerList({ items }: Props) {
               </ul>
             ) : null}
 
-            <div className="mt-2 space-y-1 text-sm">
-              <p className="text-slate-600">
+            <div className="mt-2 space-y-1 text-body">
+              <p className="app-muted">
                 <span className="font-medium text-slate-800">你的答案：</span>
                 {formatAnswer({ type: item.type, options: item.options, answer: item.lastAnswer })}
               </p>
               <p className="text-slate-700">
-                <span className="font-medium text-slate-900">正确答案：</span>
+                <span className="font-medium text-ink">正确答案：</span>
                 {formatAnswer({ type: item.type, options: item.options, answer: item.answer })}
               </p>
               {item.explanation ? (
-                <p className="text-slate-600">
+                <p className="app-muted">
                   <span className="font-medium text-slate-800">解析：</span>
                   {item.explanation}
                 </p>
               ) : null}
             </div>
 
-            <p className="mt-2 text-xs text-slate-500">
+            <p className="mt-2 text-meta text-slate-500">
               {item.filename} · 最近答错：{new Date(item.lastWrongAt).toLocaleString('zh-CN')}
             </p>
 
             <div className="mt-3 flex flex-wrap gap-2">
               <Link
                 href={`/documents/${item.documentId}/practice`}
-                className="inline-flex h-8 items-center rounded-md border border-slate-300 px-3 text-xs text-slate-700 hover:bg-slate-50"
+                className="inline-flex h-8 items-center rounded-md border border-slate-300 px-3 text-meta text-slate-700 hover:bg-slate-50"
               >
                 去刷题
               </Link>
@@ -127,7 +127,7 @@ export function WrongAnswerList({ items }: Props) {
                     void remove(item.id);
                   }
                 }}
-                className="inline-flex h-8 items-center rounded-md border border-red-200 px-3 text-xs text-red-700 hover:bg-red-50 disabled:opacity-60"
+                className="inline-flex h-8 items-center rounded-md border border-red-200 px-3 text-meta text-red-700 hover:bg-red-50 disabled:opacity-60"
               >
                 移出错题本
               </button>

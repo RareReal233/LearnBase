@@ -121,31 +121,31 @@ export function SettingsForm({ presets, initial }: Props) {
   }
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm" aria-labelledby="ai-settings-heading">
+    <section className="rounded-card border border-slate-200 bg-surface p-6 shadow-card" aria-labelledby="ai-settings-heading">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h2 id="ai-settings-heading" className="text-base font-semibold">
             模型服务商
           </h2>
-          <p className="mt-1 text-sm text-slate-600">
+          <p className="mt-1 text-body app-muted">
             配置仅供本机使用；Key 只会发送到你填写的 Base URL。
           </p>
         </div>
-        <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-xs text-slate-600">
+        <span className="rounded-full border border-slate-200 bg-slate-50 px-3 py-1 text-meta app-muted">
           当前生效来源：{SOURCE_LABELS[saved.source]}
         </span>
       </div>
 
       <form className="mt-5 space-y-4" onSubmit={handleSave}>
         <div>
-          <label htmlFor="ai-provider" className="block text-sm font-medium text-slate-700">
+          <label htmlFor="ai-provider" className="block text-body font-medium text-slate-700">
             服务商
           </label>
           <select
             id="ai-provider"
             value={provider}
             onChange={(event) => handleProviderChange(event.target.value)}
-            className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+            className="mt-1 block w-full rounded-lg border border-slate-300 bg-surface px-3 py-2 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
           >
             {presets.map((preset) => (
               <option key={preset.id} value={preset.id}>
@@ -154,7 +154,7 @@ export function SettingsForm({ presets, initial }: Props) {
             ))}
           </select>
           {selectedPreset ? (
-            <p className="mt-1 text-xs text-slate-500">
+            <p className="mt-1 text-meta text-slate-500">
               协议：{PROTOCOL_LABELS[selectedPreset.protocol]}
               {selectedPreset.note ? ` · ${selectedPreset.note}` : ''}
             </p>
@@ -163,7 +163,7 @@ export function SettingsForm({ presets, initial }: Props) {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <div>
-            <label htmlFor="ai-base-url" className="block text-sm font-medium text-slate-700">
+            <label htmlFor="ai-base-url" className="block text-body font-medium text-slate-700">
               Base URL
             </label>
             <input
@@ -173,11 +173,11 @@ export function SettingsForm({ presets, initial }: Props) {
               value={baseUrl}
               onChange={(event) => setBaseUrl(event.target.value)}
               placeholder="https://api.example.com/v1"
-              className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+              className="mt-1 block w-full rounded-lg border border-slate-300 bg-surface px-3 py-2 text-body text-ink placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
             />
           </div>
           <div>
-            <label htmlFor="ai-model" className="block text-sm font-medium text-slate-700">
+            <label htmlFor="ai-model" className="block text-body font-medium text-slate-700">
               模型名
             </label>
             <input
@@ -187,13 +187,13 @@ export function SettingsForm({ presets, initial }: Props) {
               value={model}
               onChange={(event) => setModel(event.target.value)}
               placeholder="gpt-4o-mini"
-              className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+              className="mt-1 block w-full rounded-lg border border-slate-300 bg-surface px-3 py-2 text-body text-ink placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
             />
           </div>
         </div>
 
         <div>
-          <label htmlFor="ai-api-key" className="block text-sm font-medium text-slate-700">
+          <label htmlFor="ai-api-key" className="block text-body font-medium text-slate-700">
             API Key
           </label>
           <input
@@ -209,9 +209,9 @@ export function SettingsForm({ presets, initial }: Props) {
                   ? '可留空（本地 Ollama）'
                   : '粘贴你的 API Key'
             }
-            className="mt-1 block w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+            className="mt-1 block w-full rounded-lg border border-slate-300 bg-surface px-3 py-2 text-body text-ink placeholder:text-slate-400 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
           />
-          <p className="mt-1 text-xs text-slate-500">
+          <p className="mt-1 text-meta text-slate-500">
             保存后只显示掩码；浏览器不会读取到完整 Key。
           </p>
         </div>
@@ -219,7 +219,7 @@ export function SettingsForm({ presets, initial }: Props) {
         {isPlainHttp ? (
           <p
             role="status"
-            className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900"
+            className="rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-body text-amber-900"
           >
             当前使用 http 明文传输，API Key 可能被同一网络内的其他人截获。仅建议用于 localhost 上的本地服务（如 Ollama）。
           </p>
@@ -229,7 +229,7 @@ export function SettingsForm({ presets, initial }: Props) {
           <button
             type="submit"
             disabled={saving}
-            className="inline-flex h-10 items-center justify-center rounded-lg bg-slate-900 px-5 text-sm font-medium text-white transition-colors hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex h-10 items-center justify-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white transition-colors hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {saving ? '保存中…' : '保存配置'}
           </button>
@@ -237,7 +237,7 @@ export function SettingsForm({ presets, initial }: Props) {
             type="button"
             onClick={handleTest}
             disabled={testing}
-            className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 bg-white px-5 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex h-10 items-center justify-center rounded-lg border border-slate-300 bg-surface px-5 text-body font-medium text-slate-800 transition-colors hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {testing ? '测试中…' : '测试连接'}
           </button>
@@ -246,18 +246,18 @@ export function SettingsForm({ presets, initial }: Props) {
 
       <div aria-live="polite" className="mt-4 space-y-2 empty:mt-0">
         {saveError ? (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-body text-red-800">
             保存失败：{saveError}
           </p>
         ) : null}
         {saveNotice ? (
-          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-body text-emerald-800">
             {saveNotice}
           </p>
         ) : null}
         {testResult ? (
           testResult.ok ? (
-            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-900">
+            <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-body text-emerald-900">
               <p>
                 连接成功 · 延迟 {testResult.latencyMs} ms
                 {testResult.status ? ` · HTTP ${testResult.status}` : ''}
@@ -265,7 +265,7 @@ export function SettingsForm({ presets, initial }: Props) {
               {testResult.reply ? <p className="mt-1 break-words">模型回复：{testResult.reply}</p> : null}
             </div>
           ) : (
-            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-body text-red-800">
               连接失败 · 延迟 {testResult.latencyMs} ms
               {testResult.status ? ` · HTTP ${testResult.status}` : ''}：{testResult.error}
             </p>
@@ -273,7 +273,7 @@ export function SettingsForm({ presets, initial }: Props) {
         ) : null}
       </div>
 
-      <p className="mt-4 text-xs text-slate-500">
+      <p className="mt-4 text-meta text-slate-500">
         已保存：{saved.hasApiKey ? saved.apiKey : '未配置'} · 模型 {saved.model || '—'} · 更新于{' '}
         {saved.updatedAt ? new Date(saved.updatedAt).toLocaleString('zh-CN') : '—'}
       </p>

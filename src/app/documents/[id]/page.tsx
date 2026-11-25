@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { getDocumentDetail } from '@/lib/documents';
 import { listKnowledgePoints } from '@/lib/extract/knowledge';
 import { formatBytes, formatDateTime } from '@/lib/format';
+import { buildDocumentPreview } from '@/lib/preview';
 import { listQuestions } from '@/lib/questions/repository';
 import { ExtractPanel } from './extract-panel';
 import { KnowledgePanel } from './knowledge-panel';
@@ -36,34 +37,104 @@ export default async function DocumentDetailPage({
   const knowledgePoints = listKnowledgePoints(documentId);
   const questions = listQuestions(documentId);
   const publishedCount = knowledgePoints.filter((point) => point.status === 'published').length;
+  const preview = await buildDocumentPreview(detail);
 
   return (
-    <main className="mx-auto w-full max-w-4xl px-6 py-10">
+    <main className="app-page">
       <Link
         href="/documents"
-        className="inline-flex items-center gap-1 rounded-md text-sm text-slate-600 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+        className="inline-flex items-center gap-1 rounded-control text-body app-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
       >
         ← 返回资料库
       </Link>
 
       <header className="mt-4">
-        <h1 className="break-all text-2xl font-semibold tracking-tight">{document.filename}</h1>
-        <p className="mt-1 text-sm text-slate-600">
+        <div className="flex flex-wrap items-center gap-2">
+          <h1 className="app-heading break-all">{document.filename}</h1>
+          {document.status === 'original_only' ? (
+            <span className="rounded border border-warning-line bg-warning-surface px-2 py-0.5 text-meta text-warning">
+              仅原文
+            </span>
+          ) : null}
+        </div>
+        <p className="mt-1 text-body app-muted">
           {formatBytes(document.size)} · {formatDateTime(document.createdAt)} · {document.mime}
         </p>
       </header>
 
       <section className="mt-6 grid gap-4 sm:grid-cols-2" aria-label="文档概况">
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <p className="text-xs font-medium tracking-wide text-slate-500 uppercase">已抽取段落</p>
-          <p className="mt-2 text-3xl font-semibold tabular-nums">{document.passageCount}</p>
+        <div className="app-card app-card-pad">
+          <p className="text-meta font-medium tracking-wide app-subtle uppercase">已抽取段落</p>
+          <p className="mt-2 text-metric font-semibold tabular-nums">{document.passageCount}</p>
         </div>
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
-          <p className="text-xs font-medium tracking-wide text-slate-500 uppercase">原文位置依据</p>
-          <p className="mt-2 text-sm leading-6 text-slate-600">
-            {passages.length > 0 ? passages.slice(0, 3).map((p) => p.location).join('、') : '暂无可展示的位置信息'}
+        <div className="app-card app-card-pad">
+          <p className="text-meta font-medium tracking-wide app-subtle uppercase">原文位置依据</p>
+          <p className="mt-2 text-body leading-6 app-muted">
+            {passages.length > 0
+              ? passages.slice(0, 3).map((passage) => passage.location).join('、')
+              : '暂无可展示的位置信息'}
             {passages.length > 3 ? ` 等 ${passages.length} 处` : ''}
           </p>
+        </div>
+      </section>
+
+      <section className="app-card app-card-pad mt-6" aria-labelledby="preview-heading">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 id="preview-heading" className="app-subheading">
+            原文
+          </h2>
+          {document.status === 'original_only' ? (
+            <span className="rounded border border-warning-line bg-warning-surface px-2 py-0.5 text-meta text-warning">
+              未提取到文本，仅保留原文
+            </span>
+          ) : null}
+        </div>
+
+        <div className="mt-3">
+          {preview.type === 'pdf' ? (
+            <iframe
+              title="PDF 原文"
+              src={preview.url}
+              className="h-[640px] w-full rounded-control border border-line bg-canvas"
+            />
+          ) : null}
+
+          {preview.type === 'text' ? (
+            <pre className="max-h-[640px] overflow-auto whitespace-pre-wrap rounded-control border border-line bg-canvas p-4 text-body leading-6 text-ink">
+              {preview.text}
+            </pre>
+          ) : null}
+
+          {preview.type === 'html' ? (
+            <div
+              className="max-h-[640px] overflow-auto rounded-control border border-line bg-surface p-4 text-body leading-6 text-ink"
+              dangerouslySetInnerHTML={{ __html: preview.html }}
+            />
+          ) : null}
+
+          {preview.type === 'slides' ? (
+            <div className="space-y-4">
+              {preview.slides.map((slide) => (
+                <figure key={slide.slide} className="rounded-control border border-line bg-canvas p-3">
+                  <figcaption className="text-meta app-subtle">slide {slide.slide}</figcaption>
+                  {slide.images.map((image) => (
+                    // eslint-disable-next-line @next/next/no-img-element
+                    <img
+                      key={image.name}
+                      src={image.url}
+                      alt={`slide ${slide.slide} 图片`}
+                      className="mt-2 w-full rounded"
+                    />
+                  ))}
+                  {slide.text ? (
+                    <pre className="mt-2 whitespace-pre-wrap text-body leading-6 app-muted">{slide.text}</pre>
+                  ) : null}
+                </figure>
+              ))}
+            </div>
+          ) : null}
+
+          {preview.type === 'none' ? <p className="text-body app-subtle">{preview.reason}</p> : null}
         </div>
       </section>
 

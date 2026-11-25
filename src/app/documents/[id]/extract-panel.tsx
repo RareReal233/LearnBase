@@ -91,11 +91,11 @@ export function ExtractPanel({ documentId, passageCount }: Props) {
   }
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm" aria-labelledby="extract-heading">
+    <section className="rounded-card border border-slate-200 bg-surface p-6 shadow-card" aria-labelledby="extract-heading">
       <h2 id="extract-heading" className="text-base font-semibold">
         AI 抽取知识点
       </h2>
-      <p className="mt-1 text-sm text-slate-600">
+      <p className="mt-1 text-body app-muted">
         每批最多 {BATCH_SIZE} 段原文，结果以 draft 状态写入本机数据库，位置依据取自原文段落。
       </p>
 
@@ -104,32 +104,32 @@ export function ExtractPanel({ documentId, passageCount }: Props) {
           type="button"
           onClick={handleExtract}
           disabled={running || passageCount === 0}
-          className="inline-flex h-10 items-center justify-center rounded-lg bg-slate-900 px-5 text-sm font-medium text-white transition-colors hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex h-10 items-center justify-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white transition-colors hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
         >
           {running ? '抽取中…' : hasResume ? `继续抽取（第 ${startBatch + 1}/${totalBatches} 批）` : 'AI 抽取知识点'}
         </button>
-        <p className="text-xs text-slate-500">
+        <p className="text-meta text-slate-500">
           抽取会把该文档文本发送到你配置的模型服务商。
         </p>
       </div>
 
       {passageCount === 0 ? (
-        <p className="mt-3 text-sm text-amber-800">该文档没有可抽取的原文段落。</p>
+        <p className="mt-3 text-body text-amber-800">该文档没有可抽取的原文段落。</p>
       ) : null}
 
       <div aria-live="polite" className="mt-3 space-y-2 empty:mt-0">
         {progress ? (
-          <p className="text-sm text-slate-600">
+          <p className="text-body app-muted">
             第 {progress.current}/{progress.total} 批…
           </p>
         ) : null}
         {summary ? (
-          <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+          <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-body text-slate-700">
             本次抽取完成：新增 {summary.extracted} 条，跳过 {summary.skipped} 条。
           </p>
         ) : null}
         {error ? (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-body text-red-800">
             {error}
           </p>
         ) : null}

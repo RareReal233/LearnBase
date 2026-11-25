@@ -1,1 +1,103 @@
 @import "tailwindcss";
+
+/* ============================================================
+   设计令牌（Tailwind 4 @theme）
+   - 颜色：canvas / surface / line / ink / muted / subtle / 状态色
+   - 间距：page / card / stack
+   - 字号：display / metric / title / body / meta
+   - 圆角：card / control
+   - 阴影：card
+   页面与组件统一引用这些令牌，不再散落魔法值。
+   ============================================================ */
+@theme {
+  /* 颜色 */
+  --color-canvas: #f8fafc;
+  --color-surface: #ffffff;
+  --color-line: #e2e8f0;
+  --color-line-strong: #cbd5e1;
+  --color-ink: #0f172a;
+  --color-muted: #475569;
+  --color-subtle: #64748b;
+  --color-brand: #0f172a;
+  --color-brand-contrast: #ffffff;
+  --color-accent: #0369a1;
+  --color-accent-surface: #f0f9ff;
+  --color-accent-line: #bae6fd;
+  --color-success: #047857;
+  --color-success-surface: #ecfdf5;
+  --color-success-line: #a7f3d0;
+  --color-warning: #b45309;
+  --color-warning-surface: #fffbeb;
+  --color-warning-line: #fcd34d;
+  --color-danger: #b91c1c;
+  --color-danger-surface: #fef2f2;
+  --color-danger-line: #fecaca;
+
+  /* 间距 */
+  --spacing-page: 2.5rem;
+  --spacing-card: 1.5rem;
+  --spacing-stack: 0.75rem;
+
+  /* 字号层级 */
+  --text-display: 1.75rem;
+  --text-display--line-height: 2.25rem;
+  --text-metric: 1.875rem;
+  --text-metric--line-height: 2.25rem;
+  --text-title: 1.125rem;
+  --text-title--line-height: 1.75rem;
+  --text-body: 0.875rem;
+  --text-body--line-height: 1.5rem;
+  --text-meta: 0.75rem;
+  --text-meta--line-height: 1rem;
+
+  /* 圆角 */
+  --radius-card: 0.75rem;
+  --radius-control: 0.5rem;
+
+  /* 阴影 */
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.06);
+}
+
+@layer components {
+  .app-page {
+    margin-inline: auto;
+    width: 100%;
+    max-width: 56rem;
+    padding-inline: 1.5rem;
+    padding-block: var(--spacing-page);
+  }
+
+  .app-card {
+    border: 1px solid var(--color-line);
+    background-color: var(--color-surface);
+    border-radius: var(--radius-card);
+    box-shadow: var(--shadow-card);
+  }
+
+  .app-card-pad {
+    padding: var(--spacing-card);
+  }
+
+  .app-heading {
+    font-size: var(--text-display);
+    line-height: var(--text-display--line-height);
+    font-weight: 600;
+    letter-spacing: -0.01em;
+    color: var(--color-ink);
+  }
+
+  .app-subheading {
+    font-size: var(--text-title);
+    line-height: var(--text-title--line-height);
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+
+  .app-muted {
+    color: var(--color-muted);
+  }
+
+  .app-subtle {
+    color: var(--color-subtle);
+  }
+}

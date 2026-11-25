@@ -1,5 +1,5 @@
 import { getDb } from './db';
-import type { ParsedPassage } from './parse/types';
+import type { DocumentParseStatus, ParsedPassage } from './parse/types';
 
 export type DocumentSummary = {
   id: number;
@@ -8,11 +8,13 @@ export type DocumentSummary = {
   size: number;
   createdAt: string;
   passageCount: number;
+  status: DocumentParseStatus;
+  filePath: string | null;
 };
 
 export type DocumentDetail = {
   document: DocumentSummary;
-  passages: Array<{ id: number; ordinal: number; location: string }>;
+  passages: Array<{ id: number; ordinal: number; location: string; content: string }>;
 };
 
 type DocumentRow = {
@@ -20,6 +22,8 @@ type DocumentRow = {
   filename: string;
   mime: string;
   size: number;
+  file_path: string | null;
+  status: string;
   created_at: string;
   passage_count: number;
 };
@@ -32,13 +36,15 @@ function toSummary(row: DocumentRow): DocumentSummary {
     size: row.size,
     createdAt: row.created_at,
     passageCount: row.passage_count,
+    status: row.status === 'original_only' ? 'original_only' : 'parsed',
+    filePath: row.file_path,
   };
 }
 
 export function listDocuments(): DocumentSummary[] {
   const rows = getDb()
     .prepare(
-      `SELECT d.id, d.filename, d.mime, d.size, d.created_at,
+      `SELECT d.id, d.filename, d.mime, d.size, d.file_path, d.status, d.created_at,
               COUNT(p.id) AS passage_count
          FROM documents d
          LEFT JOIN raw_passages p ON p.document_id = d.id
@@ -54,7 +60,7 @@ export function getDocumentDetail(id: number): DocumentDetail | null {
   const db = getDb();
   const row = db
     .prepare(
-      `SELECT d.id, d.filename, d.mime, d.size, d.created_at,
+      `SELECT d.id, d.filename, d.mime, d.size, d.file_path, d.status, d.created_at,
               COUNT(p.id) AS passage_count
          FROM documents d
          LEFT JOIN raw_passages p ON p.document_id = d.id
@@ -67,12 +73,12 @@ export function getDocumentDetail(id: number): DocumentDetail | null {
 
   const passages = db
     .prepare(
-      `SELECT id, ordinal, location
+      `SELECT id, ordinal, location, content
          FROM raw_passages
         WHERE document_id = ?
         ORDER BY ordinal ASC`,
     )
-    .all(id) as Array<{ id: number; ordinal: number; location: string }>;
+    .all(id) as Array<{ id: number; ordinal: number; location: string; content: string }>;
 
   return { document: toSummary(row), passages };
 }
@@ -80,19 +86,24 @@ export function getDocumentDetail(id: number): DocumentDetail | null {
 /**
  * 在同一个事务内写入文档与全部段落：任一写入失败都会回滚，
  * 保证解析失败或写库异常时不会留下残缺的 documents 行。
+ * 原文件落盘后再由调用方回填 file_path。
  */
 export function insertParsedDocument(input: {
   filename: string;
   mime: string;
   size: number;
+  status: DocumentParseStatus;
   passages: ParsedPassage[];
 }): number {
   const db = getDb();
 
   const run = db.transaction((data: typeof input) => {
     const info = db
-      .prepare('INSERT INTO documents (filename, mime, size, created_at) VALUES (?, ?, ?, ?)')
-      .run(data.filename, data.mime, data.size, new Date().toISOString());
+      .prepare(
+        `INSERT INTO documents (filename, mime, size, file_path, status, created_at)
+         VALUES (?, ?, ?, NULL, ?, ?)`,
+      )
+      .run(data.filename, data.mime, data.size, data.status, new Date().toISOString());
 
     const documentId = Number(info.lastInsertRowid);
     const insertPassage = db.prepare(
@@ -107,4 +118,32 @@ export function insertParsedDocument(input: {
   });
 
   return run(input);
+}
+
+export function updateDocumentFilePath(documentId: number, filePath: string): void {
+  getDb().prepare('UPDATE documents SET file_path = ? WHERE id = ?').run(filePath, documentId);
+}
+
+/** 导入失败时回滚文档（raw_passages 由外键级联删除）。 */
+export function deleteDocument(documentId: number): void {
+  getDb().prepare('DELETE FROM documents WHERE id = ?').run(documentId);
+}
+
+export function getDocumentFileInfo(
+  documentId: number,
+): { id: number; filename: string; filePath: string | null; status: DocumentParseStatus } | null {
+  const row = getDb()
+    .prepare('SELECT id, filename, file_path, status FROM documents WHERE id = ?')
+    .get(documentId) as
+    | { id: number; filename: string; file_path: string | null; status: string }
+    | undefined;
+
+  if (!row) return null;
+
+  return {
+    id: row.id,
+    filename: row.filename,
+    filePath: row.file_path,
+    status: row.status === 'original_only' ? 'original_only' : 'parsed',
+  };
 }

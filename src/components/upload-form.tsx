@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useRef, useState } from 'react';
 
-const ACCEPTED_TYPES = '.pdf,.md,.txt,.docx';
+const ACCEPTED_TYPES = '.pdf,.md,.txt,.docx,.pptx';
 
 export function UploadForm() {
   const router = useRouter();
@@ -32,7 +32,7 @@ export function UploadForm() {
     try {
       const response = await fetch('/api/documents', { method: 'POST', body });
       const data = (await response.json().catch(() => null)) as
-        | { filename?: string; passageCount?: number; error?: string }
+        | { filename?: string; passageCount?: number; status?: string; error?: string }
         | null;
 
       if (!response.ok) {
@@ -40,7 +40,11 @@ export function UploadForm() {
         return;
       }
 
-      setNotice(`已导入「${data?.filename ?? file.name}」，解析出 ${data?.passageCount ?? 0} 个段落。`);
+      const noticeText =
+        data?.status === 'original_only'
+          ? `已导入「${data?.filename ?? file.name}」，未提取到文本，仅保留原文。`
+          : `已导入「${data?.filename ?? file.name}」，解析出 ${data?.passageCount ?? 0} 个段落。`;
+      setNotice(noticeText);
       if (inputRef.current) inputRef.current.value = '';
       router.refresh();
     } catch {
@@ -51,17 +55,17 @@ export function UploadForm() {
   }
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm" aria-labelledby="upload-heading">
-      <h2 id="upload-heading" className="text-base font-semibold">
+    <section className="app-card app-card-pad" aria-labelledby="upload-heading">
+      <h2 id="upload-heading" className="app-subheading">
         导入资料
       </h2>
-      <p className="mt-1 text-sm text-slate-600">
-        支持 PDF、Markdown、TXT 与 DOCX，文件全部保存在本机，不会上传到云端。
+      <p className="mt-1 text-body app-muted">
+        支持 PDF、Markdown、TXT、DOCX 与 PPTX；扫描版 PDF 会保留原文但不做 OCR，文件全部保存在本机。
       </p>
 
       <form className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end" onSubmit={handleSubmit}>
         <div className="min-w-0 flex-1">
-          <label htmlFor="document-file" className="block text-sm font-medium text-slate-700">
+          <label htmlFor="document-file" className="block text-body font-medium text-muted">
             选择文件
           </label>
           <input
@@ -70,13 +74,13 @@ export function UploadForm() {
             name="file"
             type="file"
             accept={ACCEPTED_TYPES}
-            className="mt-1 block w-full cursor-pointer rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-700 file:mr-3 file:rounded-md file:border-0 file:bg-slate-100 file:px-3 file:py-1.5 file:text-sm file:font-medium file:text-slate-700 hover:file:bg-slate-200 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+            className="mt-1 block w-full cursor-pointer rounded-control border border-line-strong bg-surface px-3 py-2 text-body text-ink file:mr-3 file:rounded file:border-0 file:bg-canvas file:px-3 file:py-1.5 file:text-body file:font-medium file:text-muted hover:file:bg-line focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
           />
         </div>
         <button
           type="submit"
           disabled={pending}
-          className="inline-flex h-10 items-center justify-center rounded-lg bg-slate-900 px-5 text-sm font-medium text-white transition-colors hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+          className="inline-flex h-10 items-center justify-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast transition-colors hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-60"
         >
           {pending ? '解析中…' : '导入并解析'}
         </button>
@@ -84,12 +88,12 @@ export function UploadForm() {
 
       <div aria-live="polite" className="mt-3 space-y-2 empty:mt-0">
         {error ? (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-body text-red-800">
             {error}
           </p>
         ) : null}
         {notice ? (
-          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-sm text-emerald-800">
+          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-body text-emerald-800">
             {notice}
           </p>
         ) : null}

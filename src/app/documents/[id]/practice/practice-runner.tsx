@@ -47,12 +47,12 @@ export function PracticeRunner({ documentId, questions }: Props) {
 
   if (questions.length === 0) {
     return (
-      <div className="rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
-        <p className="text-sm font-medium text-slate-700">还没有已发布的习题</p>
-        <p className="mt-1 text-sm text-slate-500">回到文档页生成习题并发布后再来刷题。</p>
+      <div className="rounded-card border border-dashed border-slate-300 bg-surface px-6 py-12 text-center">
+        <p className="text-body font-medium text-slate-700">还没有已发布的习题</p>
+        <p className="mt-1 text-body text-slate-500">回到文档页生成习题并发布后再来刷题。</p>
         <Link
           href={`/documents/${documentId}`}
-          className="mt-4 inline-flex h-9 items-center rounded-lg border border-slate-300 px-4 text-sm text-slate-700 hover:bg-slate-50"
+          className="mt-4 inline-flex h-9 items-center rounded-lg border border-slate-300 px-4 text-body text-slate-700 hover:bg-slate-50"
         >
           返回文档
         </Link>
@@ -144,22 +144,22 @@ export function PracticeRunner({ documentId, questions }: Props) {
 
   if (finished) {
     return (
-      <div className="rounded-xl border border-slate-200 bg-white p-8 text-center shadow-sm">
+      <div className="rounded-card border border-slate-200 bg-surface p-8 text-center shadow-card">
         <h2 className="text-lg font-semibold">本轮完成</h2>
-        <p className="mt-2 text-sm text-slate-600">
+        <p className="mt-2 text-body app-muted">
           共作答 {answered} 题，答对 {correctCount} 题，正确率{' '}
           {answered === 0 ? 0 : Math.round((correctCount / answered) * 100)}%。
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-3">
           <Link
             href="/wrong-answers"
-            className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-sm font-medium text-white hover:bg-slate-700"
+            className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white hover:bg-slate-700"
           >
             查看错题本
           </Link>
           <Link
             href={`/documents/${documentId}`}
-            className="inline-flex h-10 items-center rounded-lg border border-slate-300 px-5 text-sm text-slate-700 hover:bg-slate-50"
+            className="inline-flex h-10 items-center rounded-lg border border-slate-300 px-5 text-body text-slate-700 hover:bg-slate-50"
           >
             返回文档
           </Link>
@@ -169,29 +169,29 @@ export function PracticeRunner({ documentId, questions }: Props) {
   }
 
   return (
-    <section className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm" aria-labelledby="practice-heading">
+    <section className="rounded-card border border-slate-200 bg-surface p-6 shadow-card" aria-labelledby="practice-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 id="practice-heading" className="text-sm font-semibold text-slate-900">
+        <h2 id="practice-heading" className="text-body font-semibold text-ink">
           第 {index + 1}/{questions.length} 题
         </h2>
         <div className="flex items-center gap-2">
-          <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-xs text-sky-800">
+          <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-meta text-sky-800">
             {QUESTION_TYPE_LABELS[question.type]}
           </span>
-          <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs text-slate-600">
+          <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-meta app-muted">
             {question.location}
           </span>
         </div>
       </div>
 
-      <p className="mt-4 text-base leading-7 font-medium text-slate-900">{question.stem}</p>
+      <p className="mt-4 text-base leading-7 font-medium text-ink">{question.stem}</p>
 
       <div className="mt-4 space-y-2">
         {question.type === 'single_choice' && question.options
           ? question.options.map((option, optionIndex) => (
               <label
                 key={optionIndex}
-                className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 hover:bg-slate-50"
+                className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-body text-slate-800 hover:bg-slate-50"
               >
                 <input
                   type="radio"
@@ -212,7 +212,7 @@ export function PracticeRunner({ documentId, questions }: Props) {
           ? question.options.map((option, optionIndex) => (
               <label
                 key={optionIndex}
-                className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 hover:bg-slate-50"
+                className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-body text-slate-800 hover:bg-slate-50"
               >
                 <input
                   type="checkbox"
@@ -241,7 +241,7 @@ export function PracticeRunner({ documentId, questions }: Props) {
             ].map((item) => (
               <label
                 key={String(item.value)}
-                className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-sm text-slate-800 hover:bg-slate-50"
+                className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-body text-slate-800 hover:bg-slate-50"
               >
                 <input
                   type="radio"
@@ -261,7 +261,7 @@ export function PracticeRunner({ documentId, questions }: Props) {
             onChange={(event) => setText(event.target.value)}
             disabled={Boolean(result)}
             placeholder="填写答案，多个空用「；」分隔"
-            className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+            className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-body focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
           />
         ) : null}
 
@@ -272,14 +272,14 @@ export function PracticeRunner({ documentId, questions }: Props) {
             rows={4}
             disabled={Boolean(result)}
             placeholder="写下你的答案，提交后对照参考答案自评"
-            className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-sm focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+            className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-body focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
           />
         ) : null}
       </div>
 
       <div aria-live="polite" className="mt-3 space-y-2 empty:mt-0">
         {error ? (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-body text-red-800">
             {error}
           </p>
         ) : null}
@@ -294,7 +294,7 @@ export function PracticeRunner({ documentId, questions }: Props) {
                   type="button"
                   disabled={submitting}
                   onClick={() => submit({ answer: text.trim(), selfCorrect: true })}
-                  className="inline-flex h-10 items-center rounded-lg bg-emerald-600 px-5 text-sm font-medium text-white hover:bg-emerald-500 disabled:opacity-60"
+                  className="inline-flex h-10 items-center rounded-lg bg-emerald-600 px-5 text-body font-medium text-white hover:bg-emerald-500 disabled:opacity-60"
                 >
                   我答对了
                 </button>
@@ -302,7 +302,7 @@ export function PracticeRunner({ documentId, questions }: Props) {
                   type="button"
                   disabled={submitting}
                   onClick={() => submit({ answer: text.trim(), selfCorrect: false })}
-                  className="inline-flex h-10 items-center rounded-lg border border-red-300 px-5 text-sm text-red-700 hover:bg-red-50 disabled:opacity-60"
+                  className="inline-flex h-10 items-center rounded-lg border border-red-300 px-5 text-body text-red-700 hover:bg-red-50 disabled:opacity-60"
                 >
                   我答错了
                 </button>
@@ -311,7 +311,7 @@ export function PracticeRunner({ documentId, questions }: Props) {
               <button
                 type="button"
                 onClick={() => setRevealed(true)}
-                className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-sm font-medium text-white hover:bg-slate-700"
+                className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white hover:bg-slate-700"
               >
                 查看参考答案
               </button>
@@ -321,7 +321,7 @@ export function PracticeRunner({ documentId, questions }: Props) {
               type="button"
               disabled={submitting}
               onClick={handleAutoSubmit}
-              className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-sm font-medium text-white hover:bg-slate-700 disabled:opacity-60"
+              className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white hover:bg-slate-700 disabled:opacity-60"
             >
               {submitting ? '提交中…' : '提交答案'}
             </button>
@@ -330,9 +330,9 @@ export function PracticeRunner({ documentId, questions }: Props) {
       ) : null}
 
       {isManual && revealed && !result ? (
-        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700">
+        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-body text-slate-700">
           <p>
-            <span className="font-medium text-slate-900">参考答案：</span>
+            <span className="font-medium text-ink">参考答案：</span>
             {formatAnswer(question)}
           </p>
           {question.explanation ? <p className="mt-1">解析：{question.explanation}</p> : null}
@@ -343,8 +343,8 @@ export function PracticeRunner({ documentId, questions }: Props) {
         <div
           className={
             result.correct
-              ? 'mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900'
-              : 'mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900'
+              ? 'mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-body text-emerald-900'
+              : 'mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-body text-red-900'
           }
         >
           <p className="font-medium">
@@ -359,7 +359,7 @@ export function PracticeRunner({ documentId, questions }: Props) {
           <button
             type="button"
             onClick={goNext}
-            className="mt-3 inline-flex h-9 items-center rounded-lg bg-slate-900 px-4 text-sm font-medium text-white hover:bg-slate-700"
+            className="mt-3 inline-flex h-9 items-center rounded-lg bg-slate-900 px-4 text-body font-medium text-white hover:bg-slate-700"
           >
             {index + 1 >= questions.length ? '完成本轮' : '下一题'}
           </button>

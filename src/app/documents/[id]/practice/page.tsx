@@ -26,17 +26,17 @@ export default async function PracticePage({ params }: { params: Promise<{ id: s
   const questions = listPracticeQuestions(documentId);
 
   return (
-    <main className="mx-auto w-full max-w-4xl px-6 py-10">
+    <main className="app-page">
       <Link
         href={`/documents/${documentId}`}
-        className="inline-flex items-center gap-1 rounded-md text-sm text-slate-600 hover:text-slate-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+        className="inline-flex items-center gap-1 rounded-control text-body app-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
       >
         ← 返回文档
       </Link>
 
       <header className="mt-4">
-        <h1 className="text-2xl font-semibold tracking-tight">刷题</h1>
-        <p className="mt-1 text-sm text-slate-600">
+        <h1 className="app-heading">刷题</h1>
+        <p className="mt-1 text-body app-muted">
           {detail.document.filename} · 已发布 {questions.length} 题 · 答错的题会进入错题本
         </p>
       </header>

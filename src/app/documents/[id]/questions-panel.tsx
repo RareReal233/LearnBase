@@ -159,13 +159,13 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
           习题审核
         </h2>
         <div className="flex flex-wrap items-center gap-2">
-          <span className="rounded-full border border-slate-200 bg-white px-3 py-1 text-xs text-slate-600">
+          <span className="rounded-full border border-slate-200 bg-surface px-3 py-1 text-meta app-muted">
             共 {questions.length} 条 · 已发布 {publishedQuestions} 条
           </span>
           {publishedQuestions > 0 ? (
             <Link
               href={`/documents/${documentId}/practice`}
-              className="inline-flex h-8 items-center rounded-lg bg-slate-900 px-4 text-xs font-medium text-white hover:bg-slate-700"
+              className="inline-flex h-8 items-center rounded-lg bg-slate-900 px-4 text-meta font-medium text-white hover:bg-slate-700"
             >
               开始刷题
             </Link>
@@ -173,8 +173,8 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
         </div>
       </div>
 
-      <div className="mt-3 rounded-xl border border-slate-200 bg-white p-6 shadow-sm">
-        <p className="text-sm text-slate-600">
+      <div className="mt-3 rounded-card border border-slate-200 bg-surface p-6 shadow-card">
+        <p className="text-body app-muted">
           基于已发布知识点分批生成习题（每批最多 {BATCH_SIZE} 条），生成结果为草稿，审核通过后再发布。
         </p>
         <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -182,32 +182,32 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
             type="button"
             onClick={handleGenerate}
             disabled={running || publishedCount === 0}
-            className="inline-flex h-10 items-center justify-center rounded-lg bg-slate-900 px-5 text-sm font-medium text-white transition-colors hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
+            className="inline-flex h-10 items-center justify-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white transition-colors hover:bg-slate-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {running ? '生成中…' : hasResume ? `继续生成（第 ${startBatch + 1}/${totalBatches} 批）` : 'AI 生成习题'}
           </button>
-          <p className="text-xs text-slate-500">
+          <p className="text-meta text-slate-500">
             生成会把已发布知识点的内容发送到你配置的模型服务商。
           </p>
         </div>
 
         {publishedCount === 0 ? (
-          <p className="mt-3 text-sm text-amber-800">请先在上方发布至少一条知识点。</p>
+          <p className="mt-3 text-body text-amber-800">请先在上方发布至少一条知识点。</p>
         ) : null}
 
         <div aria-live="polite" className="mt-3 space-y-2 empty:mt-0">
           {progress ? (
-            <p className="text-sm text-slate-600">
+            <p className="text-body app-muted">
               第 {progress.current}/{progress.total} 批…
             </p>
           ) : null}
           {summary ? (
-            <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-sm text-slate-700">
+            <p className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-body text-slate-700">
               本次生成完成：新增 {summary.generated} 条，跳过 {summary.skipped} 条。
             </p>
           ) : null}
           {error ? (
-            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-sm text-red-800">
+            <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-body text-red-800">
               {error}
             </p>
           ) : null}
@@ -215,7 +215,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
       </div>
 
       {questions.length > 0 ? (
-        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-surface px-3 py-2 text-meta app-muted">
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
@@ -231,7 +231,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
             type="button"
             disabled={selected.length === 0 || batchBusy}
             onClick={() => void runBatch('publish')}
-            className="inline-flex h-7 items-center rounded-md border border-slate-300 px-2 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex h-7 items-center rounded-md border border-slate-300 px-2 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             批量发布
           </button>
@@ -239,7 +239,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
             type="button"
             disabled={selected.length === 0 || batchBusy}
             onClick={() => void runBatch('draft')}
-            className="inline-flex h-7 items-center rounded-md border border-slate-300 px-2 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex h-7 items-center rounded-md border border-slate-300 px-2 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             批量退回
           </button>
@@ -247,7 +247,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
             type="button"
             disabled={selected.length === 0 || batchBusy}
             onClick={() => void runBatch('delete')}
-            className="inline-flex h-7 items-center rounded-md border border-red-200 px-2 text-xs text-red-700 hover:bg-red-50 disabled:opacity-50"
+            className="inline-flex h-7 items-center rounded-md border border-red-200 px-2 text-meta text-red-700 hover:bg-red-50 disabled:opacity-50"
           >
             批量删除
           </button>
@@ -255,9 +255,9 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
       ) : null}
 
       {questions.length === 0 ? (
-        <div className="mt-3 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-10 text-center">
-          <p className="text-sm font-medium text-slate-700">还没有习题</p>
-          <p className="mt-1 text-sm text-slate-500">发布知识点后点击「AI 生成习题」。</p>
+        <div className="mt-3 rounded-card border border-dashed border-slate-300 bg-surface px-6 py-10 text-center">
+          <p className="text-body font-medium text-slate-700">还没有习题</p>
+          <p className="mt-1 text-body text-slate-500">发布知识点后点击「AI 生成习题」。</p>
         </div>
       ) : (
         <ul className="mt-3 space-y-3">
@@ -265,7 +265,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
             const busy = busyId === question.id;
 
             return (
-              <li key={question.id} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm">
+              <li key={question.id} className="rounded-card border border-slate-200 bg-surface p-5 shadow-card">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="flex items-center gap-2">
                     <input
@@ -274,28 +274,28 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
                       onChange={(event) => toggleSelection(question.id, event.target.checked)}
                       aria-label={`选择习题 ${question.id}`}
                     />
-                    <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-xs text-sky-800">
+                    <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-meta text-sky-800">
                       {QUESTION_TYPE_LABELS[question.type]}
                     </span>
                     <span
                       className={
                         question.status === 'published'
-                          ? 'rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-xs text-emerald-800'
-                          : 'rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-xs text-amber-800'
+                          ? 'rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-meta text-emerald-800'
+                          : 'rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-meta text-amber-800'
                       }
                     >
                       {question.status === 'published' ? '已发布' : '草稿'}
                     </span>
                   </div>
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-xs text-slate-600">
+                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-meta app-muted">
                     {question.location}
                   </span>
                 </div>
 
-                <p className="mt-2 text-sm font-medium leading-6 text-slate-900">{question.stem}</p>
+                <p className="mt-2 text-body font-medium leading-6 text-ink">{question.stem}</p>
 
                 {question.options ? (
-                  <ul className="mt-2 space-y-1 text-sm text-slate-700">
+                  <ul className="mt-2 space-y-1 text-body text-slate-700">
                     {question.options.map((option, index) => (
                       <li key={`${question.id}-${index}`}>
                         {String.fromCharCode(65 + index)}. {option}
@@ -304,17 +304,17 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
                   </ul>
                 ) : null}
 
-                <p className="mt-2 text-sm text-slate-700">
-                  <span className="font-medium text-slate-900">答案：</span>
+                <p className="mt-2 text-body text-slate-700">
+                  <span className="font-medium text-ink">答案：</span>
                   {formatAnswer(question)}
                 </p>
                 {question.explanation ? (
-                  <p className="mt-1 text-sm text-slate-600">
+                  <p className="mt-1 text-body app-muted">
                     <span className="font-medium text-slate-800">解析：</span>
                     {question.explanation}
                   </p>
                 ) : null}
-                <p className="mt-2 text-xs text-slate-500">来源知识点：{question.kpTitle}</p>
+                <p className="mt-2 text-meta text-slate-500">来源知识点：{question.kpTitle}</p>
 
                 <div className="mt-3 flex flex-wrap gap-2">
                   <button
@@ -325,7 +325,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
                         status: question.status === 'published' ? 'draft' : 'published',
                       })
                     }
-                    className="inline-flex h-8 items-center rounded-md border border-slate-300 px-3 text-xs text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                    className="inline-flex h-8 items-center rounded-md border border-slate-300 px-3 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                   >
                     {question.status === 'published' ? '退回草稿' : '发布'}
                   </button>
@@ -337,7 +337,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
                         void send(question.id, 'DELETE');
                       }
                     }}
-                    className="inline-flex h-8 items-center rounded-md border border-red-200 px-3 text-xs text-red-700 hover:bg-red-50 disabled:opacity-60"
+                    className="inline-flex h-8 items-center rounded-md border border-red-200 px-3 text-meta text-red-700 hover:bg-red-50 disabled:opacity-60"
                   >
                     删除
                   </button>

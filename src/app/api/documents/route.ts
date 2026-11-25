@@ -1,7 +1,8 @@
 import path from 'node:path';
 import { NextResponse } from 'next/server';
-import { insertParsedDocument } from '@/lib/documents';
-import { ParseError, parseFile } from '@/lib/parse';
+import { deleteDocument, insertParsedDocument, updateDocumentFilePath } from '@/lib/documents';
+import { deleteDocumentFiles, saveDocumentFile, saveSlideAssets } from '@/lib/files';
+import { ParseError, getExtension, parseFile } from '@/lib/parse';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -34,11 +35,28 @@ export async function POST(request: Request) {
 
   try {
     // 先完整解析，解析成功后才在事务中写库，避免产生残缺数据。
-    const { passages, kind } = await parseFile(filename, buffer);
-    const documentId = insertParsedDocument({ filename, mime, size: file.size, passages });
+    const { passages, kind, status, assets } = await parseFile(filename, buffer);
+    const documentId = insertParsedDocument({ filename, mime, size: file.size, status, passages });
+
+    // 原文件落盘（扫描版 PDF 也要保留，供详情页内嵌阅读）。
+    try {
+      const relativePath = saveDocumentFile(documentId, getExtension(filename), buffer);
+      updateDocumentFilePath(documentId, relativePath);
+      if (assets && assets.length > 0) {
+        saveSlideAssets(documentId, assets);
+      }
+    } catch (fileError) {
+      deleteDocument(documentId);
+      deleteDocumentFiles(documentId);
+      console.error(
+        '[api/documents] 原文件保存失败',
+        fileError instanceof Error ? fileError.name : 'unknown',
+      );
+      return NextResponse.json({ error: '原文件保存失败，已回滚本次导入。' }, { status: 500 });
+    }
 
     return NextResponse.json(
-      { id: documentId, filename, type: kind, passageCount: passages.length },
+      { id: documentId, filename, type: kind, status, passageCount: passages.length },
       { status: 201 },
     );
   } catch (error) {

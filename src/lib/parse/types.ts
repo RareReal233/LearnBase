@@ -5,11 +5,23 @@ export type ParsedPassage = {
   location: string;
 };
 
-export type ParsedKind = 'pdf' | 'markdown' | 'text' | 'docx';
+export type ParsedKind = 'pdf' | 'markdown' | 'text' | 'docx' | 'pptx';
+
+/** 解析状态：有可提取文本为 parsed；扫描版 PDF 等只有原文时为 original_only。 */
+export type DocumentParseStatus = 'parsed' | 'original_only';
+
+/** 需要落盘的附属资源（如 PPTX 页内图片）。 */
+export type ParsedAsset = {
+  slide: number;
+  name: string;
+  data: Buffer;
+};
 
 export type ParseResult = {
   kind: ParsedKind;
   passages: ParsedPassage[];
+  status: DocumentParseStatus;
+  assets?: ParsedAsset[];
 };
 
 /** 可预期的解析失败（文件损坏、格式不支持、无可提取文本等）。 */

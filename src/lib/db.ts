@@ -11,6 +11,8 @@ CREATE TABLE IF NOT EXISTS documents (
   filename   TEXT    NOT NULL,
   mime       TEXT    NOT NULL,
   size       INTEGER NOT NULL,
+  file_path  TEXT,
+  status     TEXT    NOT NULL DEFAULT 'parsed',
   created_at TEXT    NOT NULL
 );
 
@@ -122,7 +124,21 @@ export function getDb(): SqliteDb {
   const db = new Database(DB_PATH);
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);
+  migrateDocumentsTable(db);
 
   globalForDb.__learnbaseDb = db;
   return db;
+}
+
+/** 旧库平滑迁移：补 documents.file_path / documents.status 两列。 */
+function migrateDocumentsTable(db: SqliteDb): void {
+  const columns = db.prepare('PRAGMA table_info(documents)').all() as Array<{ name: string }>;
+  const names = new Set(columns.map((column) => column.name));
+
+  if (!names.has('file_path')) {
+    db.exec('ALTER TABLE documents ADD COLUMN file_path TEXT');
+  }
+  if (!names.has('status')) {
+    db.exec("ALTER TABLE documents ADD COLUMN status TEXT NOT NULL DEFAULT 'parsed'");
+  }
 }

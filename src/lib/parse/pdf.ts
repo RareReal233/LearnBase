@@ -8,7 +8,10 @@ function normalize(text: string): string {
     .trim();
 }
 
-/** PDF：按页提取文本，location 记录页码，保证知识点可溯源到具体页面。 */
+/**
+ * PDF：按页提取文本，location 记录页码。
+ * 扫描版/纯图片 PDF 没有文本层时返回空数组，由上层降级为 original_only 导入。
+ */
 export async function parsePdf(buffer: Buffer): Promise<ParsedPassage[]> {
   const { PDFParse } = await import('pdf-parse');
   const parser = new PDFParse({ data: new Uint8Array(buffer) });
@@ -19,17 +22,12 @@ export async function parsePdf(buffer: Buffer): Promise<ParsedPassage[]> {
       .map((page) => ({ pageNumber: page.num, text: normalize(page.text) }))
       .filter((page) => page.text.length > 0);
 
-    if (pages.length === 0) {
-      throw new ParseError('未能从 PDF 中提取到文本，可能是扫描版或纯图片 PDF。');
-    }
-
     return pages.map((page, index) => ({
       ordinal: index,
       content: page.text,
       location: `第 ${page.pageNumber} 页`,
     }));
   } catch (error) {
-    if (error instanceof ParseError) throw error;
     throw new ParseError(`PDF 解析失败：${errorMessage(error)}`);
   } finally {
     await parser.destroy().catch(() => undefined);

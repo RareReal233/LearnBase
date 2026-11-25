@@ -36,13 +36,27 @@ npm run dev
 
 | 类型 | 扩展名 | 解析方式 | 位置依据 |
 | --- | --- | --- | --- |
-| PDF | `.pdf` | `pdf-parse` 按页提取文本 | `第 N 页` |
+| PDF | `.pdf` | `pdf-parse` 按页提取文本；无文本层（扫描版）降级为「仅原文」 | `第 N 页` |
 | Markdown | `.md` / `.markdown` | 按段落聚合，保留行号 | `第 X-Y 行` |
 | 纯文本 | `.txt` | 按段落聚合，保留行号 | `第 X-Y 行` |
 | Word | `.docx` | `mammoth` 抽取纯文本 | `段落 N` |
-| PPT / PPTX | — | 本轮不支持，返回明确错误提示 | — |
+| PPTX | `.pptx` | `jszip` 读取 OpenXML：每页文本 + 页内图片 | `slide N` |
+| 旧版 PPT | `.ppt` | 不支持，返回明确错误提示 | — |
 
 单文件上限 20MB。解析在内存完成后才写库，解析失败不会产生残缺的文档记录。
+导入时原文件会保存到 `data/files/<id><ext>`（PPTX 页内图片在 `data/files/<id>/slides/slide-N/`），
+扫描版 PDF 不报错，`documents.status` 记为 `original_only`、段落数为 0。
+
+## 原文阅读
+
+`/documents/[id]` 顶部新增「原文」区：
+
+- PDF：浏览器内嵌渲染原文件（扫描版同样可翻页查看）；
+- PPTX：逐页显示提取出的图片与该页文本；
+- DOCX：`mammoth` 转 HTML 预览；
+- MD / TXT：直接展示原文文本。
+
+原文件与图片经 `GET /api/documents/[id]/file`（同源校验）提供，资源路径限制在该文档目录内。
 
 ## 模型配置（/settings）
 
@@ -151,7 +165,7 @@ data/learnbase.db             # 运行时生成，已 gitignore
 ## 数据库表
 
 ```sql
-documents(id, filename, mime, size, created_at)
+documents(id, filename, mime, size, file_path, status, created_at)
 raw_passages(id, document_id, ordinal, content, location)
 settings(key, value)          -- AI 配置：provider/base_url/model/api_key/updated_at
 knowledge_points(id, document_id, ordinal, title, content, location, status, created_at)
