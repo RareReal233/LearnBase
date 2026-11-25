@@ -23,11 +23,13 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 1.6 | 布局重构：左侧边栏、知识库页、刷题聚合入口、空态导入按钮 | 已完成 |
 | Stage 1.7 | 原文阅读器（搜索/高亮/跳转）、知识点与习题出处跳转、PPT 原排版预览 | 已完成 |
 | Stage 1.8 | MinerU 云端解析接入（扫描版 PDF OCR） | 已完成 |
-| Stage 1.9 | 阅读与搜索体验：公式渲染、版面流式重排、原件对照切换、全库搜索、PPT 预览简化 | 进行中 |
+| Stage 1.9 | 阅读与搜索体验：公式渲染、版面流式重排、原件对照切换、全库搜索、PPT 预览简化 | 已完成 |
+| Stage 1.10 | 按页翻页阅读器（进度记忆、原件页码对齐）、知识点与习题拆出详情页、跨文档阅读切换 | 进行中 |
 | Stage 4 | 间隔复习 + 闪卡 | 未开始 |
 
 ## 3. 技术栈与结构
 - Next.js 15（App Router）+ TypeScript 5 + Tailwind 4 + better-sqlite3，Node ≥ 20；默认不引入新依赖，**例外清单：jszip、katex（公式渲染）**；不引入 UI 组件库，原生协议用 `fetch` 手写。
+- 阅读进度存 localStorage（按 documentId 记页码），不入数据库。
 - 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
 - 关键文件：
   - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。

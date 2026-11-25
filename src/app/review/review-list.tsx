@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { LatexText } from '@/components/latex-text';
 import { formatAnswer, QUESTION_TYPE_LABELS } from '@/lib/questions/types';
 import type { QuestionAnswer, QuestionType } from '@/lib/questions/types';
 
@@ -79,13 +80,15 @@ export function ReviewList({ items }: Props) {
               </span>
             </div>
 
-            <p className="mt-2 text-body font-medium leading-6 text-ink">{item.stem}</p>
+            <p className="mt-2 text-body font-medium leading-6 text-ink">
+              <LatexText text={item.stem} />
+            </p>
 
             {item.options ? (
               <ul className="mt-2 space-y-1 text-body text-slate-700">
                 {item.options.map((option, index) => (
                   <li key={`${item.id}-${index}`}>
-                    {String.fromCharCode(65 + index)}. {option}
+                    {String.fromCharCode(65 + index)}. <LatexText text={option} />
                   </li>
                 ))}
               </ul>
@@ -94,16 +97,18 @@ export function ReviewList({ items }: Props) {
             <div className="mt-2 space-y-1 text-body">
               <p className="app-muted">
                 <span className="font-medium text-slate-800">你的答案：</span>
-                {formatAnswer({ type: item.type, options: item.options, answer: item.lastAnswer })}
+                <LatexText
+                  text={formatAnswer({ type: item.type, options: item.options, answer: item.lastAnswer })}
+                />
               </p>
               <p className="text-slate-700">
                 <span className="font-medium text-ink">正确答案：</span>
-                {formatAnswer({ type: item.type, options: item.options, answer: item.answer })}
+                <LatexText text={formatAnswer({ type: item.type, options: item.options, answer: item.answer })} />
               </p>
               {item.explanation ? (
                 <p className="app-muted">
                   <span className="font-medium text-slate-800">解析：</span>
-                  {item.explanation}
+                  <LatexText text={item.explanation} />
                 </p>
               ) : null}
             </div>

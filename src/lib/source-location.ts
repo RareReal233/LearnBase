@@ -6,8 +6,9 @@ export function locationToFocusToken(location: string): string | null {
   const slide = /^slide\s+(\d+)$/i.exec(value);
   if (slide) return `slide-${slide[1]}`;
 
-  const page = /^第\s*(\d+)\s*页$/.exec(value);
-  if (page) return `page-${page[1]}`;
+  // MinerU 落库用 `page 3`，PDF 解析落库用 `第 3 页`。
+  const page = /^(?:page\s+(\d+)|第\s*(\d+)\s*页)$/i.exec(value);
+  if (page) return `page-${page[1] ?? page[2]}`;
 
   const line = /^第\s*(\d+)(?:\s*-\s*\d+)?\s*行$/.exec(value);
   if (line) return `line-${line[1]}`;

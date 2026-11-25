@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { LatexText } from '@/components/latex-text';
 import { locationToFocusToken } from '@/lib/source-location';
 
 type KnowledgePointItem = {
@@ -238,7 +239,9 @@ export function KnowledgePanel({ documentId, points }: Props) {
                           aria-label={`选择知识点 ${point.title}`}
                           className="mt-1"
                         />
-                        <h3 className="text-body font-semibold text-ink">{point.title}</h3>
+                        <h3 className="text-body font-semibold text-ink">
+                          <LatexText text={point.title} />
+                        </h3>
                       </div>
                       <div className="flex items-center gap-2">
                         {focusToken ? (
@@ -265,7 +268,9 @@ export function KnowledgePanel({ documentId, points }: Props) {
                         </span>
                       </div>
                     </div>
-                    <p className="mt-2 text-body leading-6 text-slate-700">{point.content}</p>
+                    <p className="mt-2 text-body leading-6 text-slate-700">
+                      <LatexText text={point.content} />
+                    </p>
                     <div className="mt-3 flex flex-wrap gap-2">
                       <button
                         type="button"

@@ -30,6 +30,7 @@ npm run dev
 - 页面（左侧固定侧边栏导航）：
   - `/documents`：上传入口 + 文档列表
   - `/documents/[id]`：文档详情（原文、知识点、习题审核）
+  - `/search`：全库搜索（原文 / 知识点 / 题目）
   - `/quiz`：刷题聚合（每份文档的题目数、已答/待刷、正确率）
   - `/review`：错题本
   - `/knowledge`：全库知识点（按文档分组 + 关键词搜索）
@@ -55,9 +56,11 @@ npm run dev
 `/documents/[id]` 顶部新增「原文」区：
 
 - PDF：浏览器内嵌渲染原文件（扫描版同样可翻页查看）；
-- PPTX：逐页显示提取出的图片与该页文本；
+- MinerU 解析后的 PDF：按页的流式阅读（文字与插图按原文顺序排列，插图宽度自适应容器），顶部可切换「解析件 / 查看原件」；
+- PPTX：只按页展示文字（`slide N` + 正文，不再还原图片版面）；
 - DOCX：`mammoth` 转 HTML 预览；
 - MD / TXT：直接展示原文文本。
+- 正文中的 `$$...$$` 块级公式与 `$...$` 行内公式使用 KaTeX 渲染，知识点与习题同样生效；非法 LaTeX 会降级显示原文，不影响页面。
 
 原文件与图片经 `GET /api/documents/[id]/file`（同源校验）提供，资源路径限制在该文档目录内。
 
@@ -66,7 +69,8 @@ npm run dev
 - 按 `ordinal` 顺序展示全部原文段落，每段带 `#passage-<ordinal>` 锚点；
 - 搜索框即时过滤并高亮关键词，点击搜索结果平滑滚动到对应段落并短暂高亮；
 - 知识点与习题的位置徽标可点击，跳转 `/documents/[id]?focus=slide-N`（或 `page-N` / `line-N` / `para-N`）回原文定位；
-- PPTX 图片按 EMU 坐标（`document_assets.bbox`）还原到幻灯片原版式，空页不渲染。
+- 全库搜索见 `/search`，原文结果通过 `?focus=passage-<ordinal>` 跳回对应段落并短暂高亮；
+- PPTX 仅展示每页文字；`document_assets` 中的图片与 bbox 保留在库中，不再用于版面渲染。
 
 ## 云端解析（MinerU，扫描版 PDF）
 
@@ -78,7 +82,7 @@ npm run dev
 2. 前端每 5 秒轮询任务状态，显示「第 x/y 页」，失败时展示 `err_msg`；
 3. 任务完成后下载结果 zip，解出 `*_content_list.json`、`*_middle.json`（layout）与 `images/`；
    - 文本按 `page_idx` 合并，`raw_passages.location` 记为 `page N`；
-   - 插图按 layout 的 `bbox` 写入 `document_assets`，详情页按比例绝对定位还原到对应页；
+   - 插图按 layout 的 `bbox` 排序后写入 `document_assets`，详情页按页插入阅读流（宽度自适应，不再按坐标绝对定位）；
    - 解析页数与原 PDF 页数不一致时整批放弃，不写库；
 4. 落库成功后 `documents.status` 由 `original_only` 改为 `parsed`，可继续阅读、搜索与抽取知识点。
 

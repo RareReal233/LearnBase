@@ -10,11 +10,13 @@ import { getPdfPageCount } from '@/lib/mineru/ingest';
 import { getPublicMineruSettings } from '@/lib/mineru/settings';
 import { buildDocumentPreview } from '@/lib/preview';
 import { listQuestions } from '@/lib/questions/repository';
+import { LatexText } from '@/components/latex-text';
 import { ExtractPanel } from './extract-panel';
 import { KnowledgePanel } from './knowledge-panel';
 import { MineruPanel } from './mineru-panel';
 import { PassageReader } from './passage-reader';
 import { QuestionsPanel } from './questions-panel';
+import { ReaderTabs } from './reader-tabs';
 
 export const dynamic = 'force-dynamic';
 
@@ -52,10 +54,10 @@ export default async function DocumentDetailPage({
     document.status === 'original_only' && document.filename.toLowerCase().endsWith('.pdf');
   let scannedPageCount: number | null = null;
   if (isScannedPdf && document.filePath) {
-    const absolute = resolveStoredPath(document.filePath);
-    if (absolute && fs.existsSync(absolute)) {
+    const storedPath = resolveStoredPath(document.filePath);
+    if (storedPath && fs.existsSync(storedPath)) {
       try {
-        scannedPageCount = await getPdfPageCount(fs.readFileSync(absolute));
+        scannedPageCount = await getPdfPageCount(fs.readFileSync(storedPath));
       } catch {
         scannedPageCount = null;
       }
@@ -150,118 +152,53 @@ export default async function DocumentDetailPage({
 
           {preview.type === 'slides' ? (
             <div className="space-y-4">
-              {preview.slides.map((slide) => {
-                const hasLayout =
-                  slide.width > 0 &&
-                  slide.height > 0 &&
-                  slide.images.length > 0 &&
-                  slide.images.every((image) => image.bbox !== null);
-
-                return (
-                  <figure key={slide.slide} className="rounded-control border border-line bg-canvas p-3">
-                    <figcaption className="text-meta app-subtle">slide {slide.slide}</figcaption>
-
-                    {hasLayout ? (
-                      <div
-                        className="relative mt-2 w-full overflow-hidden rounded border border-line bg-surface"
-                        style={{ aspectRatio: `${slide.width} / ${slide.height}` }}
-                      >
-                        {slide.images.map((image) => {
-                          const bbox = image.bbox!;
-                          return (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              key={image.name}
-                              src={image.url}
-                              alt={`slide ${slide.slide} 图片`}
-                              className="absolute object-contain"
-                              style={{
-                                left: `${(bbox.x / slide.width) * 100}%`,
-                                top: `${(bbox.y / slide.height) * 100}%`,
-                                width: `${(bbox.cx / slide.width) * 100}%`,
-                                height: `${(bbox.cy / slide.height) * 100}%`,
-                              }}
-                            />
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      slide.images.map((image) => (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          key={image.name}
-                          src={image.url}
-                          alt={`slide ${slide.slide} 图片`}
-                          className="mt-2 w-full rounded"
-                        />
-                      ))
-                    )}
-
-                    {slide.text ? (
-                      <pre className="mt-2 whitespace-pre-wrap text-body leading-6 app-muted">{slide.text}</pre>
-                    ) : null}
-                  </figure>
-                );
-              })}
+              {preview.slides.map((slide) => (
+                <section key={slide.slide} className="rounded-control border border-line bg-canvas p-4">
+                  <h3 className="text-meta app-subtle">slide {slide.slide}</h3>
+                  <div className="mt-1 whitespace-pre-wrap text-body leading-6 text-ink">
+                    <LatexText text={slide.text} />
+                  </div>
+                </section>
+              ))}
             </div>
           ) : null}
 
           {preview.type === 'pages' ? (
-            <div className="space-y-4">
-              {preview.pages.map((page) => {
-                const hasLayout =
-                  page.width > 0 &&
-                  page.height > 0 &&
-                  page.images.length > 0 &&
-                  page.images.every((image) => image.bbox !== null);
-
-                return (
-                  <figure key={page.slide} className="rounded-control border border-line bg-canvas p-3">
-                    <figcaption className="text-meta app-subtle">第 {page.slide} 页</figcaption>
-
-                    {hasLayout ? (
-                      <div
-                        className="relative mt-2 w-full overflow-hidden rounded border border-line bg-surface"
-                        style={{ aspectRatio: `${page.width} / ${page.height}` }}
-                      >
-                        {page.images.map((image) => {
-                          const bbox = image.bbox!;
-                          return (
-                            // eslint-disable-next-line @next/next/no-img-element
-                            <img
-                              key={image.name}
-                              src={image.url}
-                              alt={`第 ${page.slide} 页插图`}
-                              className="absolute object-contain"
-                              style={{
-                                left: `${(bbox.x / page.width) * 100}%`,
-                                top: `${(bbox.y / page.height) * 100}%`,
-                                width: `${(bbox.cx / page.width) * 100}%`,
-                                height: `${(bbox.cy / page.height) * 100}%`,
-                              }}
-                            />
-                          );
-                        })}
-                      </div>
-                    ) : (
-                      page.images.map((image) => (
-                        // eslint-disable-next-line @next/next/no-img-element
-                        <img
-                          key={image.name}
-                          src={image.url}
-                          alt={`第 ${page.slide} 页插图`}
-                          className="mt-2 w-full rounded"
-                        />
-                      ))
-                    )}
+            <ReaderTabs
+              original={
+                <iframe
+                  title="PDF 原件"
+                  src={`/api/documents/${document.id}/file`}
+                  className="h-[640px] w-full rounded-control border border-line bg-canvas"
+                />
+              }
+            >
+              <div className="space-y-6">
+                {preview.pages.map((page) => (
+                  <article key={page.page} className="rounded-control border border-line bg-canvas p-4">
+                    <h3 className="text-meta app-subtle">第 {page.page} 页</h3>
 
                     {page.text ? (
-                      <pre className="mt-2 whitespace-pre-wrap text-body leading-6 app-muted">{page.text}</pre>
+                      <div className="mt-2 whitespace-pre-wrap text-body leading-6 text-ink">
+                        <LatexText text={page.text} />
+                      </div>
                     ) : null}
-                  </figure>
-                );
-              })}
-            </div>
+
+                    {page.images.map((image) => (
+                      <figure key={image.name} className="mt-3">
+                        {/* 阅读流插图：随容器宽度自适应，按原图比例缩放，不放大超出原图。 */}
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={image.url}
+                          alt={`第 ${page.page} 页插图`}
+                          className="h-auto max-w-full rounded border border-line"
+                        />
+                      </figure>
+                    ))}
+                  </article>
+                ))}
+              </div>
+            </ReaderTabs>
           ) : null}
 
           {preview.type === 'none' ? <p className="text-body app-subtle">{preview.reason}</p> : null}

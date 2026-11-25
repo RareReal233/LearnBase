@@ -1,7 +1,7 @@
 'use client';
 
 import { useEffect, useMemo, useRef, useState } from 'react';
-import type { ReactNode } from 'react';
+import { LatexText } from '@/components/latex-text';
 import { resolveFocusOrdinal } from '@/lib/source-location';
 
 type Passage = {
@@ -16,24 +16,6 @@ type Props = {
 };
 
 const FLASH_MS = 1600;
-
-function highlight(text: string, query: string): ReactNode {
-  const keyword = query.trim();
-  if (!keyword) return text;
-
-  const escaped = keyword.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
-
-  return parts.map((part, index) =>
-    part.toLowerCase() === keyword.toLowerCase() ? (
-      <mark key={index} className="rounded bg-warning-surface px-0.5 text-ink">
-        {part}
-      </mark>
-    ) : (
-      <span key={index}>{part}</span>
-    ),
-  );
-}
 
 function makeSnippet(content: string, query: string): string {
   const keyword = query.trim();
@@ -167,7 +149,7 @@ export function PassageReader({ passages, focus }: Props) {
                 <span className="text-meta app-subtle">#{passage.ordinal + 1}</span>
               </div>
               <p className="mt-2 whitespace-pre-wrap text-body leading-6 text-ink">
-                {highlight(passage.content, query)}
+                <LatexText text={passage.content} highlight={query} />
               </p>
             </article>
           );

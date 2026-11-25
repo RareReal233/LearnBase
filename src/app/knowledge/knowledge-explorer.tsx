@@ -1,6 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
+import { LatexText } from '@/components/latex-text';
 
 type KnowledgePointItem = {
   id: number;
@@ -84,7 +85,9 @@ export function KnowledgeExplorer({ points }: Props) {
               {group.items.map((point) => (
                 <li key={point.id} className="app-card app-card-pad">
                   <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h3 className="text-body font-semibold text-ink">{point.title}</h3>
+                    <h3 className="text-body font-semibold text-ink">
+                      <LatexText text={point.title} />
+                    </h3>
                     <div className="flex items-center gap-2">
                       <span className="rounded border border-line bg-canvas px-2 py-0.5 text-meta app-muted">
                         {point.location}
@@ -100,7 +103,9 @@ export function KnowledgeExplorer({ points }: Props) {
                       </span>
                     </div>
                   </div>
-                  <p className="mt-2 text-body leading-6 app-muted">{point.content}</p>
+                  <p className="mt-2 text-body leading-6 app-muted">
+                    <LatexText text={point.content} />
+                  </p>
                 </li>
               ))}
             </ul>

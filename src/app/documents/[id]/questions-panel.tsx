@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
+import { LatexText } from '@/components/latex-text';
 import { BATCH_SIZE } from '@/lib/extract/types';
 import { formatAnswer, QUESTION_TYPE_LABELS, type QuestionView } from '@/lib/questions/types';
 import { locationToFocusToken } from '@/lib/source-location';
@@ -304,13 +305,15 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
                   )}
                 </div>
 
-                <p className="mt-2 text-body font-medium leading-6 text-ink">{question.stem}</p>
+                <p className="mt-2 text-body font-medium leading-6 text-ink">
+                  <LatexText text={question.stem} />
+                </p>
 
                 {question.options ? (
                   <ul className="mt-2 space-y-1 text-body text-slate-700">
                     {question.options.map((option, index) => (
                       <li key={`${question.id}-${index}`}>
-                        {String.fromCharCode(65 + index)}. {option}
+                        {String.fromCharCode(65 + index)}. <LatexText text={option} />
                       </li>
                     ))}
                   </ul>
@@ -318,12 +321,12 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
 
                 <p className="mt-2 text-body text-slate-700">
                   <span className="font-medium text-ink">答案：</span>
-                  {formatAnswer(question)}
+                  <LatexText text={formatAnswer(question)} />
                 </p>
                 {question.explanation ? (
                   <p className="mt-1 text-body app-muted">
                     <span className="font-medium text-slate-800">解析：</span>
-                    {question.explanation}
+                    <LatexText text={question.explanation} />
                   </p>
                 ) : null}
                 <p className="mt-2 text-meta text-slate-500">来源知识点：{question.kpTitle}</p>

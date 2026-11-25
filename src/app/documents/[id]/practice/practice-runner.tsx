@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useState } from 'react';
+import { LatexText } from '@/components/latex-text';
 import { formatAnswer, QUESTION_TYPE_LABELS } from '@/lib/questions/types';
 import type { QuestionAnswer, QuestionType } from '@/lib/questions/types';
 
@@ -184,7 +185,9 @@ export function PracticeRunner({ documentId, questions }: Props) {
         </div>
       </div>
 
-      <p className="mt-4 text-base leading-7 font-medium text-ink">{question.stem}</p>
+      <p className="mt-4 text-base leading-7 font-medium text-ink">
+        <LatexText text={question.stem} />
+      </p>
 
       <div className="mt-4 space-y-2">
         {question.type === 'single_choice' && question.options
@@ -202,7 +205,7 @@ export function PracticeRunner({ documentId, questions }: Props) {
                   className="mt-1"
                 />
                 <span>
-                  {String.fromCharCode(65 + optionIndex)}. {option}
+                  {String.fromCharCode(65 + optionIndex)}. <LatexText text={option} />
                 </span>
               </label>
             ))
@@ -228,7 +231,7 @@ export function PracticeRunner({ documentId, questions }: Props) {
                   className="mt-1"
                 />
                 <span>
-                  {String.fromCharCode(65 + optionIndex)}. {option}
+                  {String.fromCharCode(65 + optionIndex)}. <LatexText text={option} />
                 </span>
               </label>
             ))
@@ -333,9 +336,13 @@ export function PracticeRunner({ documentId, questions }: Props) {
         <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-body text-slate-700">
           <p>
             <span className="font-medium text-ink">参考答案：</span>
-            {formatAnswer(question)}
+            <LatexText text={formatAnswer(question)} />
           </p>
-          {question.explanation ? <p className="mt-1">解析：{question.explanation}</p> : null}
+          {question.explanation ? (
+            <p className="mt-1">
+              解析：<LatexText text={question.explanation} />
+            </p>
+          ) : null}
         </div>
       ) : null}
 
@@ -353,9 +360,15 @@ export function PracticeRunner({ documentId, questions }: Props) {
           </p>
           <p className="mt-1">
             <span className="font-medium">正确答案：</span>
-            {formatAnswer({ type: question.type, options: question.options, answer: result.correctAnswer })}
+            <LatexText
+              text={formatAnswer({ type: question.type, options: question.options, answer: result.correctAnswer })}
+            />
           </p>
-          {result.explanation ? <p className="mt-1">解析：{result.explanation}</p> : null}
+          {result.explanation ? (
+            <p className="mt-1">
+              解析：<LatexText text={result.explanation} />
+            </p>
+          ) : null}
           <button
             type="button"
             onClick={goNext}

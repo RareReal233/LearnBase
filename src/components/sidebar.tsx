@@ -35,6 +35,16 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    href: '/search',
+    label: '搜索',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
+      </svg>
+    ),
+  },
+  {
     href: '/quiz',
     label: '刷题',
     icon: (
