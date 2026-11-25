@@ -162,6 +162,7 @@ export type KnowledgePointListItem = {
   content: string;
   location: string;
   status: string;
+  createdAt: string;
 };
 
 /** 知识库页：全库知识点（带文档名），按文档分组展示。 */
@@ -174,7 +175,8 @@ export function listAllKnowledgePoints(): KnowledgePointListItem[] {
               k.title,
               k.content,
               k.location,
-              k.status
+              k.status,
+              k.created_at AS createdAt
          FROM knowledge_points k
          JOIN documents d ON d.id = k.document_id
         ORDER BY k.document_id DESC, k.ordinal ASC`,

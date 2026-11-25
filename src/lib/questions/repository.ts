@@ -24,6 +24,52 @@ function safeParseJson(value: string | null): unknown {
   }
 }
 
+export type QuestionListItem = QuestionView & {
+  documentId: number;
+  filename: string;
+};
+
+/** 习题页：全库习题（带文档名），按文档分组展示。 */
+export function listAllQuestions(): QuestionListItem[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT q.id,
+              q.document_id AS documentId,
+              d.filename,
+              q.knowledge_point_id AS knowledgePointId,
+              q.type,
+              q.stem,
+              q.options,
+              q.answer,
+              q.explanation,
+              q.location,
+              q.status,
+              q.created_at AS createdAt,
+              k.title AS kpTitle
+         FROM questions q
+         JOIN documents d ON d.id = q.document_id
+         LEFT JOIN knowledge_points k ON k.id = q.knowledge_point_id
+        ORDER BY q.document_id DESC, q.id ASC`,
+    )
+    .all() as Array<QuestionDbRow & { documentId: number; filename: string }>;
+
+  return rows.map((row) => ({
+    id: row.id,
+    documentId: row.documentId,
+    filename: row.filename,
+    knowledgePointId: row.knowledgePointId ?? 0,
+    type: row.type as QuestionView['type'],
+    stem: row.stem,
+    options: safeParseJson(row.options) as string[] | null,
+    answer: safeParseJson(row.answer) as QuestionAnswer,
+    explanation: row.explanation,
+    location: row.location,
+    status: row.status,
+    createdAt: row.createdAt,
+    kpTitle: row.kpTitle ?? '（知识点已删除）',
+  }));
+}
+
 export function listQuestions(documentId: number): QuestionView[] {
   const rows = getDb()
     .prepare(

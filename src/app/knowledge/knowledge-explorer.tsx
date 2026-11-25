@@ -1,7 +1,7 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import { LatexText } from '@/components/latex-text';
+import { KnowledgePanel } from '@/app/documents/[id]/knowledge-panel';
 
 type KnowledgePointItem = {
   id: number;
@@ -11,6 +11,7 @@ type KnowledgePointItem = {
   content: string;
   location: string;
   status: string;
+  createdAt: string;
 };
 
 type Props = {
@@ -81,34 +82,9 @@ export function KnowledgeExplorer({ points }: Props) {
               </span>
             </div>
 
-            <ul className="mt-3 space-y-2">
-              {group.items.map((point) => (
-                <li key={point.id} className="app-card app-card-pad">
-                  <div className="flex flex-wrap items-start justify-between gap-2">
-                    <h3 className="text-body font-semibold text-ink">
-                      <LatexText text={point.title} />
-                    </h3>
-                    <div className="flex items-center gap-2">
-                      <span className="rounded border border-line bg-canvas px-2 py-0.5 text-meta app-muted">
-                        {point.location}
-                      </span>
-                      <span
-                        className={
-                          point.status === 'published'
-                            ? 'rounded border border-success-line bg-success-surface px-2 py-0.5 text-meta text-success'
-                            : 'rounded border border-warning-line bg-warning-surface px-2 py-0.5 text-meta text-warning'
-                        }
-                      >
-                        {point.status === 'published' ? '已发布' : '草稿'}
-                      </span>
-                    </div>
-                  </div>
-                  <p className="mt-2 text-body leading-6 app-muted">
-                    <LatexText text={point.content} />
-                  </p>
-                </li>
-              ))}
-            </ul>
+            <div className="mt-3">
+              <KnowledgePanel documentId={group.documentId} points={group.items} />
+            </div>
           </section>
         ))
       )}

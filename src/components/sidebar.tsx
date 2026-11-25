@@ -77,6 +77,18 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    href: '/questions',
+    label: '习题',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <path d="M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
+        <path d="M10 8h4" />
+        <path d="M10 12h4" />
+        <path d="M10 16h2" />
+      </svg>
+    ),
+  },
+  {
     href: '/settings',
     label: '设置',
     icon: (

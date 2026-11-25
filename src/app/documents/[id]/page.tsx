@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { getDocumentDetail } from '@/lib/documents';
+import { getDocumentDetail, listDocuments } from '@/lib/documents';
 import { listKnowledgePoints } from '@/lib/extract/knowledge';
 import { resolveStoredPath } from '@/lib/files';
 import { formatBytes, formatDateTime } from '@/lib/format';
@@ -10,13 +10,13 @@ import { getPdfPageCount } from '@/lib/mineru/ingest';
 import { getPublicMineruSettings } from '@/lib/mineru/settings';
 import { buildDocumentPreview } from '@/lib/preview';
 import { listQuestions } from '@/lib/questions/repository';
+import { DocumentSwitcher } from '@/components/document-switcher';
 import { LatexText } from '@/components/latex-text';
 import { ExtractPanel } from './extract-panel';
-import { KnowledgePanel } from './knowledge-panel';
 import { MineruPanel } from './mineru-panel';
+import { PagedReader } from './paged-reader';
 import { PassageReader } from './passage-reader';
 import { QuestionsPanel } from './questions-panel';
-import { ReaderTabs } from './reader-tabs';
 
 export const dynamic = 'force-dynamic';
 
@@ -33,6 +33,7 @@ export default async function DocumentDetailPage({
 }) {
   const { id } = await params;
   const { focus } = await searchParams;
+  const focusValue = Array.isArray(focus) ? focus[0] : focus;
   const documentId = Number.parseInt(id, 10);
 
   if (!Number.isInteger(documentId) || documentId <= 0) {
@@ -50,20 +51,27 @@ export default async function DocumentDetailPage({
   const publishedCount = knowledgePoints.filter((point) => point.status === 'published').length;
   const preview = await buildDocumentPreview(detail);
 
-  const isScannedPdf =
-    document.status === 'original_only' && document.filename.toLowerCase().endsWith('.pdf');
-  let scannedPageCount: number | null = null;
-  if (isScannedPdf && document.filePath) {
+  const isPdf = document.filename.toLowerCase().endsWith('.pdf');
+  let pdfPageCount: number | null = null;
+  if (isPdf && document.filePath) {
     const storedPath = resolveStoredPath(document.filePath);
     if (storedPath && fs.existsSync(storedPath)) {
       try {
-        scannedPageCount = await getPdfPageCount(fs.readFileSync(storedPath));
+        pdfPageCount = await getPdfPageCount(fs.readFileSync(storedPath));
       } catch {
-        scannedPageCount = null;
+        pdfPageCount = null;
       }
     }
   }
+
+  const isScannedPdf = document.status === 'original_only' && isPdf;
+  const scannedPageCount = isScannedPdf ? pdfPageCount : null;
   const mineru = getPublicMineruSettings();
+  const switchableDocuments = listDocuments().map((item) => ({
+    id: item.id,
+    filename: item.filename,
+    status: item.status,
+  }));
 
   return (
     <main className="app-page">
@@ -121,11 +129,14 @@ export default async function DocumentDetailPage({
           <h2 id="preview-heading" className="app-subheading">
             原文
           </h2>
-          {document.status === 'original_only' ? (
-            <span className="rounded border border-warning-line bg-warning-surface px-2 py-0.5 text-meta text-warning">
-              未提取到文本，仅保留原文
-            </span>
-          ) : null}
+          <div className="flex flex-wrap items-center gap-2">
+            {document.status === 'original_only' ? (
+              <span className="rounded border border-warning-line bg-warning-surface px-2 py-0.5 text-meta text-warning">
+                未提取到文本，仅保留原文
+              </span>
+            ) : null}
+            <DocumentSwitcher documents={switchableDocuments} currentDocumentId={document.id} />
+          </div>
         </div>
 
         <div className="mt-3">
@@ -164,48 +175,27 @@ export default async function DocumentDetailPage({
           ) : null}
 
           {preview.type === 'pages' ? (
-            <ReaderTabs
-              original={
-                <iframe
-                  title="PDF 原件"
-                  src={`/api/documents/${document.id}/file`}
-                  className="h-[640px] w-full rounded-control border border-line bg-canvas"
-                />
+            <PagedReader
+              documentId={document.id}
+              originalUrl={`/api/documents/${document.id}/file`}
+              pages={preview.pages}
+              totalPages={
+                pdfPageCount ??
+                Math.max(1, ...preview.pages.map((page) => page.page))
               }
-            >
-              <div className="space-y-6">
-                {preview.pages.map((page) => (
-                  <article key={page.page} className="rounded-control border border-line bg-canvas p-4">
-                    <h3 className="text-meta app-subtle">第 {page.page} 页</h3>
-
-                    {page.text ? (
-                      <div className="mt-2 whitespace-pre-wrap text-body leading-6 text-ink">
-                        <LatexText text={page.text} />
-                      </div>
-                    ) : null}
-
-                    {page.images.map((image) => (
-                      <figure key={image.name} className="mt-3">
-                        {/* 阅读流插图：随容器宽度自适应，按原图比例缩放，不放大超出原图。 */}
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={image.url}
-                          alt={`第 ${page.page} 页插图`}
-                          className="h-auto max-w-full rounded border border-line"
-                        />
-                      </figure>
-                    ))}
-                  </article>
-                ))}
-              </div>
-            </ReaderTabs>
+              passages={passages.map((passage) => ({
+                ordinal: passage.ordinal,
+                location: passage.location,
+              }))}
+              focus={focusValue}
+            />
           ) : null}
 
           {preview.type === 'none' ? <p className="text-body app-subtle">{preview.reason}</p> : null}
         </div>
       </section>
 
-      {passages.length > 0 ? (
+      {passages.length > 0 && preview.type !== 'pages' ? (
         <div className="mt-6">
           <PassageReader
             passages={passages.map((passage) => ({
@@ -213,17 +203,37 @@ export default async function DocumentDetailPage({
               content: passage.content,
               location: passage.location,
             }))}
-            focus={Array.isArray(focus) ? focus[0] : focus}
+            focus={focusValue}
           />
         </div>
       ) : null}
 
-      <section className="mt-6">
-        <ExtractPanel documentId={document.id} passageCount={document.passageCount} />
+      <section className="mt-6 grid gap-3 sm:grid-cols-2" aria-label="知识点与习题入口">
+        <Link
+          href="/knowledge"
+          className="app-card app-card-pad block transition-colors hover:border-line-strong hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+        >
+          <p className="text-meta font-medium tracking-wide app-subtle uppercase">知识点</p>
+          <p className="mt-2 text-body font-medium text-ink">知识点库</p>
+          <p className="mt-1 text-meta app-subtle">
+            共 {knowledgePoints.length} 条 · 审核、编辑与发布
+          </p>
+        </Link>
+
+        <Link
+          href={`/questions?document=${document.id}`}
+          className="app-card app-card-pad block transition-colors hover:border-line-strong hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+        >
+          <p className="text-meta font-medium tracking-wide app-subtle uppercase">习题</p>
+          <p className="mt-2 text-body font-medium text-ink">习题库</p>
+          <p className="mt-1 text-meta app-subtle">
+            共 {questions.length} 条 · 按文档与题型筛选，可进入答题
+          </p>
+        </Link>
       </section>
 
-      <section className="mt-8">
-        <KnowledgePanel documentId={document.id} points={knowledgePoints} />
+      <section className="mt-6">
+        <ExtractPanel documentId={document.id} passageCount={document.passageCount} />
       </section>
 
       <section className="mt-8">
@@ -231,6 +241,7 @@ export default async function DocumentDetailPage({
           documentId={document.id}
           publishedCount={publishedCount}
           questions={questions}
+          showList={false}
         />
       </section>
     </main>

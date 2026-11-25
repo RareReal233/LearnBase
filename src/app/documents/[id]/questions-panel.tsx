@@ -12,12 +12,14 @@ type Props = {
   documentId: number;
   publishedCount: number;
   questions: QuestionView[];
+  /** false 时只保留生成入口，不渲染习题列表（详情页使用）。 */
+  showList?: boolean;
 };
 
 type GenerateResponse = { ok?: boolean; generated?: number; skipped?: number; error?: string };
 type ApiResponse = { ok?: boolean; error?: string };
 
-export function QuestionsPanel({ documentId, publishedCount, questions }: Props) {
+export function QuestionsPanel({ documentId, publishedCount, questions, showList = true }: Props) {
   const router = useRouter();
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
@@ -158,12 +160,20 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
     <section aria-labelledby="questions-heading">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 id="questions-heading" className="text-base font-semibold">
-          习题审核
+          {showList ? '习题审核' : '生成习题'}
         </h2>
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-full border border-slate-200 bg-surface px-3 py-1 text-meta app-muted">
             共 {questions.length} 条 · 已发布 {publishedQuestions} 条
           </span>
+          {!showList ? (
+            <Link
+              href={`/questions?document=${documentId}`}
+              className="inline-flex h-8 items-center rounded-lg border border-slate-300 px-3 text-meta text-slate-700 hover:bg-slate-50"
+            >
+              习题库
+            </Link>
+          ) : null}
           {publishedQuestions > 0 ? (
             <Link
               href={`/documents/${documentId}/practice`}
@@ -216,7 +226,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
         </div>
       </div>
 
-      {questions.length > 0 ? (
+      {showList && questions.length > 0 ? (
         <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-surface px-3 py-2 text-meta app-muted">
           <label className="flex items-center gap-2">
             <input
@@ -256,7 +266,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
         </div>
       ) : null}
 
-      {questions.length === 0 ? (
+      {showList ? questions.length === 0 ? (
         <div className="mt-3 rounded-card border border-dashed border-slate-300 bg-surface px-6 py-10 text-center">
           <p className="text-body font-medium text-slate-700">还没有习题</p>
           <p className="mt-1 text-body text-slate-500">发布知识点后点击「AI 生成习题」。</p>
@@ -361,7 +371,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
             );
           })}
         </ul>
-      )}
+      ) : null}
     </section>
   );
 }
