@@ -1,0 +1,21 @@
+# dependencies
+/node_modules
+
+# next.js
+/.next/
+/out/
+
+# env
+.env
+.env.*
+!.env.example
+
+# local data (SQLite)
+/data/
+
+# misc
+.DS_Store
+Thumbs.db
+*.log
+*.tsbuildinfo
+# generated screenshots

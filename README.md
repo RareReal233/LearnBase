@@ -1,0 +1,153 @@
+# LearnBase
+
+LearnBase 是一个**本地运行**的学习工作台：把 PDF / PPT / DOCX / Markdown / 文本等零散资料，
+逐步转化为「带原文位置依据的知识点 → 习题 → 刷题 → 错题 → 间隔复习」的学习闭环。
+
+当前仓库处于 **Stage 0（骨架阶段）**，只打通一条最小链路：
+
+> 导入文件 → 解析原文 → 写入本地 SQLite → 在资料库中看到文档与段落数
+
+## 技术栈
+
+- Next.js 15（App Router）+ TypeScript 5
+- Tailwind CSS 4
+- better-sqlite3（本地 SQLite）
+- 解析：`pdf-parse`（PDF，按页记录页码）、`mammoth`（DOCX）、内置按行解析（Markdown / TXT）
+- Node.js ≥ 20
+
+## 启动步骤
+
+```bash
+npm install
+cp .env.example .env   # Windows: copy .env.example .env
+npm run dev
+```
+
+打开 <http://localhost:3000>，会自动重定向到 <http://localhost:3000/documents>。
+
+- 数据库文件：`data/learnbase.db`，首次访问时自动创建（含 `documents` 与 `raw_passages` 两张表），
+  该目录已加入 `.gitignore`，不会进入版本库。
+- 页面：
+  - `/documents`：上传入口 + 文档列表
+  - `/documents/[id]`：文档详情占位页（文件名、已抽取段落数、位置依据示例）
+  - `/settings`：模型服务商与 API 配置（替代手工编辑 `.env`）
+
+## 支持的导入类型
+
+| 类型 | 扩展名 | 解析方式 | 位置依据 |
+| --- | --- | --- | --- |
+| PDF | `.pdf` | `pdf-parse` 按页提取文本 | `第 N 页` |
+| Markdown | `.md` / `.markdown` | 按段落聚合，保留行号 | `第 X-Y 行` |
+| 纯文本 | `.txt` | 按段落聚合，保留行号 | `第 X-Y 行` |
+| Word | `.docx` | `mammoth` 抽取纯文本 | `段落 N` |
+| PPT / PPTX | — | 本轮不支持，返回明确错误提示 | — |
+
+单文件上限 20MB。解析在内存完成后才写库，解析失败不会产生残缺的文档记录。
+
+## 模型配置（/settings）
+
+打开 <http://localhost:3000/settings>，选择服务商、填写 Base URL / 模型名 / API Key 后保存，
+再点「测试连接」验证连通性（发送固定合成文本 `ping`，`max_tokens ≤ 16`）。
+
+预设服务商与默认模型：
+
+| 服务商 | Base URL | 默认模型 | 协议 |
+| --- | --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1` | `gpt-4o-mini` | OpenAI 兼容 |
+| DeepSeek | `https://api.deepseek.com/v1` | `deepseek-chat` | OpenAI 兼容 |
+| Moonshot（Kimi） | `https://api.moonshot.cn/v1` | `moonshot-v1-8k` | OpenAI 兼容 |
+| 通义千问（DashScope） | `https://dashscope.aliyuncs.com/compatible-mode/v1` | `qwen-plus` | OpenAI 兼容 |
+| 智谱 GLM | `https://open.bigmodel.cn/api/paas/v4` | `glm-4-flash` | OpenAI 兼容 |
+| OpenRouter | `https://openrouter.ai/api/v1` | `openai/gpt-4o-mini` | OpenAI 兼容 |
+| Anthropic Claude | `https://api.anthropic.com/v1` | `claude-3-5-haiku-latest` | 原生 `/messages` |
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta` | `gemini-2.0-flash` | 原生 `generateContent` |
+| Ollama（本地） | `http://localhost:11434/v1` | `qwen2.5:7b` | OpenAI 兼容，Key 可留空 |
+| 自定义 | 任意 OpenAI 兼容地址 | 自填 | OpenAI 兼容 |
+
+- 配置读取顺序：**SQLite（`settings` 表）→ `.env` → 报错**；界面保存的配置优先生效。
+- Key 存储位置：本机 `data/learnbase.db` 的 `settings` 表，使用 **AES-256-GCM** 加密后写入；加密密钥在 `data/.secret-key`（同为 gitignore）。旧版明文 Key 会在首次读取时自动迁移为密文。`.env` 作为无 DB 配置时的回退（明文，由你自行管理）。
+- 接口与页面只返回掩码（如 `sk-***abcd`），任何错误信息与日志都不包含完整 Key。
+- API 路由校验同源来源，拒绝跨站与 DNS rebinding 请求：Host 仅限 `localhost` / `127.0.0.1` / `[::1]`，且 `Origin` 与 Host 不一致时返回 403。
+- 出站地址拦截：拒绝云元数据与链路本地地址（如 `169.254.169.254`、`fe80::/10`、`fd00:ec2::254`），并对域名做 DNS 解析后复核，防止 SSRF；回环与私网地址保留放行，供 Ollama / 局域网模型服务使用。
+- 「测试连接」接口有进程内限流（10 次/分钟），超限返回 429；重启服务后计数清零。
+- Base URL 使用 `http://`（如本地 Ollama）时页面会显示明文传输警告，但允许继续测试。
+
+Ollama 本地示例：
+
+1. 本机启动 Ollama 并拉取模型，例如 `ollama pull qwen2.5:7b`；
+2. 在 `/settings` 选择「Ollama（本地）」，Base URL 保持 `http://localhost:11434/v1`，Key 留空；
+3. 点击「保存配置」→「测试连接」，成功时返回延迟毫秒数与模型回复摘要。
+
+### .env 回退
+
+无数据库配置时，可继续用 `.env`（不进入版本库）：
+
+| 变量 | 说明 |
+| --- | --- |
+| `AI_BASE_URL` | 接口基地址，例如 `https://api.openai.com/v1` |
+| `AI_MODEL` | 模型名，例如 `gpt-4o-mini` |
+| `AI_API_KEY` | API Key |
+
+`.env` 回退固定按 OpenAI 兼容协议调用。
+
+连通性冒烟（与页面测试使用同一套配置解析逻辑）：
+
+```bash
+npx tsx scripts/ai-smoke.ts
+# 或
+npm run ai:smoke
+```
+
+- 成功：打印配置来源、模型名与模型回复，退出码 `0`
+- 未配置或调用失败：打印明确错误，退出码非 `0`
+
+> 除测试/冒烟固定使用的合成文本外，LearnBase 不会把用户导入的资料发送到任何外部服务。
+
+## 目录结构
+
+```
+src/
+  app/
+    page.tsx                  # / → /documents
+    documents/page.tsx        # 资料库：上传 + 列表
+    documents/[id]/page.tsx   # 文档详情占位页
+    settings/page.tsx         # 模型配置页
+    api/documents/route.ts    # 上传与解析接口
+    api/settings/route.ts     # GET 掩码配置 / PUT 保存
+    api/settings/test/route.ts# POST 连接测试
+  components/upload-form.tsx  # 上传表单（客户端组件）
+  components/settings-form.tsx# 模型配置表单（客户端组件）
+  lib/
+    db.ts                     # SQLite 连接与建表
+    documents.ts              # 文档查询 / 事务写入
+    parse/                    # 解析管道（按类型分发）
+    ai/types.ts               # 共享类型
+    ai/providers.ts           # 服务商预设
+    ai/settings.ts            # settings 表读写、掩码与校验
+    ai/provider.ts            # 配置解析 + 三种协议调用
+scripts/ai-smoke.ts           # AI 连通性冒烟
+data/learnbase.db             # 运行时生成，已 gitignore
+```
+
+## 数据库表
+
+```sql
+documents(id, filename, mime, size, created_at)
+raw_passages(id, document_id, ordinal, content, location)
+settings(key, value)          -- AI 配置：provider/base_url/model/api_key/updated_at
+```
+
+## 其他命令
+
+```bash
+npm run typecheck   # TypeScript 类型检查
+npm run build       # 生产构建
+```
+
+## 非目标
+
+不做用户登录、云同步、多人协作、移动端适配；当前阶段也不实现知识点抽取、习题、刷题与复习功能。
+
+## 示例数据声明
+
+仓库内不包含真实学习资料；测试使用的内容均为本地生成的 synthetic sample data（合成样例数据）。
