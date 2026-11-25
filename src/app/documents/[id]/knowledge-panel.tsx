@@ -1,7 +1,9 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { locationToFocusToken } from '@/lib/source-location';
 
 type KnowledgePointItem = {
   id: number;
@@ -13,12 +15,13 @@ type KnowledgePointItem = {
 };
 
 type Props = {
+  documentId: number;
   points: KnowledgePointItem[];
 };
 
 type ApiResponse = { ok?: boolean; error?: string };
 
-export function KnowledgePanel({ points }: Props) {
+export function KnowledgePanel({ documentId, points }: Props) {
   const router = useRouter();
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -176,6 +179,7 @@ export function KnowledgePanel({ points }: Props) {
           {points.map((point) => {
             const editing = editingId === point.id;
             const busy = busyId === point.id;
+            const focusToken = locationToFocusToken(point.location);
 
             return (
               <li key={point.id} className="rounded-card border border-slate-200 bg-surface p-5 shadow-card">
@@ -237,9 +241,19 @@ export function KnowledgePanel({ points }: Props) {
                         <h3 className="text-body font-semibold text-ink">{point.title}</h3>
                       </div>
                       <div className="flex items-center gap-2">
-                        <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-meta app-muted">
-                          {point.location}
-                        </span>
+                        {focusToken ? (
+                          <Link
+                            href={`/documents/${documentId}?focus=${encodeURIComponent(focusToken)}`}
+                            title="在原文中定位"
+                            className="rounded-md border border-line-strong bg-surface px-2 py-0.5 text-meta text-muted underline decoration-line-strong underline-offset-2 hover:bg-canvas hover:text-ink"
+                          >
+                            {point.location}
+                          </Link>
+                        ) : (
+                          <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-meta app-muted">
+                            {point.location}
+                          </span>
+                        )}
                         <span
                           className={
                             point.status === 'published'

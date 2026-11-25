@@ -8,6 +8,7 @@ import { buildDocumentPreview } from '@/lib/preview';
 import { listQuestions } from '@/lib/questions/repository';
 import { ExtractPanel } from './extract-panel';
 import { KnowledgePanel } from './knowledge-panel';
+import { PassageReader } from './passage-reader';
 import { QuestionsPanel } from './questions-panel';
 
 export const dynamic = 'force-dynamic';
@@ -18,10 +19,13 @@ export const metadata: Metadata = {
 
 export default async function DocumentDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams: Promise<{ focus?: string | string[] }>;
 }) {
   const { id } = await params;
+  const { focus } = await searchParams;
   const documentId = Number.parseInt(id, 10);
 
   if (!Number.isInteger(documentId) || documentId <= 0) {
@@ -114,23 +118,59 @@ export default async function DocumentDetailPage({
 
           {preview.type === 'slides' ? (
             <div className="space-y-4">
-              {preview.slides.map((slide) => (
-                <figure key={slide.slide} className="rounded-control border border-line bg-canvas p-3">
-                  <figcaption className="text-meta app-subtle">slide {slide.slide}</figcaption>
-                  {slide.images.map((image) => (
-                    // eslint-disable-next-line @next/next/no-img-element
-                    <img
-                      key={image.name}
-                      src={image.url}
-                      alt={`slide ${slide.slide} 图片`}
-                      className="mt-2 w-full rounded"
-                    />
-                  ))}
-                  {slide.text ? (
-                    <pre className="mt-2 whitespace-pre-wrap text-body leading-6 app-muted">{slide.text}</pre>
-                  ) : null}
-                </figure>
-              ))}
+              {preview.slides.map((slide) => {
+                const hasLayout =
+                  slide.width > 0 &&
+                  slide.height > 0 &&
+                  slide.images.length > 0 &&
+                  slide.images.every((image) => image.bbox !== null);
+
+                return (
+                  <figure key={slide.slide} className="rounded-control border border-line bg-canvas p-3">
+                    <figcaption className="text-meta app-subtle">slide {slide.slide}</figcaption>
+
+                    {hasLayout ? (
+                      <div
+                        className="relative mt-2 w-full overflow-hidden rounded border border-line bg-surface"
+                        style={{ aspectRatio: `${slide.width} / ${slide.height}` }}
+                      >
+                        {slide.images.map((image) => {
+                          const bbox = image.bbox!;
+                          return (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              key={image.name}
+                              src={image.url}
+                              alt={`slide ${slide.slide} 图片`}
+                              className="absolute object-contain"
+                              style={{
+                                left: `${(bbox.x / slide.width) * 100}%`,
+                                top: `${(bbox.y / slide.height) * 100}%`,
+                                width: `${(bbox.cx / slide.width) * 100}%`,
+                                height: `${(bbox.cy / slide.height) * 100}%`,
+                              }}
+                            />
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      slide.images.map((image) => (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          key={image.name}
+                          src={image.url}
+                          alt={`slide ${slide.slide} 图片`}
+                          className="mt-2 w-full rounded"
+                        />
+                      ))
+                    )}
+
+                    {slide.text ? (
+                      <pre className="mt-2 whitespace-pre-wrap text-body leading-6 app-muted">{slide.text}</pre>
+                    ) : null}
+                  </figure>
+                );
+              })}
             </div>
           ) : null}
 
@@ -138,12 +178,25 @@ export default async function DocumentDetailPage({
         </div>
       </section>
 
+      {passages.length > 0 ? (
+        <div className="mt-6">
+          <PassageReader
+            passages={passages.map((passage) => ({
+              ordinal: passage.ordinal,
+              content: passage.content,
+              location: passage.location,
+            }))}
+            focus={Array.isArray(focus) ? focus[0] : focus}
+          />
+        </div>
+      ) : null}
+
       <section className="mt-6">
         <ExtractPanel documentId={document.id} passageCount={document.passageCount} />
       </section>
 
       <section className="mt-8">
-        <KnowledgePanel points={knowledgePoints} />
+        <KnowledgePanel documentId={document.id} points={knowledgePoints} />
       </section>
 
       <section className="mt-8">

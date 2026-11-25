@@ -61,6 +61,13 @@ npm run dev
 
 原文件与图片经 `GET /api/documents/[id]/file`（同源校验）提供，资源路径限制在该文档目录内。
 
+原文阅读进一步增强：
+
+- 按 `ordinal` 顺序展示全部原文段落，每段带 `#passage-<ordinal>` 锚点；
+- 搜索框即时过滤并高亮关键词，点击搜索结果平滑滚动到对应段落并短暂高亮；
+- 知识点与习题的位置徽标可点击，跳转 `/documents/[id]?focus=slide-N`（或 `page-N` / `line-N` / `para-N`）回原文定位；
+- PPTX 图片按 EMU 坐标（`document_assets.bbox`）还原到幻灯片原版式，空页不渲染。
+
 ## 模型配置（/settings）
 
 打开 <http://localhost:3000/settings>，选择服务商、填写 Base URL / 模型名 / API Key 后保存，
@@ -176,6 +183,7 @@ questions(id, document_id, knowledge_point_id, type, stem, options, answer, expl
 attempts(id, question_id, document_id, answer, is_correct, graded_by, created_at)
 wrong_answers(id, question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at)
 ai_tasks(id, document_id, kind, total_batches, next_batch, status, inserted, skipped, error, created_at, updated_at)
+document_assets(id, document_id, slide, name, file_path, bbox, created_at)
 ```
 
 ## 其他命令

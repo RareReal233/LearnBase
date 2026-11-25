@@ -1,5 +1,6 @@
 import path from 'node:path';
 import { NextResponse } from 'next/server';
+import { insertDocumentAssets } from '@/lib/assets';
 import { deleteDocument, insertParsedDocument, updateDocumentFilePath } from '@/lib/documents';
 import { deleteDocumentFiles, saveDocumentFile, saveSlideAssets } from '@/lib/files';
 import { ParseError, getExtension, parseFile } from '@/lib/parse';
@@ -44,6 +45,7 @@ export async function POST(request: Request) {
       updateDocumentFilePath(documentId, relativePath);
       if (assets && assets.length > 0) {
         saveSlideAssets(documentId, assets);
+        insertDocumentAssets(documentId, assets);
       }
     } catch (fileError) {
       deleteDocument(documentId);

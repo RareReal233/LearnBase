@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { BATCH_SIZE } from '@/lib/extract/types';
 import { formatAnswer, QUESTION_TYPE_LABELS, type QuestionView } from '@/lib/questions/types';
+import { locationToFocusToken } from '@/lib/source-location';
 
 type Props = {
   documentId: number;
@@ -263,6 +264,7 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
         <ul className="mt-3 space-y-3">
           {questions.map((question) => {
             const busy = busyId === question.id;
+            const focusToken = locationToFocusToken(question.location);
 
             return (
               <li key={question.id} className="rounded-card border border-slate-200 bg-surface p-5 shadow-card">
@@ -287,9 +289,19 @@ export function QuestionsPanel({ documentId, publishedCount, questions }: Props)
                       {question.status === 'published' ? '已发布' : '草稿'}
                     </span>
                   </div>
-                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-meta app-muted">
-                    {question.location}
-                  </span>
+                  {focusToken ? (
+                    <Link
+                      href={`/documents/${documentId}?focus=${encodeURIComponent(focusToken)}`}
+                      title="在原文中定位"
+                      className="rounded-md border border-line-strong bg-surface px-2 py-0.5 text-meta text-muted underline decoration-line-strong underline-offset-2 hover:bg-canvas hover:text-ink"
+                    >
+                      {question.location}
+                    </Link>
+                  ) : (
+                    <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-meta app-muted">
+                      {question.location}
+                    </span>
+                  )}
                 </div>
 
                 <p className="mt-2 text-body font-medium leading-6 text-ink">{question.stem}</p>

@@ -106,6 +106,19 @@ CREATE TABLE IF NOT EXISTS ai_tasks (
 );
 
 CREATE INDEX IF NOT EXISTS idx_ai_tasks_document ON ai_tasks (document_id, kind);
+
+CREATE TABLE IF NOT EXISTS document_assets (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  slide       INTEGER NOT NULL,
+  name        TEXT    NOT NULL,
+  file_path   TEXT    NOT NULL,
+  bbox        TEXT,
+  created_at  TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_document_assets_document
+  ON document_assets (document_id, slide);
 `;
 
 type SqliteDb = Database.Database;
@@ -125,6 +138,7 @@ export function getDb(): SqliteDb {
   db.pragma('foreign_keys = ON');
   db.exec(SCHEMA);
   migrateDocumentsTable(db);
+  migrateDocumentAssetsTable(db);
 
   globalForDb.__learnbaseDb = db;
   return db;
@@ -140,5 +154,14 @@ function migrateDocumentsTable(db: SqliteDb): void {
   }
   if (!names.has('status')) {
     db.exec("ALTER TABLE documents ADD COLUMN status TEXT NOT NULL DEFAULT 'parsed'");
+  }
+}
+
+/** document_assets 旧库缺少 bbox 列时补建（新库建表语句已包含）。 */
+function migrateDocumentAssetsTable(db: SqliteDb): void {
+  const columns = db.prepare('PRAGMA table_info(document_assets)').all() as Array<{ name: string }>;
+  if (columns.length === 0) return;
+  if (!columns.some((column) => column.name === 'bbox')) {
+    db.exec('ALTER TABLE document_assets ADD COLUMN bbox TEXT');
   }
 }
