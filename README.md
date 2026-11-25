@@ -68,6 +68,29 @@ npm run dev
 - 知识点与习题的位置徽标可点击，跳转 `/documents/[id]?focus=slide-N`（或 `page-N` / `line-N` / `para-N`）回原文定位；
 - PPTX 图片按 EMU 坐标（`document_assets.bbox`）还原到幻灯片原版式，空页不渲染。
 
+## 云端解析（MinerU，扫描版 PDF）
+
+扫描版 PDF 没有文本层，导入后 `documents.status` 为 `original_only`。可在 `/settings` 开启
+「云端解析（MinerU）」并填写 Token，然后在文档详情页点击「云端解析」：
+
+1. 本地文件经 `POST https://mineru.net/api/v4/file-urls/batch` 申请上传链接，再 `PUT` 直传
+   （按官方要求不带 `Content-Type`），上传完成后 MinerU 自动提交解析任务；
+2. 前端每 5 秒轮询任务状态，显示「第 x/y 页」，失败时展示 `err_msg`；
+3. 任务完成后下载结果 zip，解出 `*_content_list.json`、`*_middle.json`（layout）与 `images/`；
+   - 文本按 `page_idx` 合并，`raw_passages.location` 记为 `page N`；
+   - 插图按 layout 的 `bbox` 写入 `document_assets`，详情页按比例绝对定位还原到对应页；
+   - 解析页数与原 PDF 页数不一致时整批放弃，不写库；
+4. 落库成功后 `documents.status` 由 `original_only` 改为 `parsed`，可继续阅读、搜索与抽取知识点。
+
+限制与说明：
+
+- 仅支持扫描版 PDF；DOCX / PPTX 不走 MinerU。MinerU 限制单文件 ≤200MB、≤600 页，超限时按钮置灰并说明原因。
+- 需在设置页显式开启并填写 Token；未开启或未填 Token 时按钮置灰。开启后扫描版 PDF 会上传至 MinerU 云端，
+  解析期间文件会离开本机（页面上有明确提示）。
+- Token 与 API Key 同等保密：AES-256-GCM 加密落库，接口只返回掩码，错误信息与日志不回显完整 Token。
+- 批量任务查询端点为按官方「批量小节」整理的假设：`GET /api/v4/extract-results/batch/{batch_id}`（取 `extract_result[0]`）。
+- 本阶段不做批量多文档解析、callback 回调（使用轮询），也不支持 docx / html / latex 结果导出。
+
 ## 模型配置（/settings）
 
 打开 <http://localhost:3000/settings>，选择服务商、填写 Base URL / 模型名 / API Key 后保存，
@@ -158,6 +181,7 @@ src/
     api/documents/route.ts    # 上传与解析接口
     api/settings/route.ts     # GET 掩码配置 / PUT 保存
     api/settings/test/route.ts# POST 连接测试
+    api/documents/[id]/mineru/# POST 提交云端解析 / GET 轮询状态
   components/upload-form.tsx  # 上传表单（客户端组件）
   components/settings-form.tsx# 模型配置表单（客户端组件）
   lib/
@@ -168,6 +192,7 @@ src/
     ai/providers.ts           # 服务商预设
     ai/settings.ts            # settings 表读写、掩码与校验
     ai/provider.ts            # 配置解析 + 三种协议调用
+    mineru/                   # MinerU 客户端、结果落库、任务状态与配置
 scripts/ai-smoke.ts           # AI 连通性冒烟
 data/learnbase.db             # 运行时生成，已 gitignore
 ```
@@ -195,7 +220,7 @@ npm run build       # 生产构建
 
 ## 非目标
 
-不做用户登录、云同步、多人协作、移动端适配；OCR 与 MinerU 云端解析尚未接入。
+不做用户登录、云同步、多人协作、移动端适配；MinerU 仅用于扫描版 PDF，不处理 DOCX / PPTX 的云端转换。
 
 ## 示例数据声明
 

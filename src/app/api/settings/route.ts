@@ -3,23 +3,33 @@ import { getPublicAISettings } from '@/lib/ai/provider';
 import { findPreset } from '@/lib/ai/providers';
 import { parseAISettingsInput, resolveApiKeyFor, saveStoredAISettings } from '@/lib/ai/settings';
 import { assertSameOrigin } from '@/lib/http/guard';
+import {
+  getPublicMineruSettings,
+  readMineruSettings,
+  saveMineruSettings,
+} from '@/lib/mineru/settings';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const NO_STORE = { 'cache-control': 'no-store' } as const;
 
-/** 返回当前配置，apiKey 恒为掩码。 */
+const AI_FIELDS = ['provider', 'baseUrl', 'model', 'apiKey'];
+
+/** 返回当前配置：AI Key 与 MinerU Token 均只返回掩码。 */
 export async function GET(request: Request) {
   const guard = assertSameOrigin(request);
   if (!guard.ok) {
     return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status, headers: NO_STORE });
   }
 
-  return NextResponse.json({ ok: true, settings: getPublicAISettings() }, { headers: NO_STORE });
+  return NextResponse.json(
+    { ok: true, settings: getPublicAISettings(), mineru: getPublicMineruSettings() },
+    { headers: NO_STORE },
+  );
 }
 
-/** 保存配置：Key 留空时沿用已保存的同服务商 Key。 */
+/** 保存 AI 配置与/或 MinerU 配置；留空的 Key / Token 沿用已保存值。 */
 export async function PUT(request: Request) {
   // 来源校验必须早于 request.json()，保证伪造请求体不会被解析。
   const guard = assertSameOrigin(request);
@@ -27,22 +37,57 @@ export async function PUT(request: Request) {
     return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status, headers: NO_STORE });
   }
 
-  const raw = await request.json().catch(() => undefined);
-  const parsed = parseAISettingsInput(raw, { requireApiKey: false });
-
-  if (!parsed.ok) {
-    return NextResponse.json({ ok: false, error: parsed.error }, { status: 400, headers: NO_STORE });
+  const raw = await request.json().catch(() => null);
+  if (!raw || typeof raw !== 'object') {
+    return NextResponse.json({ ok: false, error: '请求体必须是 JSON 对象。' }, { status: 400, headers: NO_STORE });
   }
 
-  const preset = findPreset(parsed.value.provider);
-  const apiKey = resolveApiKeyFor(parsed.value);
+  const body = raw as Record<string, unknown>;
+  const hasAI = AI_FIELDS.some((field) => field in body);
+  const hasMineru = 'mineruEnabled' in body || 'mineruToken' in body;
 
-  if (!apiKey && !preset?.keyOptional) {
-    const label = preset?.label ?? '当前服务商';
-    return NextResponse.json({ ok: false, error: `${label} 需要填写 API Key。` }, { status: 400, headers: NO_STORE });
+  if (!hasAI && !hasMineru) {
+    return NextResponse.json({ ok: false, error: '没有需要保存的配置。' }, { status: 400, headers: NO_STORE });
   }
 
-  saveStoredAISettings({ ...parsed.value, apiKey });
+  if (hasAI) {
+    const parsed = parseAISettingsInput(raw, { requireApiKey: false });
+    if (!parsed.ok) {
+      return NextResponse.json({ ok: false, error: parsed.error }, { status: 400, headers: NO_STORE });
+    }
 
-  return NextResponse.json({ ok: true, settings: getPublicAISettings() }, { headers: NO_STORE });
+    const preset = findPreset(parsed.value.provider);
+    const apiKey = resolveApiKeyFor(parsed.value);
+
+    if (!apiKey && !preset?.keyOptional) {
+      const label = preset?.label ?? '当前服务商';
+      return NextResponse.json(
+        { ok: false, error: `${label} 需要填写 API Key。` },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+
+    saveStoredAISettings({ ...parsed.value, apiKey });
+  }
+
+  if (hasMineru) {
+    const current = readMineruSettings();
+    const enabled = typeof body.mineruEnabled === 'boolean' ? body.mineruEnabled : current.enabled;
+    const inputToken = typeof body.mineruToken === 'string' ? body.mineruToken.trim() : '';
+    const token = inputToken || current.token;
+
+    if (enabled && !token) {
+      return NextResponse.json(
+        { ok: false, error: '开启云端解析需要填写 MinerU Token。' },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+
+    saveMineruSettings({ enabled, token });
+  }
+
+  return NextResponse.json(
+    { ok: true, settings: getPublicAISettings(), mineru: getPublicMineruSettings() },
+    { headers: NO_STORE },
+  );
 }

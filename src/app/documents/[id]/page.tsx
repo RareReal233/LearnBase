@@ -1,13 +1,18 @@
+import fs from 'node:fs';
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getDocumentDetail } from '@/lib/documents';
 import { listKnowledgePoints } from '@/lib/extract/knowledge';
+import { resolveStoredPath } from '@/lib/files';
 import { formatBytes, formatDateTime } from '@/lib/format';
+import { getPdfPageCount } from '@/lib/mineru/ingest';
+import { getPublicMineruSettings } from '@/lib/mineru/settings';
 import { buildDocumentPreview } from '@/lib/preview';
 import { listQuestions } from '@/lib/questions/repository';
 import { ExtractPanel } from './extract-panel';
 import { KnowledgePanel } from './knowledge-panel';
+import { MineruPanel } from './mineru-panel';
 import { PassageReader } from './passage-reader';
 import { QuestionsPanel } from './questions-panel';
 
@@ -42,6 +47,21 @@ export default async function DocumentDetailPage({
   const questions = listQuestions(documentId);
   const publishedCount = knowledgePoints.filter((point) => point.status === 'published').length;
   const preview = await buildDocumentPreview(detail);
+
+  const isScannedPdf =
+    document.status === 'original_only' && document.filename.toLowerCase().endsWith('.pdf');
+  let scannedPageCount: number | null = null;
+  if (isScannedPdf && document.filePath) {
+    const absolute = resolveStoredPath(document.filePath);
+    if (absolute && fs.existsSync(absolute)) {
+      try {
+        scannedPageCount = await getPdfPageCount(fs.readFileSync(absolute));
+      } catch {
+        scannedPageCount = null;
+      }
+    }
+  }
+  const mineru = getPublicMineruSettings();
 
   return (
     <main className="app-page">
@@ -81,6 +101,18 @@ export default async function DocumentDetailPage({
           </p>
         </div>
       </section>
+
+      {isScannedPdf ? (
+        <section className="mt-6">
+          <MineruPanel
+            documentId={document.id}
+            enabled={mineru.enabled}
+            hasToken={mineru.hasToken}
+            fileSize={document.size}
+            pageCount={scannedPageCount}
+          />
+        </section>
+      ) : null}
 
       <section className="app-card app-card-pad mt-6" aria-labelledby="preview-heading">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -167,6 +199,64 @@ export default async function DocumentDetailPage({
 
                     {slide.text ? (
                       <pre className="mt-2 whitespace-pre-wrap text-body leading-6 app-muted">{slide.text}</pre>
+                    ) : null}
+                  </figure>
+                );
+              })}
+            </div>
+          ) : null}
+
+          {preview.type === 'pages' ? (
+            <div className="space-y-4">
+              {preview.pages.map((page) => {
+                const hasLayout =
+                  page.width > 0 &&
+                  page.height > 0 &&
+                  page.images.length > 0 &&
+                  page.images.every((image) => image.bbox !== null);
+
+                return (
+                  <figure key={page.slide} className="rounded-control border border-line bg-canvas p-3">
+                    <figcaption className="text-meta app-subtle">第 {page.slide} 页</figcaption>
+
+                    {hasLayout ? (
+                      <div
+                        className="relative mt-2 w-full overflow-hidden rounded border border-line bg-surface"
+                        style={{ aspectRatio: `${page.width} / ${page.height}` }}
+                      >
+                        {page.images.map((image) => {
+                          const bbox = image.bbox!;
+                          return (
+                            // eslint-disable-next-line @next/next/no-img-element
+                            <img
+                              key={image.name}
+                              src={image.url}
+                              alt={`第 ${page.slide} 页插图`}
+                              className="absolute object-contain"
+                              style={{
+                                left: `${(bbox.x / page.width) * 100}%`,
+                                top: `${(bbox.y / page.height) * 100}%`,
+                                width: `${(bbox.cx / page.width) * 100}%`,
+                                height: `${(bbox.cy / page.height) * 100}%`,
+                              }}
+                            />
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      page.images.map((image) => (
+                        // eslint-disable-next-line @next/next/no-img-element
+                        <img
+                          key={image.name}
+                          src={image.url}
+                          alt={`第 ${page.slide} 页插图`}
+                          className="mt-2 w-full rounded"
+                        />
+                      ))
+                    )}
+
+                    {page.text ? (
+                      <pre className="mt-2 whitespace-pre-wrap text-body leading-6 app-muted">{page.text}</pre>
                     ) : null}
                   </figure>
                 );

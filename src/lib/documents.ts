@@ -131,11 +131,11 @@ export function deleteDocument(documentId: number): void {
 
 export function getDocumentFileInfo(
   documentId: number,
-): { id: number; filename: string; filePath: string | null; status: DocumentParseStatus } | null {
+): { id: number; filename: string; filePath: string | null; status: DocumentParseStatus; size: number } | null {
   const row = getDb()
-    .prepare('SELECT id, filename, file_path, status FROM documents WHERE id = ?')
+    .prepare('SELECT id, filename, file_path, status, size FROM documents WHERE id = ?')
     .get(documentId) as
-    | { id: number; filename: string; file_path: string | null; status: string }
+    | { id: number; filename: string; file_path: string | null; status: string; size: number }
     | undefined;
 
   if (!row) return null;
@@ -145,5 +145,6 @@ export function getDocumentFileInfo(
     filename: row.filename,
     filePath: row.file_path,
     status: row.status === 'original_only' ? 'original_only' : 'parsed',
+    size: row.size,
   };
 }

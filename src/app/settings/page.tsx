@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getPublicAISettings } from '@/lib/ai/provider';
 import { PROVIDER_PRESETS } from '@/lib/ai/providers';
+import { getPublicMineruSettings } from '@/lib/mineru/settings';
+import { MineruSettingsForm } from '@/components/mineru-settings-form';
 import { SettingsForm } from '@/components/settings-form';
 
 export const dynamic = 'force-dynamic';
@@ -12,6 +14,7 @@ export const metadata: Metadata = {
 
 export default function SettingsPage() {
   const initial = getPublicAISettings();
+  const mineru = getPublicMineruSettings();
 
   return (
     <main className="app-page">
@@ -33,6 +36,8 @@ export default function SettingsPage() {
       <div className="mt-6">
         <SettingsForm presets={PROVIDER_PRESETS} initial={initial} />
       </div>
+
+      <MineruSettingsForm initial={mineru} />
 
       <section className="app-card app-card-pad mt-6" aria-labelledby="security-heading">
         <h2 id="security-heading" className="app-subheading">

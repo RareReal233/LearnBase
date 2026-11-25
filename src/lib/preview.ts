@@ -26,6 +26,7 @@ export type DocumentPreview =
   | { type: 'html'; html: string }
   | { type: 'text'; text: string }
   | { type: 'slides'; slides: SlidePreview[] }
+  | { type: 'pages'; pages: SlidePreview[] }
   | { type: 'none'; reason: string };
 
 function assetUrl(documentId: number, filePath: string): string {
@@ -75,6 +76,51 @@ export async function buildDocumentPreview(detail: DocumentDetail): Promise<Docu
   const fileUrl = `/api/documents/${document.id}/file`;
 
   if (extension === '.pdf') {
+    // MinerU 云端解析后：按页 + bbox 还原版面；否则退回内嵌原文件。
+    const assetRows = listDocumentAssets(document.id);
+    const pageText = new Map<number, string>();
+    for (const passage of passages) {
+      const match = /^page\s+(\d+)$/i.exec(passage.location);
+      if (match) pageText.set(Number(match[1]), passage.content);
+    }
+
+    if (assetRows.length > 0 || pageText.size > 0) {
+      const imagesByPage = new Map<number, SlideImagePreview[]>();
+      let pageWidth = 0;
+      let pageHeight = 0;
+
+      for (const row of assetRows) {
+        const images = imagesByPage.get(row.slide) ?? [];
+        images.push({
+          name: row.name,
+          url: assetUrl(document.id, row.filePath),
+          bbox: row.bbox ? { x: row.bbox.x, y: row.bbox.y, cx: row.bbox.cx, cy: row.bbox.cy } : null,
+        });
+        imagesByPage.set(row.slide, images);
+
+        if (row.bbox && row.bbox.slideWidth > 0 && row.bbox.slideHeight > 0) {
+          pageWidth = row.bbox.slideWidth;
+          pageHeight = row.bbox.slideHeight;
+        }
+      }
+
+      const pageNumbers = new Set<number>([...pageText.keys(), ...imagesByPage.keys()]);
+      const pages = [...pageNumbers]
+        .sort((a, b) => a - b)
+        .map((page) => ({
+          slide: page,
+          text: pageText.get(page) ?? '',
+          width: pageWidth,
+          height: pageHeight,
+          images: imagesByPage.get(page) ?? [],
+        }))
+        .filter((page) => page.images.length > 0 || page.text.trim().length > 0);
+
+      if (pages.length > 0) {
+        return { type: 'pages', pages };
+      }
+    }
+
     return { type: 'pdf', url: fileUrl };
   }
 
