@@ -3,7 +3,9 @@ import Link from 'next/link';
 import { getPublicAISettings } from '@/lib/ai/provider';
 import { PROVIDER_PRESETS } from '@/lib/ai/providers';
 import { getPublicMineruSettings } from '@/lib/mineru/settings';
+import { readReviewDailyLimit } from '@/lib/review/settings';
 import { MineruSettingsForm } from '@/components/mineru-settings-form';
+import { ReviewSettingsForm } from '@/components/review-settings-form';
 import { SettingsForm } from '@/components/settings-form';
 
 export const dynamic = 'force-dynamic';
@@ -15,6 +17,7 @@ export const metadata: Metadata = {
 export default function SettingsPage() {
   const initial = getPublicAISettings();
   const mineru = getPublicMineruSettings();
+  const reviewLimit = readReviewDailyLimit();
 
   return (
     <main className="app-page">
@@ -38,6 +41,8 @@ export default function SettingsPage() {
       </div>
 
       <MineruSettingsForm initial={mineru} />
+
+      <ReviewSettingsForm initialLimit={reviewLimit} />
 
       <section className="app-card app-card-pad mt-6" aria-labelledby="security-heading">
         <h2 id="security-heading" className="app-subheading">

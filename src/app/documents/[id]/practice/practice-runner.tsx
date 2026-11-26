@@ -153,7 +153,7 @@ export function PracticeRunner({ documentId, questions }: Props) {
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-3">
           <Link
-            href="/review"
+            href="/wrong-answers"
             className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white hover:bg-slate-700"
           >
             查看错题本

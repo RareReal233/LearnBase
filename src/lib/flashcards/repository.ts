@@ -116,21 +116,27 @@ export function createFlashcard(input: {
   back: string;
   note: string | null;
 }): number {
-  const info = getDb()
-    .prepare(
-      `INSERT INTO flashcards (type, source_kind, source_id, front, back, note, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    )
-    .run(
-      input.type,
-      input.sourceKind,
-      input.sourceId,
-      input.front,
-      input.back,
-      input.note,
-      new Date().toISOString(),
-    );
-  return Number(info.lastInsertRowid);
+  const db = getDb();
+
+  return db.transaction(() => {
+    const now = new Date().toISOString();
+    const info = db
+      .prepare(
+        `INSERT INTO flashcards (type, source_kind, source_id, front, back, note, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(input.type, input.sourceKind, input.sourceId, input.front, input.back, input.note, now);
+
+    const id = Number(info.lastInsertRowid);
+    // 新建闪卡即建立复习状态，首日到期（due_at = 当前时间）。
+    db.prepare(
+      `INSERT INTO review_state (item_type, item_id, due_at)
+       VALUES ('flashcard', ?, ?)
+       ON CONFLICT(item_type, item_id) DO NOTHING`,
+    ).run(id, now);
+
+    return id;
+  })();
 }
 
 export function updateFlashcard(
@@ -144,6 +150,11 @@ export function updateFlashcard(
 }
 
 export function deleteFlashcard(id: number): boolean {
-  const info = getDb().prepare('DELETE FROM flashcards WHERE id = ?').run(id);
-  return info.changes > 0;
+  const db = getDb();
+
+  return db.transaction(() => {
+    db.prepare("DELETE FROM review_state WHERE item_type = 'flashcard' AND item_id = ?").run(id);
+    const info = db.prepare('DELETE FROM flashcards WHERE id = ?').run(id);
+    return info.changes > 0;
+  })();
 }

@@ -47,13 +47,24 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
-    href: '/review',
+    href: '/wrong-answers',
     label: '错题本',
     icon: (
       <svg {...ICON_PROPS}>
         <path d="M12 3 2 21h20L12 3z" />
         <path d="M12 9v5" />
         <path d="M12 17h.01" />
+      </svg>
+    ),
+  },
+  {
+    href: '/review',
+    label: '复习',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <path d="M3 12a9 9 0 1 0 3-6.7" />
+        <path d="M3 4v5h5" />
+        <path d="M12 8v4l3 2" />
       </svg>
     ),
   },

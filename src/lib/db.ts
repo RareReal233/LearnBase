@@ -107,6 +107,22 @@ CREATE TABLE IF NOT EXISTS wrong_answers (
 
 CREATE INDEX IF NOT EXISTS idx_wrong_answers_document ON wrong_answers (document_id);
 
+CREATE TABLE IF NOT EXISTS review_state (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_type        TEXT    NOT NULL,
+  item_id          INTEGER NOT NULL,
+  ease             REAL    NOT NULL DEFAULT 2.5,
+  interval_days    REAL    NOT NULL DEFAULT 0,
+  reps             INTEGER NOT NULL DEFAULT 0,
+  lapses           INTEGER NOT NULL DEFAULT 0,
+  due_at           TEXT    NOT NULL,
+  last_reviewed_at TEXT,
+  UNIQUE (item_type, item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_state_due ON review_state (due_at);
+CREATE INDEX IF NOT EXISTS idx_review_state_reviewed ON review_state (last_reviewed_at);
+
 CREATE TABLE IF NOT EXISTS ai_tasks (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   document_id   INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
@@ -156,6 +172,7 @@ export function getDb(): SqliteDb {
   migrateDocumentsTable(db);
   migrateDocumentAssetsTable(db);
   migrateQuestionsTable(db);
+  backfillReviewStates(db);
 
   globalForDb.__learnbaseDb = db;
   return db;
@@ -193,4 +210,44 @@ function migrateDocumentAssetsTable(db: SqliteDb): void {
   if (!columns.some((column) => column.name === 'bbox')) {
     db.exec('ALTER TABLE document_assets ADD COLUMN bbox TEXT');
   }
+}
+
+/**
+ * review_state 回填与清理：
+ * - 旧库中已存在的闪卡与错题在缺失复习状态时补建，due_at 设为当前时间，便于立即进入今日队列；
+ * - 删除闪卡/错题后遗留的孤立状态一并清理（避免复习队列出现无效条目）。
+ */
+function backfillReviewStates(db: SqliteDb): void {
+  const now = new Date().toISOString();
+
+  db.prepare(
+    `INSERT INTO review_state (item_type, item_id, due_at)
+     SELECT 'flashcard', f.id, ?
+       FROM flashcards f
+      WHERE NOT EXISTS (
+        SELECT 1 FROM review_state r
+         WHERE r.item_type = 'flashcard' AND r.item_id = f.id
+      )`,
+  ).run(now);
+
+  db.prepare(
+    `INSERT INTO review_state (item_type, item_id, due_at)
+     SELECT 'wrong_question', w.id, ?
+       FROM wrong_answers w
+      WHERE NOT EXISTS (
+        SELECT 1 FROM review_state r
+         WHERE r.item_type = 'wrong_question' AND r.item_id = w.id
+      )`,
+  ).run(now);
+
+  db.exec(
+    `DELETE FROM review_state
+      WHERE item_type = 'flashcard'
+        AND item_id NOT IN (SELECT id FROM flashcards)`,
+  );
+  db.exec(
+    `DELETE FROM review_state
+      WHERE item_type = 'wrong_question'
+        AND item_id NOT IN (SELECT id FROM wrong_answers)`,
+  );
 }

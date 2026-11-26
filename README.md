@@ -38,7 +38,8 @@ npm run dev
   - `/documents/[id]`：文档详情（PDF/PPT 按页阅读、原件对照、跳转知识库/题库）
   - `/search`：全库搜索（原文 / 知识点 / 题目；搜索历史胶囊、按资料分组分批展开）
   - `/questions`：题库（默认「习题」tab，并列切换「刷题」；全部/已收藏筛选、统一生成表单、文档/题型筛选、分组折叠与审核）
-  - `/review`：错题本（固定按资料分组、题型二级标签、组内排序、收藏、移出错题本）
+  - `/wrong-answers`：错题本（固定按资料分组、题型二级标签、组内排序、收藏、移出错题本）
+  - `/review`：复习（今日到期闪卡与错题、翻面/作答、四档评分、SM-2 调度与每日上限）
   - `/knowledge`：全库知识点（顶部统一抽取表单、按资料分组、分组重命名/折叠、关键词搜索与审核发布）
   - `/flashcards`：闪卡（知识 / 错题 / 记忆三类，按资料分组折叠，支持编辑、删除、手写与 AI 代写）
   - `/quiz`：旧路由，重定向到 `/questions?tab=quiz`
@@ -127,6 +128,7 @@ npm run dev
 - 配置读取顺序：**SQLite（`settings` 表）→ `.env` → 报错**；界面保存的配置优先生效。
 - Key 存储位置：本机 `data/learnbase.db` 的 `settings` 表，使用 **AES-256-GCM** 加密后写入；加密密钥在 `data/.secret-key`（同为 gitignore）。旧版明文 Key 会在首次读取时自动迁移为密文。`.env` 作为无 DB 配置时的回退（明文，由你自行管理）。
 - 接口与页面只返回掩码（如 `sk-***abcd`），任何错误信息与日志都不包含完整 Key。
+- 设置页「复习计划」可配置每日复习上限（`settings.review_daily_limit`，默认 50，范围 1–500）。
 - API 路由校验同源来源，拒绝跨站与 DNS rebinding 请求：Host 仅限 `localhost` / `127.0.0.1` / `[::1]`，且 `Origin` 与 Host 不一致时返回 403。
 - 出站地址拦截：拒绝云元数据与链路本地地址（如 `169.254.169.254`、`fe80::/10`、`fd00:ec2::254`），并对域名做 DNS 解析后复核，防止 SSRF；回环与私网地址保留放行，供 Ollama / 局域网模型服务使用。
 - 「测试连接」接口有进程内限流（10 次/分钟），超限返回 429；重启服务后计数清零。
@@ -180,7 +182,7 @@ npm run ai:smoke
 - `/questions?tab=quiz`：刷题聚合（原 `/quiz`，旧地址自动重定向），展示每份文档的题目数、已答/待刷与正确率。
 - `/documents/[id]/practice`：只取已发布习题，逐题作答并即时反馈；单选/多选/判断/填空自动判分，简答/计算需对照参考答案自评。
 - 每次作答写入 `attempts`；答错时同步累加 `wrong_answers`（同一题累加错误次数，不产生重复行）。
-- `/wrong-answers` 已迁移为 `/review`：错题本列表，展示题干、选项、你的答案、正确答案、解析、错误次数、最近答错时间与原文位置。
+- `/wrong-answers`：错题本列表，展示题干、选项、你的答案、正确答案、解析、错误次数、最近答错时间与原文位置。
 - 错题本固定按资料分组（复用 `documents.group_alias`）并支持折叠；题型为二级横排标签（全部/单选/多选/判断/填空/问答/计算，动态补充库中实际题型），可与组内「最近错的 / 错得最多」排序叠加。
 - 错题本顶部有「错题 / 已收藏」并列标签；已收藏栏只显示收藏且在错题本中的题。题库「习题」tab 有「全部 / 已收藏」筛选，已收藏视图包含所有收藏题（含不在错题本中的题）。
 - 收藏是题目属性（`questions.favorited`），题库与错题本共享同一状态；「移出错题本」只删除 `wrong_answers` 行，题目本身保留，之后答错会自动重新收录。
@@ -193,11 +195,22 @@ npm run ai:smoke
 `/flashcards` 汇总三类闪卡，三个 tab 可切换，列表复用知识库的分组折叠（按资料分组，记忆闪卡单独成组）：
 
 - **知识闪卡**：在 `/knowledge` 每个知识点旁点击「生成闪卡」，AI 生成正面/背面并落库，按钮变为「已生成闪卡」；顶部「全部生成闪卡」批量处理未生成项并显示 `x/y`。同一知识点只保留一张卡。
-- **错题闪卡**：在 `/review` 每张错题卡旁点击「生成闪卡」，正面为题干、背面为正确答案与解析（本地拼装，不调用 AI）；生成后按钮置为「已生成闪卡」。
+- **错题闪卡**：在 `/wrong-answers` 每张错题卡旁点击「生成闪卡」，正面为题干、背面为正确答案与解析（本地拼装，不调用 AI）；生成后按钮置为「已生成闪卡」。
 - **记忆闪卡**：在 `/flashcards` 记忆 tab 手写正面/背面/备注保存；也可用「AI 代写」输入主题与要点生成草稿，预览可编辑后再保存，丢弃则不落库。
 - 每张卡可编辑正面/背面/备注与删除；删除知识/错题闪卡后，对应页面按钮恢复为可生成态。
 - 去重由 `flashcards` 表的 `UNIQUE(source_kind, source_id)` 保证；记忆闪卡 `source_id` 为 `NULL`，允许重复创建。
-- 写接口均经同源校验；AI 错误信息统一 redact。复习调度与到期队列为下一阶段内容。
+- 写接口均经同源校验；AI 错误信息统一 redact。复习调度与到期队列见下一节。
+
+## 复习调度（SM-2 基线）
+
+`/review` 集中处理今天到期的闪卡与错题：
+
+- **今日队列**：`due_at` 早于明天 00:00 的项进入队列；闪卡先显示正面、点击「翻面看答案」后显示背面与备注；错题先显示题干，可先写下自己的作答再「对照答案」，随后显示正确答案与解析。
+- **四档评分**：忘记 = 2（reps 重置、lapses +1，次日重来）、模糊 = 3、记得 = 4、简单 = 5。`ease` 按 SM-2 公式更新（下限 1.3）；成功复习的间隔依次为 1 天、6 天，之后按 `interval × ease` 推进。错题连续两次成功（reps ≥ 2）时间隔至少 7 天，达到掌握阈值后不再进入错题复习队列。
+- **进度统计**：顶部固定展示「今日已复习 N 卡/题 · 还剩 M 卡/题需要复习」与「明日预计复习 K 张/题卡」，闪卡与错题分开计数，并配有进度条。
+- **每日上限**：设置页「复习计划」可配置每日复习上限（默认 50，范围 1–500）；达到上限后今日队列暂停出题并提示。
+- **状态生命周期**：新建闪卡即时建立复习状态并当日到期；错题首次收录时次日到期；移出错题本或删除闪卡时同步删除对应 `review_state`。
+- 评分只更新 `review_state`，不另建流水表；接口 `GET /api/review/today` 与 `POST /api/review/grade` 均做同源校验。
 
 ## 目录结构
 
@@ -238,6 +251,7 @@ questions(id, document_id, knowledge_point_id, type, stem, options, answer, expl
 attempts(id, question_id, document_id, answer, is_correct, graded_by, created_at)
 wrong_answers(id, question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at)
 flashcards(id, type, source_kind, source_id, front, back, note, created_at)
+review_state(id, item_type, item_id, ease, interval_days, reps, lapses, due_at, last_reviewed_at)
 ai_tasks(id, document_id, kind, total_batches, next_batch, status, inserted, skipped, error, created_at, updated_at)
 document_assets(id, document_id, slide, name, file_path, bbox, created_at)
 ```

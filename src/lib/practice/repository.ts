@@ -129,6 +129,17 @@ export function recordAttempt(input: {
            last_answer = excluded.last_answer,
            last_wrong_at = excluded.last_wrong_at`,
       ).run(input.questionId, input.documentId, answerJson, now, now);
+
+      // 错题答错即进入复习队列，首次收录时 due_at = 次日；已有状态不重置进度。
+      const wrong = db
+        .prepare('SELECT id FROM wrong_answers WHERE question_id = ?')
+        .get(input.questionId) as { id: number };
+      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+      db.prepare(
+        `INSERT INTO review_state (item_type, item_id, due_at)
+         VALUES ('wrong_question', ?, ?)
+         ON CONFLICT(item_type, item_id) DO NOTHING`,
+      ).run(wrong.id, tomorrow);
     }
   });
 
@@ -196,6 +207,11 @@ export function listWrongAnswers(): WrongAnswerRow[] {
 }
 
 export function deleteWrongAnswer(id: number): boolean {
-  const info = getDb().prepare('DELETE FROM wrong_answers WHERE id = ?').run(id);
-  return info.changes > 0;
+  const db = getDb();
+
+  return db.transaction(() => {
+    db.prepare("DELETE FROM review_state WHERE item_type = 'wrong_question' AND item_id = ?").run(id);
+    const info = db.prepare('DELETE FROM wrong_answers WHERE id = ?').run(id);
+    return info.changes > 0;
+  })();
 }

@@ -8,6 +8,11 @@ import {
   readMineruSettings,
   saveMineruSettings,
 } from '@/lib/mineru/settings';
+import {
+  parseReviewDailyLimit,
+  readReviewDailyLimit,
+  saveReviewDailyLimit,
+} from '@/lib/review/settings';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -24,7 +29,12 @@ export async function GET(request: Request) {
   }
 
   return NextResponse.json(
-    { ok: true, settings: getPublicAISettings(), mineru: getPublicMineruSettings() },
+    {
+      ok: true,
+      settings: getPublicAISettings(),
+      mineru: getPublicMineruSettings(),
+      review: { dailyLimit: readReviewDailyLimit() },
+    },
     { headers: NO_STORE },
   );
 }
@@ -45,8 +55,9 @@ export async function PUT(request: Request) {
   const body = raw as Record<string, unknown>;
   const hasAI = AI_FIELDS.some((field) => field in body);
   const hasMineru = 'mineruEnabled' in body || 'mineruToken' in body;
+  const hasReview = 'reviewDailyLimit' in body;
 
-  if (!hasAI && !hasMineru) {
+  if (!hasAI && !hasMineru && !hasReview) {
     return NextResponse.json({ ok: false, error: '没有需要保存的配置。' }, { status: 400, headers: NO_STORE });
   }
 
@@ -86,8 +97,21 @@ export async function PUT(request: Request) {
     saveMineruSettings({ enabled, token });
   }
 
+  if (hasReview) {
+    const parsed = parseReviewDailyLimit(body.reviewDailyLimit);
+    if (!parsed.ok) {
+      return NextResponse.json({ ok: false, error: parsed.error }, { status: 400, headers: NO_STORE });
+    }
+    saveReviewDailyLimit(parsed.value);
+  }
+
   return NextResponse.json(
-    { ok: true, settings: getPublicAISettings(), mineru: getPublicMineruSettings() },
+    {
+      ok: true,
+      settings: getPublicAISettings(),
+      mineru: getPublicMineruSettings(),
+      review: { dailyLimit: readReviewDailyLimit() },
+    },
     { headers: NO_STORE },
   );
 }
