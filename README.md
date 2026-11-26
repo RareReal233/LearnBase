@@ -36,10 +36,10 @@ npm run dev
 - 页面（左侧固定侧边栏导航）：
   - `/documents`：上传入口 + 文档列表
   - `/documents/[id]`：文档详情（PDF/PPT 按页阅读、原件对照、跳转知识库/题库）
-  - `/search`：全库搜索（原文 / 知识点 / 题目）
-  - `/questions`：题库（默认「习题」tab，并列切换「刷题」；按文档分组、文档/题型筛选、生成与审核）
+  - `/search`：全库搜索（原文 / 知识点 / 题目；搜索历史胶囊、按资料分组分批展开）
+  - `/questions`：题库（默认「习题」tab，并列切换「刷题」；顶部统一生成表单、文档/题型筛选、分组折叠与审核）
   - `/review`：错题本
-  - `/knowledge`：全库知识点（按文档分组 + AI 抽取入口 + 关键词搜索 + 审核发布）
+  - `/knowledge`：全库知识点（顶部统一抽取表单、按资料分组、分组重命名/折叠、关键词搜索与审核发布）
   - `/quiz`：旧路由，重定向到 `/questions?tab=quiz`
   - `/settings`：模型服务商与 API 配置（替代手工编辑 `.env`）
 
@@ -77,7 +77,7 @@ npm run dev
 - 原文搜索框即时过滤并高亮关键词，点击搜索结果平滑滚动到对应段落并短暂高亮；
 - 原文区右上角「切换文档」可按文件名/格式筛选并跳转到其他文档，各文档阅读进度互不串扰；
 - 知识点与习题的位置徽标可点击，跳转 `/documents/[id]?focus=slide-N`（或 `page-N` / `line-N` / `para-N`）回原文定位；
-- 全库搜索见 `/search`，原文结果通过 `?focus=passage-<ordinal>` 跳回对应段落并短暂高亮；
+- 全库搜索见 `/search`：搜索历史存 localStorage（去重、上限 20 条、最近优先），结果按资料分组，每组默认 3 条并可逐组展开；原文结果通过 `?focus=passage-<ordinal>` 跳回对应段落并短暂高亮；
 - PPTX 解析件仅展示每页文字；原排版由 pptx-wasm 在「查看原件」中渲染，`document_assets` 中的图片与 bbox 保留在库中但不再用于解析件版面。
 
 ## 云端解析（MinerU，扫描版 PDF）
@@ -167,8 +167,8 @@ npm run ai:smoke
 
 知识点与习题已从详情页拆出为独立导航页：
 
-1. **知识点**：在 `/knowledge` 对应文档分组点击「AI 抽取知识点」生成 `draft`，并可编辑标题/内容、发布或退回、删除；只有 `published` 知识点会进入习题生成。
-2. **习题生成**：在 `/questions` 对应文档分组点击「AI 生成习题」，按已发布知识点分批（每批 ≤10 条）调用模型，支持单选、多选、判断、填空、简答、计算六种题型。
+1. **知识点**：在 `/knowledge` 顶部点击「AI 抽取知识点」，在下拉框选择文档后发起抽取；进度与结果在对应分组内展示。分组可重命名（仅改显示名，原文件名不变）与折叠；`draft` 知识点可编辑、发布或退回、删除，只有 `published` 会进入习题生成。
+2. **习题生成**：在 `/questions` 顶部点击「AI 生成习题」，选择文档后按已发布知识点分批（每批 ≤10 条）调用模型，支持单选、多选、判断、填空、简答、计算六种题型；题型筛选选项由常量与库中实际题型合并生成。
 3. **习题审核**：在 `/questions` 按文档/题型筛选，生成结果为 `draft`，可发布或退回、删除，并可进入该文档答题；详情页只保留跳转到知识库/题库的入口。
 4. **落库校验**：`kpIndex` 越界、题干为空/过长、选择题选项或答案不合法、重复题目会被跳过，不写库。
 5. 生成/抽取均复用同源校验、出站地址拦截、60s 单批超时与进程内限流（各 60 次/分钟）。
@@ -213,7 +213,7 @@ data/learnbase.db             # 运行时生成，已 gitignore
 ## 数据库表
 
 ```sql
-documents(id, filename, mime, size, file_path, status, created_at)
+documents(id, filename, mime, size, file_path, status, group_alias, created_at)
 raw_passages(id, document_id, ordinal, content, location)
 settings(key, value)          -- AI 配置：provider/base_url/model/api_key/updated_at
 knowledge_points(id, document_id, ordinal, title, content, location, status, created_at)

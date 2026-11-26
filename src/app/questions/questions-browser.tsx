@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { LatexText } from '@/components/latex-text';
-import { QuestionsPanel } from '@/app/documents/[id]/questions-panel';
+import { BATCH_SIZE } from '@/lib/extract/types';
 import type { QuestionListItem } from '@/lib/questions/repository';
 import {
   QUESTION_TYPE_LABELS,
@@ -13,15 +13,27 @@ import {
 } from '@/lib/questions/types';
 import { locationToFocusToken } from '@/lib/source-location';
 
+type DocumentItem = {
+  id: number;
+  filename: string;
+  groupAlias: string | null;
+};
+
 type Props = {
   questions: QuestionListItem[];
-  documents: Array<{ id: number; filename: string }>;
+  documents: DocumentItem[];
   knowledgeCounts: Record<number, number>;
   initialDocument: string;
   initialType: string;
 };
 
 type ApiResponse = { ok?: boolean; error?: string };
+type GenerateResponse = ApiResponse & { generated?: number; skipped?: number };
+
+function displayName(document: DocumentItem): string {
+  const alias = document.groupAlias?.trim();
+  return alias ? alias : document.filename;
+}
 
 function sourceHref(documentId: number, location: string): string {
   const token = locationToFocusToken(location);
@@ -40,10 +52,31 @@ export function QuestionsBrowser({
   const router = useRouter();
   const [documentFilter, setDocumentFilter] = useState(initialDocument);
   const [typeFilter, setTypeFilter] = useState(initialType);
+  const [filtersOpen, setFiltersOpen] = useState(true);
+  const [collapsed, setCollapsed] = useState<number[]>([]);
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
+
+  const [generatorOpen, setGeneratorOpen] = useState(false);
+  const [generatorDoc, setGeneratorDoc] = useState('');
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
+  const [summary, setSummary] = useState<{ generated: number; skipped: number } | null>(null);
+  const [generatorError, setGeneratorError] = useState<string | null>(null);
+
+  const typeOptions = useMemo(() => {
+    const present = new Set(questions.map((question) => question.type));
+    const known = QUESTION_TYPES.map((type: QuestionType) => ({
+      value: type as string,
+      label: QUESTION_TYPE_LABELS[type],
+    }));
+    const extras = [...present]
+      .filter((type) => !(QUESTION_TYPES as readonly string[]).includes(type))
+      .map((type) => ({ value: type, label: type }));
+    return [...known, ...extras];
+  }, [questions]);
 
   const filtered = useMemo(
     () =>
@@ -64,13 +97,15 @@ export function QuestionsBrowser({
   const groups = useMemo(() => {
     const map = new Map<
       number,
-      { documentId: number; filename: string; items: QuestionListItem[] }
+      { documentId: number; filename: string; displayName: string; items: QuestionListItem[] }
     >();
 
     for (const question of filtered) {
+      const document = documents.find((item) => item.id === question.documentId);
       const group = map.get(question.documentId) ?? {
         documentId: question.documentId,
         filename: question.filename,
+        displayName: document ? displayName(document) : question.filename,
         items: [],
       };
       group.items.push(question);
@@ -78,13 +113,16 @@ export function QuestionsBrowser({
     }
 
     return [...map.values()];
-  }, [filtered]);
+  }, [filtered, documents]);
 
-  async function mutate(
-    id: number,
-    method: 'PATCH' | 'DELETE',
-    body?: unknown,
-  ): Promise<void> {
+  const selectedDocument = documents.find((document) => String(document.id) === generatorDoc);
+  const selectedPublishedCount = selectedDocument
+    ? (knowledgeCounts[selectedDocument.id] ?? 0)
+    : 0;
+
+  const publishedCount = filtered.filter((question) => question.status === 'published').length;
+
+  async function mutate(id: number, method: 'PATCH' | 'DELETE', body?: unknown): Promise<void> {
     setBusyId(id);
     setError(null);
 
@@ -144,54 +182,223 @@ export function QuestionsBrowser({
     setSelected((current) => (checked ? [...current, id] : current.filter((value) => value !== id)));
   }
 
-  const publishedCount = filtered.filter((question) => question.status === 'published').length;
+  function toggleCollapsed(documentId: number) {
+    setCollapsed((current) =>
+      current.includes(documentId)
+        ? current.filter((value) => value !== documentId)
+        : [...current, documentId],
+    );
+  }
+
+  async function startGeneration() {
+    if (!selectedDocument) {
+      setGeneratorError('请先选择要生成习题的文档。');
+      return;
+    }
+    if (selectedPublishedCount === 0) {
+      setGeneratorError('该文档还没有已发布知识点，请先在知识库发布。');
+      return;
+    }
+
+    setRunning(true);
+    setGeneratorError(null);
+    setSummary(null);
+
+    let startBatch = 0;
+    let totalBatches = Math.max(1, Math.ceil(selectedPublishedCount / BATCH_SIZE));
+    let generated = 0;
+    let skipped = 0;
+
+    try {
+      const taskResponse = await fetch(
+        `/api/documents/${selectedDocument.id}/tasks?kind=generate_questions`,
+      );
+      const taskData = (await taskResponse.json().catch(() => null)) as
+        | { ok?: boolean; task?: { status: string; nextBatch: number; totalBatches: number } }
+        | null;
+      if (
+        taskData?.task &&
+        taskData.task.status !== 'completed' &&
+        taskData.task.nextBatch < taskData.task.totalBatches
+      ) {
+        startBatch = taskData.task.nextBatch;
+        totalBatches = taskData.task.totalBatches;
+      }
+
+      for (let batch = startBatch; batch < totalBatches; batch += 1) {
+        setProgress({ current: batch + 1, total: totalBatches });
+
+        const response = await fetch(
+          `/api/documents/${selectedDocument.id}/questions/generate`,
+          {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ batchIndex: batch }),
+          },
+        );
+        const data = (await response.json().catch(() => null)) as GenerateResponse | null;
+
+        if (!response.ok || !data?.ok) {
+          setGeneratorError(
+            data?.error ?? `第 ${batch + 1} 批生成失败（HTTP ${response.status}）。`,
+          );
+          return;
+        }
+
+        generated += data.generated ?? 0;
+        skipped += data.skipped ?? 0;
+      }
+
+      setSummary({ generated, skipped });
+      setGeneratorOpen(false);
+      router.refresh();
+    } catch {
+      setGeneratorError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setRunning(false);
+      setProgress(null);
+    }
+  }
 
   return (
     <div>
-      <div className="mt-5 rounded-card border border-line bg-surface p-4">
-        <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="min-w-0 flex-1">
-            <label htmlFor="questions-document" className="block text-body font-medium text-ink">
-              文档
-            </label>
-            <select
-              id="questions-document"
-              value={documentFilter}
-              onChange={(event) => setDocumentFilter(event.target.value)}
-              className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-            >
-              <option value="all">全部文档</option>
-              {documents.map((document) => (
-                <option key={document.id} value={String(document.id)}>
-                  {document.filename}
-                </option>
-              ))}
-            </select>
-          </div>
-
+      <section className="mt-5 app-card app-card-pad" aria-labelledby="generate-main-heading">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <label htmlFor="questions-type" className="block text-body font-medium text-ink">
-              题型
-            </label>
-            <select
-              id="questions-type"
-              value={typeFilter}
-              onChange={(event) => setTypeFilter(event.target.value)}
-              className="mt-2 block h-10 rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-            >
-              <option value="all">全部题型</option>
-              {QUESTION_TYPES.map((type: QuestionType) => (
-                <option key={type} value={type}>
-                  {QUESTION_TYPE_LABELS[type]}
-                </option>
-              ))}
-            </select>
+            <h2 id="generate-main-heading" className="app-subheading">
+              生成习题
+            </h2>
+            <p className="mt-1 text-body app-muted">
+              选择一份资料后按已发布知识点分批生成；结果进入下方对应分组等待审核。
+            </p>
           </div>
+          <button
+            type="button"
+            onClick={() => {
+              setGeneratorOpen((value) => !value);
+              setGeneratorError(null);
+            }}
+            className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast transition-colors hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          >
+            {generatorOpen ? '收起表单' : 'AI 生成习题'}
+          </button>
         </div>
 
-        <p className="mt-3 text-meta app-subtle">
-          共 {filtered.length} 道 · 已发布 {publishedCount} 道
-        </p>
+        {generatorOpen ? (
+          <div className="mt-4 rounded-control border border-line bg-canvas p-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="min-w-0 flex-1">
+                <label htmlFor="generate-document" className="block text-body font-medium text-ink">
+                  选择文档
+                </label>
+                <select
+                  id="generate-document"
+                  value={generatorDoc}
+                  onChange={(event) => setGeneratorDoc(event.target.value)}
+                  className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                >
+                  <option value="">请选择文档</option>
+                  {documents.map((document) => (
+                    <option key={document.id} value={String(document.id)}>
+                      {displayName(document)} · 已发布知识点 {knowledgeCounts[document.id] ?? 0} 条
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() => void startGeneration()}
+                disabled={running || !selectedDocument || selectedPublishedCount === 0}
+                className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {running ? '生成中…' : '开始生成'}
+              </button>
+            </div>
+            <p className="mt-2 text-meta app-subtle">
+              生成会把所选文档的已发布知识点发送到你配置的模型服务商。
+            </p>
+            {generatorError ? (
+              <p role="alert" className="mt-2 rounded-control border border-danger-line bg-danger-surface px-3 py-2 text-body text-danger">
+                {generatorError}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+
+        <div aria-live="polite" className="mt-2 space-y-2 empty:mt-0">
+          {progress ? (
+            <p className="text-body app-muted">
+              正在生成：第 {progress.current}/{progress.total} 批…
+            </p>
+          ) : null}
+          {summary ? (
+            <p className="rounded-control border border-success-line bg-success-surface px-3 py-2 text-body text-success">
+              本次生成完成：新增 {summary.generated} 条，跳过 {summary.skipped} 条。
+            </p>
+          ) : null}
+        </div>
+      </section>
+
+      <div className="mt-4 rounded-card border border-line bg-surface p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-2 text-meta app-subtle">
+            <span>
+              共 {filtered.length} 道 · 已发布 {publishedCount} 道
+            </span>
+            {documentFilter !== 'all' || typeFilter !== 'all' ? <span>已应用筛选</span> : null}
+          </div>
+          <button
+            type="button"
+            aria-expanded={filtersOpen}
+            onClick={() => setFiltersOpen((value) => !value)}
+            className="inline-flex h-8 items-center gap-1 rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+          >
+            <span aria-hidden>{filtersOpen ? '▾' : '▸'}</span>
+            筛选
+          </button>
+        </div>
+
+        {filtersOpen ? (
+          <div className="mt-3 grid gap-3 sm:grid-cols-2">
+            <div>
+              <label htmlFor="questions-document" className="block text-body font-medium text-ink">
+                文档
+              </label>
+              <select
+                id="questions-document"
+                value={documentFilter}
+                onChange={(event) => setDocumentFilter(event.target.value)}
+                className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+              >
+                <option value="all">全部文档</option>
+                {documents.map((document) => (
+                  <option key={document.id} value={String(document.id)}>
+                    {displayName(document)}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor="questions-type" className="block text-body font-medium text-ink">
+                题型
+              </label>
+              <select
+                id="questions-type"
+                value={typeFilter}
+                onChange={(event) => setTypeFilter(event.target.value)}
+                className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+              >
+                <option value="all">全部题型</option>
+                {typeOptions.map((option) => (
+                  <option key={option.value} value={option.value}>
+                    {option.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        ) : null}
       </div>
 
       <div aria-live="polite" className="mt-3 space-y-2 empty:mt-0">
@@ -245,110 +452,113 @@ export function QuestionsBrowser({
       {groups.length === 0 ? (
         <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
           <p className="text-body font-medium text-ink">没有匹配的习题</p>
-          <p className="mt-1 text-body app-subtle">换个文档或题型筛选，或先在文档页生成习题。</p>
+          <p className="mt-1 text-body app-subtle">换个文档或题型筛选，或先在题库生成习题。</p>
         </div>
       ) : (
         groups.map((group) => {
           const groupPublished = group.items.filter((item) => item.status === 'published').length;
+          const isCollapsed = collapsed.includes(group.documentId);
 
           return (
-            <section key={group.documentId} className="mt-6" aria-label={group.filename}>
+            <section key={group.documentId} className="mt-6" aria-label={group.displayName}>
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h2 className="app-subheading break-all">{group.filename}</h2>
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    aria-expanded={!isCollapsed}
+                    onClick={() => toggleCollapsed(group.documentId)}
+                    className="inline-flex h-8 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-meta text-muted hover:bg-canvas hover:text-ink"
+                  >
+                    <span aria-hidden>{isCollapsed ? '▸' : '▾'}</span>
+                    {isCollapsed ? '展开' : '收起'}
+                  </button>
+                  <h2 className="app-subheading break-all">{group.displayName}</h2>
                   <span className="rounded-full border border-line bg-surface px-3 py-1 text-meta app-subtle">
                     {group.items.length} 道 · 已发布 {groupPublished} 道
                   </span>
-                  <Link
-                    href={`/documents/${group.documentId}/practice`}
-                    className="inline-flex h-8 items-center rounded-control bg-brand px-3 text-meta font-medium text-brand-contrast hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                  >
-                    进入答题
-                  </Link>
                 </div>
+                <Link
+                  href={`/documents/${group.documentId}/practice`}
+                  className="inline-flex h-8 items-center rounded-control bg-brand px-3 text-meta font-medium text-brand-contrast hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                >
+                  进入答题
+                </Link>
               </div>
 
-              <div className="mt-3">
-                <QuestionsPanel
-                  documentId={group.documentId}
-                  publishedCount={knowledgeCounts[group.documentId] ?? 0}
-                  questions={group.items}
-                  showList={false}
-                />
-              </div>
+              {!isCollapsed ? (
+                <ul className="mt-3 space-y-2">
+                  {group.items.map((question) => {
+                    const busy = busyId === question.id;
 
-              <ul className="mt-3 space-y-2">
-                {group.items.map((question) => {
-                  const busy = busyId === question.id;
-
-                  return (
-                    <li key={question.id} className="app-card app-card-pad">
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <input
-                            type="checkbox"
-                            checked={selected.includes(question.id)}
-                            onChange={(event) => toggleSelection(question.id, event.target.checked)}
-                            aria-label={`选择习题 ${question.id}`}
-                          />
-                          <span className="rounded border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent">
-                            {QUESTION_TYPE_LABELS[question.type]}
-                          </span>
-                          <span
-                            className={
-                              question.status === 'published'
-                                ? 'rounded border border-success-line bg-success-surface px-2 py-0.5 text-meta text-success'
-                                : 'rounded border border-warning-line bg-warning-surface px-2 py-0.5 text-meta text-warning'
-                            }
+                    return (
+                      <li key={question.id} className="app-card app-card-pad">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <input
+                              type="checkbox"
+                              checked={selected.includes(question.id)}
+                              onChange={(event) => toggleSelection(question.id, event.target.checked)}
+                              aria-label={`选择习题 ${question.id}`}
+                            />
+                            <span className="rounded border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent">
+                              {QUESTION_TYPE_LABELS[question.type] ?? question.type}
+                            </span>
+                            <span
+                              className={
+                                question.status === 'published'
+                                  ? 'rounded border border-success-line bg-success-surface px-2 py-0.5 text-meta text-success'
+                                  : 'rounded border border-warning-line bg-warning-surface px-2 py-0.5 text-meta text-warning'
+                              }
+                            >
+                              {question.status === 'published' ? '已发布' : '草稿'}
+                            </span>
+                          </div>
+                          <Link
+                            href={sourceHref(question.documentId, question.location)}
+                            title="在原文中定位"
+                            className="rounded border border-line-strong bg-surface px-2 py-0.5 text-meta text-muted underline decoration-line-strong underline-offset-2 hover:bg-canvas hover:text-ink"
                           >
-                            {question.status === 'published' ? '已发布' : '草稿'}
-                          </span>
+                            {question.location}
+                          </Link>
                         </div>
-                        <Link
-                          href={sourceHref(question.documentId, question.location)}
-                          title="在原文中定位"
-                          className="rounded border border-line-strong bg-surface px-2 py-0.5 text-meta text-muted underline decoration-line-strong underline-offset-2 hover:bg-canvas hover:text-ink"
-                        >
-                          {question.location}
-                        </Link>
-                      </div>
 
-                      <p className="mt-2 text-body leading-6 text-ink">
-                        <LatexText text={question.stem} />
-                      </p>
+                        <p className="mt-2 text-body leading-6 text-ink">
+                          <LatexText text={question.stem} />
+                        </p>
 
-                      <p className="mt-1 text-meta app-subtle">来源知识点：{question.kpTitle}</p>
+                        <p className="mt-1 text-meta app-subtle">来源知识点：{question.kpTitle}</p>
 
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() =>
-                            void mutate(question.id, 'PATCH', {
-                              status: question.status === 'published' ? 'draft' : 'published',
-                            })
-                          }
-                          className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
-                        >
-                          {question.status === 'published' ? '退回草稿' : '发布'}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={busy}
-                          onClick={() => {
-                            if (window.confirm('删除该习题？')) {
-                              void mutate(question.id, 'DELETE');
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() =>
+                              void mutate(question.id, 'PATCH', {
+                                status: question.status === 'published' ? 'draft' : 'published',
+                              })
                             }
-                          }}
-                          className="inline-flex h-8 items-center rounded-control border border-danger-line px-3 text-meta text-danger hover:bg-danger-surface disabled:opacity-60"
-                        >
-                          删除
-                        </button>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
+                            className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+                          >
+                            {question.status === 'published' ? '退回草稿' : '发布'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={() => {
+                              if (window.confirm('删除该习题？')) {
+                                void mutate(question.id, 'DELETE');
+                              }
+                            }}
+                            className="inline-flex h-8 items-center rounded-control border border-danger-line px-3 text-meta text-danger hover:bg-danger-surface disabled:opacity-60"
+                          >
+                            删除
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              ) : null}
             </section>
           );
         })

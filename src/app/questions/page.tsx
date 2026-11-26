@@ -35,6 +35,7 @@ export default async function QuestionsPage({
   const documents = listDocuments().map((document) => ({
     id: document.id,
     filename: document.filename,
+    groupAlias: document.groupAlias,
   }));
   const knowledgeCounts = getPublishedKnowledgeCounts();
 

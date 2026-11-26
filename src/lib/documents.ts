@@ -10,6 +10,8 @@ export type DocumentSummary = {
   passageCount: number;
   status: DocumentParseStatus;
   filePath: string | null;
+  /** 知识库/题库的分组显示名；为空时回退 filename。 */
+  groupAlias: string | null;
 };
 
 export type DocumentDetail = {
@@ -24,6 +26,7 @@ type DocumentRow = {
   size: number;
   file_path: string | null;
   status: string;
+  group_alias: string | null;
   created_at: string;
   passage_count: number;
 };
@@ -38,13 +41,14 @@ function toSummary(row: DocumentRow): DocumentSummary {
     passageCount: row.passage_count,
     status: row.status === 'original_only' ? 'original_only' : 'parsed',
     filePath: row.file_path,
+    groupAlias: row.group_alias,
   };
 }
 
 export function listDocuments(): DocumentSummary[] {
   const rows = getDb()
     .prepare(
-      `SELECT d.id, d.filename, d.mime, d.size, d.file_path, d.status, d.created_at,
+      `SELECT d.id, d.filename, d.mime, d.size, d.file_path, d.status, d.group_alias, d.created_at,
               COUNT(p.id) AS passage_count
          FROM documents d
          LEFT JOIN raw_passages p ON p.document_id = d.id
@@ -60,7 +64,7 @@ export function getDocumentDetail(id: number): DocumentDetail | null {
   const db = getDb();
   const row = db
     .prepare(
-      `SELECT d.id, d.filename, d.mime, d.size, d.file_path, d.status, d.created_at,
+      `SELECT d.id, d.filename, d.mime, d.size, d.file_path, d.status, d.group_alias, d.created_at,
               COUNT(p.id) AS passage_count
          FROM documents d
          LEFT JOIN raw_passages p ON p.document_id = d.id
@@ -122,6 +126,14 @@ export function insertParsedDocument(input: {
 
 export function updateDocumentFilePath(documentId: number, filePath: string): void {
   getDb().prepare('UPDATE documents SET file_path = ? WHERE id = ?').run(filePath, documentId);
+}
+
+/** 仅修改知识库/题库的分组显示名，不改原文件名；null 表示恢复为文件名。 */
+export function setDocumentGroupAlias(documentId: number, groupAlias: string | null): boolean {
+  const info = getDb()
+    .prepare('UPDATE documents SET group_alias = ? WHERE id = ?')
+    .run(groupAlias, documentId);
+  return info.changes > 0;
 }
 
 /** 导入失败时回滚文档（raw_passages 由外键级联删除）。 */

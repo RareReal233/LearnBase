@@ -1,8 +1,9 @@
 'use client';
 
+import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
-import { ExtractPanel } from '@/app/documents/[id]/extract-panel';
 import { KnowledgePanel } from '@/app/documents/[id]/knowledge-panel';
+import { BATCH_SIZE } from '@/lib/extract/types';
 
 type KnowledgePointItem = {
   id: number;
@@ -18,6 +19,7 @@ type KnowledgePointItem = {
 type DocumentItem = {
   id: number;
   filename: string;
+  groupAlias: string | null;
   passageCount: number;
   status: string;
 };
@@ -28,10 +30,32 @@ type Props = {
   initialDocument: string;
 };
 
-/** 知识库：按文档分组展示抽取入口与知识点审核，可筛选文档与关键词。 */
+type Progress = { documentId: number; current: number; total: number };
+type Summary = { documentId: number; extracted: number; skipped: number };
+
+function displayName(document: DocumentItem): string {
+  const alias = document.groupAlias?.trim();
+  return alias ? alias : document.filename;
+}
+
+/** 知识库：分组展示、分组重命名与折叠，顶部统一 AI 抽取表单。 */
 export function KnowledgeExplorer({ documents, points, initialDocument }: Props) {
+  const router = useRouter();
   const [query, setQuery] = useState('');
   const [documentFilter, setDocumentFilter] = useState(initialDocument);
+  const [collapsed, setCollapsed] = useState<number[]>([]);
+  const [editingId, setEditingId] = useState<number | null>(null);
+  const [aliasValue, setAliasValue] = useState('');
+  const [aliasBusy, setAliasBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [generatorOpen, setGeneratorOpen] = useState(false);
+  const [generatorDoc, setGeneratorDoc] = useState('');
+  const [running, setRunning] = useState(false);
+  const [progress, setProgress] = useState<Progress | null>(null);
+  const [summary, setSummary] = useState<Summary | null>(null);
+  const [generatorError, setGeneratorError] = useState<string | null>(null);
+
   const keyword = query.trim().toLowerCase();
 
   const groups = useMemo(() => {
@@ -44,7 +68,9 @@ export function KnowledgeExplorer({ documents, points, initialDocument }: Props)
       .map((document) => {
         const documentPoints = points.filter((point) => point.documentId === document.id);
         const filenameMatches =
-          keyword.length > 0 && document.filename.toLowerCase().includes(keyword);
+          keyword.length > 0 &&
+          (document.filename.toLowerCase().includes(keyword) ||
+            displayName(document).toLowerCase().includes(keyword));
         const items =
           keyword.length === 0
             ? documentPoints
@@ -61,9 +87,186 @@ export function KnowledgeExplorer({ documents, points, initialDocument }: Props)
   }, [documents, points, documentFilter, keyword]);
 
   const visibleCount = groups.reduce((sum, group) => sum + group.items.length, 0);
+  const selectedDocument = documents.find((document) => String(document.id) === generatorDoc);
+
+  function toggleCollapsed(documentId: number) {
+    setCollapsed((current) =>
+      current.includes(documentId)
+        ? current.filter((value) => value !== documentId)
+        : [...current, documentId],
+    );
+  }
+
+  function startEditAlias(document: DocumentItem) {
+    setEditingId(document.id);
+    setAliasValue(document.groupAlias ?? '');
+    setError(null);
+  }
+
+  async function saveAlias(documentId: number) {
+    setAliasBusy(true);
+    setError(null);
+
+    try {
+      const response = await fetch(`/api/documents/${documentId}`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ groupAlias: aliasValue.trim() || null }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; error?: string }
+        | null;
+
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `重命名失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      setEditingId(null);
+      router.refresh();
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setAliasBusy(false);
+    }
+  }
+
+  async function startExtraction() {
+    if (!selectedDocument) {
+      setGeneratorError('请先选择要抽取的文档。');
+      return;
+    }
+    if (selectedDocument.passageCount === 0) {
+      setGeneratorError('该文档没有可抽取的原文段落。');
+      return;
+    }
+
+    setRunning(true);
+    setGeneratorError(null);
+    setSummary(null);
+    setDocumentFilter(String(selectedDocument.id));
+    setQuery('');
+    setCollapsed((current) => current.filter((value) => value !== selectedDocument.id));
+
+    let startBatch = 0;
+    let totalBatches = Math.max(1, Math.ceil(selectedDocument.passageCount / BATCH_SIZE));
+    let extracted = 0;
+    let skipped = 0;
+
+    try {
+      // 续跑：读取上次未完成的任务。
+      const taskResponse = await fetch(
+        `/api/documents/${selectedDocument.id}/tasks?kind=extract`,
+      );
+      const taskData = (await taskResponse.json().catch(() => null)) as
+        | { ok?: boolean; task?: { status: string; nextBatch: number; totalBatches: number } }
+        | null;
+      if (taskData?.task && taskData.task.status !== 'completed' && taskData.task.nextBatch < taskData.task.totalBatches) {
+        startBatch = taskData.task.nextBatch;
+        totalBatches = taskData.task.totalBatches;
+      }
+
+      for (let batch = startBatch; batch < totalBatches; batch += 1) {
+        setProgress({ documentId: selectedDocument.id, current: batch + 1, total: totalBatches });
+
+        const response = await fetch(`/api/documents/${selectedDocument.id}/extract`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ batchIndex: batch }),
+        });
+        const data = (await response.json().catch(() => null)) as
+          | { ok?: boolean; extracted?: number; skipped?: number; error?: string }
+          | null;
+
+        if (!response.ok || !data?.ok) {
+          setGeneratorError(
+            data?.error ?? `第 ${batch + 1} 批抽取失败（HTTP ${response.status}）。`,
+          );
+          return;
+        }
+
+        extracted += data.extracted ?? 0;
+        skipped += data.skipped ?? 0;
+      }
+
+      setSummary({ documentId: selectedDocument.id, extracted, skipped });
+      setGeneratorOpen(false);
+      router.refresh();
+    } catch {
+      setGeneratorError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setRunning(false);
+      setProgress(null);
+    }
+  }
 
   return (
     <div>
+      <section className="mt-5 app-card app-card-pad" aria-labelledby="extract-main-heading">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 id="extract-main-heading" className="app-subheading">
+              生成知识点
+            </h2>
+            <p className="mt-1 text-body app-muted">
+              选择一份资料后按原文分批抽取；进度与结果会显示在对应资料分组内。
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setGeneratorOpen((value) => !value);
+              setGeneratorError(null);
+            }}
+            className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast transition-colors hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          >
+            {generatorOpen ? '收起表单' : 'AI 抽取知识点'}
+          </button>
+        </div>
+
+        {generatorOpen ? (
+          <div className="mt-4 rounded-control border border-line bg-canvas p-3">
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="min-w-0 flex-1">
+                <label htmlFor="extract-document" className="block text-body font-medium text-ink">
+                  选择文档
+                </label>
+                <select
+                  id="extract-document"
+                  value={generatorDoc}
+                  onChange={(event) => setGeneratorDoc(event.target.value)}
+                  className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                >
+                  <option value="">请选择文档</option>
+                  {documents.map((document) => (
+                    <option key={document.id} value={String(document.id)}>
+                      {displayName(document)} · {document.passageCount} 段
+                      {document.passageCount === 0 ? '（无可抽取段落）' : ''}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() => void startExtraction()}
+                disabled={running || !selectedDocument || selectedDocument.passageCount === 0}
+                className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                {running ? '抽取中…' : '开始抽取'}
+              </button>
+            </div>
+            <p className="mt-2 text-meta app-subtle">
+              抽取会把所选文档的原文发送到你配置的模型服务商。
+            </p>
+            {generatorError ? (
+              <p role="alert" className="mt-2 rounded-control border border-danger-line bg-danger-surface px-3 py-2 text-body text-danger">
+                {generatorError}
+              </p>
+            ) : null}
+          </div>
+        ) : null}
+      </section>
+
       <div className="mt-5 rounded-card border border-line bg-surface p-4">
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
@@ -79,7 +282,7 @@ export function KnowledgeExplorer({ documents, points, initialDocument }: Props)
               <option value="all">全部文档</option>
               {documents.map((document) => (
                 <option key={document.id} value={String(document.id)}>
-                  {document.filename}
+                  {displayName(document)}
                 </option>
               ))}
             </select>
@@ -99,11 +302,16 @@ export function KnowledgeExplorer({ documents, points, initialDocument }: Props)
             />
           </div>
         </div>
-
         <p className="mt-3 text-meta app-subtle">
           共 {points.length} 条知识点，当前显示 {visibleCount} 条
         </p>
       </div>
+
+      {error ? (
+        <p role="alert" className="mt-3 rounded-control border border-danger-line bg-danger-surface px-3 py-2 text-body text-danger">
+          {error}
+        </p>
+      ) : null}
 
       {groups.length === 0 ? (
         <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
@@ -111,25 +319,96 @@ export function KnowledgeExplorer({ documents, points, initialDocument }: Props)
           <p className="mt-1 text-body app-subtle">换个关键词或文档筛选试试。</p>
         </div>
       ) : (
-        groups.map((group) => (
-          <section key={group.document.id} className="mt-6" aria-label={group.document.filename}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="app-subheading break-all">{group.document.filename}</h2>
-              <span className="rounded-full border border-line bg-surface px-3 py-1 text-meta app-subtle">
-                {group.items.length} 条
-                {group.document.status === 'original_only' ? ' · 仅原文' : ''}
-              </span>
-            </div>
+        groups.map((group) => {
+          const isCollapsed = collapsed.includes(group.document.id);
+          const isEditing = editingId === group.document.id;
+          const groupProgress =
+            progress && progress.documentId === group.document.id ? progress : null;
+          const groupSummary =
+            summary && summary.documentId === group.document.id ? summary : null;
 
-            <div className="mt-3 space-y-3">
-              <ExtractPanel
-                documentId={group.document.id}
-                passageCount={group.document.passageCount}
-              />
-              <KnowledgePanel documentId={group.document.id} points={group.items} />
-            </div>
-          </section>
-        ))
+          return (
+            <section key={group.document.id} className="mt-6" aria-label={displayName(group.document)}>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex min-w-0 flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    aria-expanded={!isCollapsed}
+                    onClick={() => toggleCollapsed(group.document.id)}
+                    className="inline-flex h-8 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-meta text-muted hover:bg-canvas hover:text-ink"
+                  >
+                    <span aria-hidden>{isCollapsed ? '▸' : '▾'}</span>
+                    {isCollapsed ? '展开' : '收起'}
+                  </button>
+
+                  {isEditing ? (
+                    <div className="flex min-w-0 flex-wrap items-center gap-2">
+                      <input
+                        value={aliasValue}
+                        onChange={(event) => setAliasValue(event.target.value)}
+                        maxLength={80}
+                        placeholder="分组显示名（留空恢复文件名）"
+                        aria-label="分组显示名"
+                        className="h-8 w-56 rounded-control border border-line-strong bg-surface px-2 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                      />
+                      <button
+                        type="button"
+                        disabled={aliasBusy}
+                        onClick={() => void saveAlias(group.document.id)}
+                        className="inline-flex h-8 items-center rounded-control bg-brand px-3 text-meta text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+                      >
+                        保存
+                      </button>
+                      <button
+                        type="button"
+                        disabled={aliasBusy}
+                        onClick={() => setEditingId(null)}
+                        className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas"
+                      >
+                        取消
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <h2 className="app-subheading break-all">{displayName(group.document)}</h2>
+                      <button
+                        type="button"
+                        onClick={() => startEditAlias(group.document)}
+                        title="重命名分组显示名（不影响原文件名）"
+                        className="rounded-control border border-line-strong bg-surface px-2 py-0.5 text-meta text-muted hover:bg-canvas hover:text-ink"
+                      >
+                        重命名
+                      </button>
+                    </>
+                  )}
+
+                  <span className="rounded-full border border-line bg-surface px-3 py-1 text-meta app-subtle">
+                    {group.items.length} 条
+                    {group.document.status === 'original_only' ? ' · 仅原文' : ''}
+                  </span>
+                </div>
+              </div>
+
+              {groupProgress ? (
+                <p className="mt-2 rounded-control border border-accent-line bg-accent-surface px-3 py-2 text-body text-accent">
+                  正在抽取：第 {groupProgress.current}/{groupProgress.total} 批…
+                </p>
+              ) : null}
+
+              {groupSummary ? (
+                <p className="mt-2 rounded-control border border-success-line bg-success-surface px-3 py-2 text-body text-success">
+                  本次抽取完成：新增 {groupSummary.extracted} 条，跳过 {groupSummary.skipped} 条。
+                </p>
+              ) : null}
+
+              {!isCollapsed ? (
+                <div className="mt-3">
+                  <KnowledgePanel documentId={group.document.id} points={group.items} />
+                </div>
+              ) : null}
+            </section>
+          );
+        })
       )}
     </div>
   );

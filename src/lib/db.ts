@@ -11,9 +11,10 @@ CREATE TABLE IF NOT EXISTS documents (
   filename   TEXT    NOT NULL,
   mime       TEXT    NOT NULL,
   size       INTEGER NOT NULL,
-  file_path  TEXT,
-  status     TEXT    NOT NULL DEFAULT 'parsed',
-  created_at TEXT    NOT NULL
+  file_path   TEXT,
+  status      TEXT    NOT NULL DEFAULT 'parsed',
+  group_alias TEXT,
+  created_at  TEXT    NOT NULL
 );
 
 CREATE TABLE IF NOT EXISTS raw_passages (
@@ -154,6 +155,9 @@ function migrateDocumentsTable(db: SqliteDb): void {
   }
   if (!names.has('status')) {
     db.exec("ALTER TABLE documents ADD COLUMN status TEXT NOT NULL DEFAULT 'parsed'");
+  }
+  if (!names.has('group_alias')) {
+    db.exec('ALTER TABLE documents ADD COLUMN group_alias TEXT');
   }
 }
 

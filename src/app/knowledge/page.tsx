@@ -22,6 +22,7 @@ export default async function KnowledgePage({
   const documents = listDocuments().map((document) => ({
     id: document.id,
     filename: document.filename,
+    groupAlias: document.groupAlias,
     passageCount: document.passageCount,
     status: document.status,
   }));

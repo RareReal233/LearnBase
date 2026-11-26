@@ -16,7 +16,7 @@ export const QUESTION_TYPE_LABELS: Record<QuestionType, string> = {
   multiple_choice: '多选',
   true_false: '判断',
   fill_blank: '填空',
-  short_answer: '简答',
+  short_answer: '问答',
   calculation: '计算',
 };
 
