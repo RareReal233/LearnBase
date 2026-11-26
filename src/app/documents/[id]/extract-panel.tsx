@@ -91,8 +91,11 @@ export function ExtractPanel({ documentId, passageCount }: Props) {
   }
 
   return (
-    <section className="rounded-card border border-slate-200 bg-surface p-6 shadow-card" aria-labelledby="extract-heading">
-      <h2 id="extract-heading" className="text-base font-semibold">
+    <section
+      className="rounded-card border border-slate-200 bg-surface p-6 shadow-card"
+      aria-labelledby={`extract-heading-${documentId}`}
+    >
+      <h2 id={`extract-heading-${documentId}`} className="text-base font-semibold">
         AI 抽取知识点
       </h2>
       <p className="mt-1 text-body app-muted">

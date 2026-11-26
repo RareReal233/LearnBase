@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { listDocuments } from '@/lib/documents';
 import { listAllKnowledgePoints } from '@/lib/extract/knowledge';
 import { KnowledgeExplorer } from './knowledge-explorer';
 
@@ -9,7 +10,21 @@ export const metadata: Metadata = {
   title: '知识库',
 };
 
-export default function KnowledgePage() {
+export default async function KnowledgePage({
+  searchParams,
+}: {
+  searchParams: Promise<{ document?: string | string[] }>;
+}) {
+  const params = await searchParams;
+  const initialDocument =
+    (Array.isArray(params.document) ? params.document[0] : params.document) ?? 'all';
+
+  const documents = listDocuments().map((document) => ({
+    id: document.id,
+    filename: document.filename,
+    passageCount: document.passageCount,
+    status: document.status,
+  }));
   const points = listAllKnowledgePoints();
 
   return (
@@ -17,14 +32,14 @@ export default function KnowledgePage() {
       <header>
         <h1 className="app-heading">知识库</h1>
         <p className="mt-1 text-body app-muted">
-          全库知识点按文档分组，保留原文位置依据；搜索会同时匹配标题、内容与文档名。
+          全库知识点按文档分组，保留原文位置依据；可在对应文档分组发起 AI 抽取并审核发布。
         </p>
       </header>
 
-      {points.length === 0 ? (
+      {documents.length === 0 ? (
         <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
           <p className="text-body font-medium text-ink">知识库还是空的</p>
-          <p className="mt-1 text-body app-subtle">先导入资料，在文档详情页抽取并发布知识点。</p>
+          <p className="mt-1 text-body app-subtle">先导入资料，再在文档分组中抽取知识点。</p>
           <Link
             href="/documents"
             className="mt-4 inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85"
@@ -33,7 +48,11 @@ export default function KnowledgePage() {
           </Link>
         </div>
       ) : (
-        <KnowledgeExplorer points={points} />
+        <KnowledgeExplorer
+          documents={documents}
+          points={points}
+          initialDocument={initialDocument}
+        />
       )}
     </main>
   );

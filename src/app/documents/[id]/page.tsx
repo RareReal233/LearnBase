@@ -3,20 +3,15 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { getDocumentDetail, listDocuments } from '@/lib/documents';
-import { listKnowledgePoints } from '@/lib/extract/knowledge';
 import { resolveStoredPath } from '@/lib/files';
 import { formatBytes, formatDateTime } from '@/lib/format';
 import { getPdfPageCount } from '@/lib/mineru/ingest';
 import { getPublicMineruSettings } from '@/lib/mineru/settings';
 import { buildDocumentPreview } from '@/lib/preview';
-import { listQuestions } from '@/lib/questions/repository';
 import { DocumentSwitcher } from '@/components/document-switcher';
-import { LatexText } from '@/components/latex-text';
-import { ExtractPanel } from './extract-panel';
 import { MineruPanel } from './mineru-panel';
 import { PagedReader } from './paged-reader';
 import { PassageReader } from './passage-reader';
-import { QuestionsPanel } from './questions-panel';
 
 export const dynamic = 'force-dynamic';
 
@@ -46,9 +41,6 @@ export default async function DocumentDetailPage({
   }
 
   const { document, passages } = detail;
-  const knowledgePoints = listKnowledgePoints(documentId);
-  const questions = listQuestions(documentId);
-  const publishedCount = knowledgePoints.filter((point) => point.status === 'published').length;
   const preview = await buildDocumentPreview(detail);
 
   const isPdf = document.filename.toLowerCase().endsWith('.pdf');
@@ -162,27 +154,37 @@ export default async function DocumentDetailPage({
           ) : null}
 
           {preview.type === 'slides' ? (
-            <div className="space-y-4">
-              {preview.slides.map((slide) => (
-                <section key={slide.slide} className="rounded-control border border-line bg-canvas p-4">
-                  <h3 className="text-meta app-subtle">slide {slide.slide}</h3>
-                  <div className="mt-1 whitespace-pre-wrap text-body leading-6 text-ink">
-                    <LatexText text={slide.text} />
-                  </div>
-                </section>
-              ))}
-            </div>
+            <PagedReader
+              documentId={document.id}
+              unitKind="slide"
+              originalKind="pptx"
+              originalUrl={`/api/documents/${document.id}/file`}
+              units={preview.slides.map((slide) => ({
+                unit: slide.slide,
+                text: slide.text,
+                images: [],
+              }))}
+              totalUnits={Math.max(1, ...preview.slides.map((slide) => slide.slide))}
+              passages={passages.map((passage) => ({
+                ordinal: passage.ordinal,
+                location: passage.location,
+              }))}
+              focus={focusValue}
+            />
           ) : null}
 
           {preview.type === 'pages' ? (
             <PagedReader
               documentId={document.id}
+              unitKind="page"
+              originalKind="pdf"
               originalUrl={`/api/documents/${document.id}/file`}
-              pages={preview.pages}
-              totalPages={
-                pdfPageCount ??
-                Math.max(1, ...preview.pages.map((page) => page.page))
-              }
+              units={preview.pages.map((page) => ({
+                unit: page.page,
+                text: page.text,
+                images: page.images,
+              }))}
+              totalUnits={pdfPageCount ?? Math.max(1, ...preview.pages.map((page) => page.page))}
               passages={passages.map((passage) => ({
                 ordinal: passage.ordinal,
                 location: passage.location,
@@ -195,7 +197,7 @@ export default async function DocumentDetailPage({
         </div>
       </section>
 
-      {passages.length > 0 && preview.type !== 'pages' ? (
+      {passages.length > 0 && preview.type !== 'pages' && preview.type !== 'slides' ? (
         <div className="mt-6">
           <PassageReader
             passages={passages.map((passage) => ({
@@ -210,14 +212,12 @@ export default async function DocumentDetailPage({
 
       <section className="mt-6 grid gap-3 sm:grid-cols-2" aria-label="知识点与习题入口">
         <Link
-          href="/knowledge"
+          href={`/knowledge?document=${document.id}`}
           className="app-card app-card-pad block transition-colors hover:border-line-strong hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
         >
           <p className="text-meta font-medium tracking-wide app-subtle uppercase">知识点</p>
-          <p className="mt-2 text-body font-medium text-ink">知识点库</p>
-          <p className="mt-1 text-meta app-subtle">
-            共 {knowledgePoints.length} 条 · 审核、编辑与发布
-          </p>
+          <p className="mt-2 text-body font-medium text-ink">去知识库抽取知识点</p>
+          <p className="mt-1 text-meta app-subtle">在知识库对应文档分组发起 AI 抽取、审核与发布</p>
         </Link>
 
         <Link
@@ -225,24 +225,9 @@ export default async function DocumentDetailPage({
           className="app-card app-card-pad block transition-colors hover:border-line-strong hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
         >
           <p className="text-meta font-medium tracking-wide app-subtle uppercase">习题</p>
-          <p className="mt-2 text-body font-medium text-ink">习题库</p>
-          <p className="mt-1 text-meta app-subtle">
-            共 {questions.length} 条 · 按文档与题型筛选，可进入答题
-          </p>
+          <p className="mt-2 text-body font-medium text-ink">去题库生成习题</p>
+          <p className="mt-1 text-meta app-subtle">在题库对应文档分组发起 AI 生成、审核与进入答题</p>
         </Link>
-      </section>
-
-      <section className="mt-6">
-        <ExtractPanel documentId={document.id} passageCount={document.passageCount} />
-      </section>
-
-      <section className="mt-8">
-        <QuestionsPanel
-          documentId={document.id}
-          publishedCount={publishedCount}
-          questions={questions}
-          showList={false}
-        />
       </section>
     </main>
   );

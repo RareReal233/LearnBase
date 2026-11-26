@@ -35,22 +35,14 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
-    href: '/search',
-    label: '搜索',
+    href: '/questions',
+    label: '题库',
     icon: (
       <svg {...ICON_PROPS}>
-        <circle cx="11" cy="11" r="7" />
-        <path d="m20 20-3.5-3.5" />
-      </svg>
-    ),
-  },
-  {
-    href: '/quiz',
-    label: '刷题',
-    icon: (
-      <svg {...ICON_PROPS}>
-        <path d="m9 11 3 3L22 4" />
-        <path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11" />
+        <path d="M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
+        <path d="M10 8h4" />
+        <path d="M10 12h4" />
+        <path d="M10 16h2" />
       </svg>
     ),
   },
@@ -77,14 +69,12 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
-    href: '/questions',
-    label: '习题',
+    href: '/search',
+    label: '搜索',
     icon: (
       <svg {...ICON_PROPS}>
-        <path d="M9 3h6a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" />
-        <path d="M10 8h4" />
-        <path d="M10 12h4" />
-        <path d="M10 16h2" />
+        <circle cx="11" cy="11" r="7" />
+        <path d="m20 20-3.5-3.5" />
       </svg>
     ),
   },

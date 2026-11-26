@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { LatexText } from '@/components/latex-text';
+import { QuestionsPanel } from '@/app/documents/[id]/questions-panel';
 import type { QuestionListItem } from '@/lib/questions/repository';
 import {
   QUESTION_TYPE_LABELS,
@@ -15,6 +16,7 @@ import { locationToFocusToken } from '@/lib/source-location';
 type Props = {
   questions: QuestionListItem[];
   documents: Array<{ id: number; filename: string }>;
+  knowledgeCounts: Record<number, number>;
   initialDocument: string;
   initialType: string;
 };
@@ -28,7 +30,13 @@ function sourceHref(documentId: number, location: string): string {
     : `/documents/${documentId}`;
 }
 
-export function QuestionsBrowser({ questions, documents, initialDocument, initialType }: Props) {
+export function QuestionsBrowser({
+  questions,
+  documents,
+  knowledgeCounts,
+  initialDocument,
+  initialType,
+}: Props) {
   const router = useRouter();
   const [documentFilter, setDocumentFilter] = useState(initialDocument);
   const [typeFilter, setTypeFilter] = useState(initialType);
@@ -258,6 +266,15 @@ export function QuestionsBrowser({ questions, documents, initialDocument, initia
                     进入答题
                   </Link>
                 </div>
+              </div>
+
+              <div className="mt-3">
+                <QuestionsPanel
+                  documentId={group.documentId}
+                  publishedCount={knowledgeCounts[group.documentId] ?? 0}
+                  questions={group.items}
+                  showList={false}
+                />
               </div>
 
               <ul className="mt-3 space-y-2">

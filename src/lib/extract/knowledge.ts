@@ -165,6 +165,20 @@ export type KnowledgePointListItem = {
   createdAt: string;
 };
 
+/** 各文档已发布知识点数量（题库页生成习题入口使用）。 */
+export function getPublishedKnowledgeCounts(): Record<number, number> {
+  const rows = getDb()
+    .prepare(
+      `SELECT document_id AS documentId, COUNT(*) AS count
+         FROM knowledge_points
+        WHERE status = 'published'
+        GROUP BY document_id`,
+    )
+    .all() as Array<{ documentId: number; count: number }>;
+
+  return Object.fromEntries(rows.map((row) => [row.documentId, row.count]));
+}
+
 /** 知识库页：全库知识点（带文档名），按文档分组展示。 */
 export function listAllKnowledgePoints(): KnowledgePointListItem[] {
   return getDb()

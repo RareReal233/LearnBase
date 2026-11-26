@@ -112,9 +112,9 @@ export function KnowledgePanel({ documentId, points }: Props) {
   }
 
   return (
-    <section aria-labelledby="kp-heading">
+    <section aria-labelledby={`kp-heading-${documentId}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="kp-heading" className="text-base font-semibold">
+        <h2 id={`kp-heading-${documentId}`} className="text-base font-semibold">
           知识点审核
         </h2>
         <span className="rounded-full border border-slate-200 bg-surface px-3 py-1 text-meta app-muted">

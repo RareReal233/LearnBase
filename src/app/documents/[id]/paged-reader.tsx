@@ -2,9 +2,15 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { LatexText } from '@/components/latex-text';
-import type { PagePreview } from '@/lib/preview';
+import { PptxPreview } from './pptx-preview';
 
 const PAGE_STORAGE_PREFIX = 'learnbase.reader.page.';
+
+export type ReaderUnit = {
+  unit: number;
+  text: string;
+  images: Array<{ name: string; url: string }>;
+};
 
 type PassageRef = {
   ordinal: number;
@@ -13,11 +19,15 @@ type PassageRef = {
 
 type Props = {
   documentId: number;
-  originalUrl: string;
-  pages: PagePreview[];
-  totalPages: number;
+  units: ReaderUnit[];
+  totalUnits: number;
+  /** 分页单位：PDF 为 page，PPTX 为 slide。 */
+  unitKind: 'page' | 'slide';
   passages: PassageRef[];
   focus?: string;
+  /** 原件渲染方式：PDF 用 iframe，PPTX 用 pptx-wasm。 */
+  originalKind: 'pdf' | 'pptx';
+  originalUrl: string;
 };
 
 function pageFromLocation(location: string): number | null {
@@ -27,26 +37,38 @@ function pageFromLocation(location: string): number | null {
   return Number.isInteger(value) && value > 0 ? value : null;
 }
 
-/** 把 URL focus（page-N / passage-N）解析成页码；非页码定位返回 null。 */
-function resolveFocusPage(focus: string | undefined, passages: PassageRef[]): number | null {
+function slideFromLocation(location: string): number | null {
+  const match = /^slide\s+(\d+)$/i.exec(location.trim());
+  if (!match) return null;
+  const value = Number(match[1]);
+  return Number.isInteger(value) && value > 0 ? value : null;
+}
+
+/** 把 URL focus（page-N / slide-N / passage-N）解析成当前阅读器使用的序号。 */
+function resolveFocusUnit(
+  focus: string | undefined,
+  passages: PassageRef[],
+  unitKind: 'page' | 'slide',
+): number | null {
   if (!focus) return null;
 
-  const page = /^page-(\d+)$/.exec(focus);
-  if (page) {
-    const value = Number(page[1]);
+  const direct = new RegExp(`^${unitKind}-(\\d+)$`).exec(focus);
+  if (direct) {
+    const value = Number(direct[1]);
     return Number.isInteger(value) && value > 0 ? value : null;
   }
 
   if (focus.startsWith('passage-')) {
     const ordinal = Number(focus.slice('passage-'.length));
     const passage = passages.find((item) => item.ordinal === ordinal);
-    return passage ? pageFromLocation(passage.location) : null;
+    if (!passage) return null;
+    return unitKind === 'page' ? pageFromLocation(passage.location) : slideFromLocation(passage.location);
   }
 
   return null;
 }
 
-function readStoredPage(documentId: number): number | null {
+function readStoredUnit(documentId: number): number | null {
   try {
     const raw = window.localStorage.getItem(`${PAGE_STORAGE_PREFIX}${documentId}`);
     if (!raw) return null;
@@ -57,81 +79,92 @@ function readStoredPage(documentId: number): number | null {
   }
 }
 
-function storePage(documentId: number, page: number): void {
+function storeUnit(documentId: number, unit: number): void {
   try {
-    window.localStorage.setItem(`${PAGE_STORAGE_PREFIX}${documentId}`, String(page));
+    window.localStorage.setItem(`${PAGE_STORAGE_PREFIX}${documentId}`, String(unit));
   } catch {
     // localStorage 不可用时静默降级为不记忆进度。
   }
 }
 
 /**
- * 按页阅读器：一次只渲染当前页的正文与插图；
- * 页码进度按 documentId 记入 localStorage，?focus= 跳转优先。
+ * 按页阅读器（PDF / PPTX 共用）：一次只渲染当前页；
+ * 进度按 documentId 记入 localStorage，?focus= 跳转优先。
  */
-export function PagedReader({ documentId, originalUrl, pages, totalPages, passages, focus }: Props) {
+export function PagedReader({
+  documentId,
+  units,
+  totalUnits,
+  unitKind,
+  passages,
+  focus,
+  originalKind,
+  originalUrl,
+}: Props) {
   const [view, setView] = useState<'parsed' | 'original'>('parsed');
-  const [page, setPage] = useState(1);
+  const [unit, setUnit] = useState(1);
   const [inputValue, setInputValue] = useState('1');
   const [error, setError] = useState<string | null>(null);
   const [ready, setReady] = useState(false);
 
-  const pageMap = useMemo(() => new Map(pages.map((item) => [item.page, item])), [pages]);
-  const current = pageMap.get(page);
+  const unitMap = useMemo(() => new Map(units.map((item) => [item.unit, item])), [units]);
+  const current = unitMap.get(unit);
+  const isPage = unitKind === 'page';
+  const unitNoun = isPage ? '页' : 'slide';
 
   // 初始页码：URL focus 优先，其次 localStorage，最后第 1 页。
   useEffect(() => {
-    const focusPage = resolveFocusPage(focus, passages);
-    const storedPage = focusPage === null ? readStoredPage(documentId) : null;
-    const candidate = focusPage ?? storedPage ?? 1;
-    const next = Math.min(Math.max(candidate, 1), Math.max(totalPages, 1));
+    const focusUnit = resolveFocusUnit(focus, passages, unitKind);
+    const storedUnit = focusUnit === null ? readStoredUnit(documentId) : null;
+    const candidate = focusUnit ?? storedUnit ?? 1;
+    const next = Math.min(Math.max(candidate, 1), Math.max(totalUnits, 1));
 
-    setPage(next);
+    setUnit(next);
     setInputValue(String(next));
     setError(null);
     setReady(true);
-  }, [documentId, focus, passages, totalPages]);
+  }, [documentId, focus, passages, totalUnits, unitKind]);
 
   // 仅在初始化完成后写回，避免覆盖已保存进度。
   useEffect(() => {
     if (!ready) return;
-    storePage(documentId, page);
-  }, [documentId, page, ready]);
+    storeUnit(documentId, unit);
+  }, [documentId, unit, ready]);
 
   useEffect(() => {
-    setInputValue(String(page));
-  }, [page]);
+    setInputValue(String(unit));
+  }, [unit]);
 
   function commitInput() {
     const value = Number(inputValue);
-    if (!Number.isInteger(value) || value < 1 || value > totalPages) {
-      setError(`页码需在 1-${totalPages} 之间，已保持在第 ${page} 页。`);
-      setInputValue(String(page));
+    if (!Number.isInteger(value) || value < 1 || value > totalUnits) {
+      setError(`${isPage ? '页码' : 'slide 编号'}需在 1-${totalUnits} 之间，已保持在第 ${unit} ${unitNoun}。`);
+      setInputValue(String(unit));
       return;
     }
 
     setError(null);
-    setPage(value);
+    setUnit(value);
   }
 
   function goTo(next: number) {
     setError(null);
-    setPage(Math.min(Math.max(next, 1), Math.max(totalPages, 1)));
+    setUnit(Math.min(Math.max(next, 1), Math.max(totalUnits, 1)));
   }
 
   const nav = () => (
     <div className="flex flex-wrap items-center justify-between gap-2">
       <button
         type="button"
-        onClick={() => goTo(page - 1)}
-        disabled={page <= 1}
+        onClick={() => goTo(unit - 1)}
+        disabled={unit <= 1}
         className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
       >
         上一页
       </button>
 
       <label className="flex items-center gap-2 text-meta app-subtle">
-        第
+        {isPage ? '第' : 'slide'}
         <input
           type="text"
           inputMode="numeric"
@@ -147,13 +180,13 @@ export function PagedReader({ documentId, originalUrl, pages, totalPages, passag
           aria-label="跳转页码"
           className="h-8 w-14 rounded-control border border-line-strong bg-surface px-2 text-center text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
         />
-        / {totalPages} 页
+        {isPage ? `/ ${totalUnits} 页` : `/ ${totalUnits}`}
       </label>
 
       <button
         type="button"
-        onClick={() => goTo(page + 1)}
-        disabled={page >= totalPages}
+        onClick={() => goTo(unit + 1)}
+        disabled={unit >= totalUnits}
         className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:cursor-not-allowed disabled:opacity-50"
       >
         下一页
@@ -192,7 +225,7 @@ export function PagedReader({ documentId, originalUrl, pages, totalPages, passag
           </button>
         </div>
         <span className="text-meta app-subtle">
-          解析件按页阅读；原件会同步到当前页（第 {page} 页）。
+          解析件按{isPage ? '页' : ' slide'}阅读；原件会同步到当前{isPage ? '页' : ' slide'}（第 {unit} {unitNoun}）。
         </span>
       </div>
 
@@ -206,8 +239,11 @@ export function PagedReader({ documentId, originalUrl, pages, totalPages, passag
             </p>
           ) : null}
 
-          <article className="mt-3 rounded-control border border-line bg-canvas p-4" aria-label={`第 ${page} 页`}>
-            <h3 className="text-meta app-subtle">第 {page} 页</h3>
+          <article
+            className="mt-3 rounded-control border border-line bg-canvas p-4"
+            aria-label={isPage ? `第 ${unit} 页` : `slide ${unit}`}
+          >
+            <h3 className="text-meta app-subtle">{isPage ? `第 ${unit} 页` : `slide ${unit}`}</h3>
 
             {current?.text ? (
               <div className="mt-2 whitespace-pre-wrap text-body leading-6 text-ink">
@@ -221,14 +257,16 @@ export function PagedReader({ documentId, originalUrl, pages, totalPages, passag
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={image.url}
-                  alt={`第 ${page} 页插图`}
+                  alt={`第 ${unit} 页插图`}
                   className="h-auto max-w-full rounded border border-line"
                 />
               </figure>
             ))}
 
             {!current?.text && (current?.images.length ?? 0) === 0 ? (
-              <p className="mt-2 text-body app-subtle">本页没有可展示的文字或插图。</p>
+              <p className="mt-2 text-body app-subtle">
+                本{isPage ? '页' : ' slide'}没有可展示的内容。
+              </p>
             ) : null}
           </article>
 
@@ -236,12 +274,16 @@ export function PagedReader({ documentId, originalUrl, pages, totalPages, passag
         </div>
       ) : (
         <div className="mt-3">
-          <iframe
-            key={page}
-            title="PDF 原件"
-            src={`${originalUrl}#page=${page}`}
-            className="h-[640px] w-full rounded-control border border-line bg-canvas"
-          />
+          {originalKind === 'pdf' ? (
+            <iframe
+              key={unit}
+              title="PDF 原件"
+              src={`${originalUrl}#page=${unit}`}
+              className="h-[640px] w-full rounded-control border border-line bg-canvas"
+            />
+          ) : (
+            <PptxPreview src={originalUrl} slideIndex={unit - 1} />
+          )}
         </div>
       )}
     </div>

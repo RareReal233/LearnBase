@@ -157,24 +157,18 @@ export function QuestionsPanel({ documentId, publishedCount, questions, showList
   }
 
   return (
-    <section aria-labelledby="questions-heading">
+    <section aria-labelledby={`questions-heading-${documentId}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id="questions-heading" className="text-base font-semibold">
-          {showList ? '习题审核' : '生成习题'}
+        <h2 id={`questions-heading-${documentId}`} className="text-base font-semibold">
+          {showList ? '习题审核' : 'AI 生成习题'}
         </h2>
         <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-full border border-slate-200 bg-surface px-3 py-1 text-meta app-muted">
-            共 {questions.length} 条 · 已发布 {publishedQuestions} 条
+            {showList
+              ? `共 ${questions.length} 条 · 已发布 ${publishedQuestions} 条`
+              : `已发布知识点 ${publishedCount} 条`}
           </span>
-          {!showList ? (
-            <Link
-              href={`/questions?document=${documentId}`}
-              className="inline-flex h-8 items-center rounded-lg border border-slate-300 px-3 text-meta text-slate-700 hover:bg-slate-50"
-            >
-              习题库
-            </Link>
-          ) : null}
-          {publishedQuestions > 0 ? (
+          {showList && publishedQuestions > 0 ? (
             <Link
               href={`/documents/${documentId}/practice`}
               className="inline-flex h-8 items-center rounded-lg bg-slate-900 px-4 text-meta font-medium text-white hover:bg-slate-700"
