@@ -228,6 +228,12 @@ npm run ai:smoke
 - **状态生命周期**：新建闪卡即时建立复习状态并当日到期；错题首次收录时次日到期；移出错题本或删除闪卡时同步删除对应 `review_state`。
 - 评分只更新 `review_state`，不另建流水表；接口 `GET /api/review/today` 与 `POST /api/review/grade` 均做同源校验。
 
+### FSRS 迁移评估（暂不迁移）
+
+- 当前 `review_state` 只有 `ease / interval_days / reps / lapses / due_at / last_reviewed_at`，可近似映射 FSRS 的 stability/difficulty，但没有逐次评分流水；FSRS 的参数优化依赖完整复习日志，历史缺失是主要阻碍。
+- 直接替换为 `ts-fsrs` 需要新增依赖，并把现有状态冷启动近似迁移，首轮间隔可能跳变，收益不确定。
+- 结论：保留 SM-2 基线。后续若迁移，先新增 `review_logs`（item_type/item_id/rating/reviewed_at）记录每次评分，让 SM-2 与 FSRS 并行运行一段时间对比保持率与每日工作量，再决定切换；现有字段继续作为展示与回退依据。
+
 ## 学习概览
 
 `/overview` 汇总学习状态，不引入图表库：

@@ -41,7 +41,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.7 | 数据备份校验与覆盖恢复（预览、冲突提示、保留密钥） | 已完成 |
 | Stage 2.8 | 错题重练完成历史与连续答对自动移出错题本 | 已完成 |
 | Stage 2.9 | 学习概览连续学习天数与最近 7 天趋势 | 已完成 |
-| Stage 2.10 | SM-2 → FSRS 迁移评估 | 未开始 |
+| Stage 2.10 | SM-2 → FSRS 迁移评估 | 已完成 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3。
 
@@ -66,6 +66,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - 错题重练：入口 `/wrong-answers/practice`，复用 `PracticeRunner` 的会话模式（`sessionKey` + localStorage 快照）；只取已发布状态的错题。
 - 错题自动移出：自最近一次答错起连续答对 `WRONG_AUTO_REMOVE_STREAK`（3）次，删除 `wrong_answers` 与对应 `review_state`；常量在 `src/lib/practice/constants.ts`，完成历史在 `src/lib/practice/history.ts`（localStorage，最多 5 条）。
 - 学习概览：`/overview` 的聚合查询在 `src/lib/overview/repository.ts`，复用 `getReviewToday` 的统计与到期数据，不引入图表库。
+- FSRS 评估（Stage 2.10）：暂不迁移。当前没有逐次复习日志，FSRS 无法有效优化参数；后续若迁移，先新增 `review_logs` 并让 SM-2/FSRS 并行对比后再切换。SM-2 仍为唯一调度实现。
 
 ## 4. 安全红线（每轮必须遵守）
 - API Key 明文只存本机 SQLite 与 `.env`；任何 API 响应、日志、错误信息只允许出现掩码（如 `sk-***abcd`），文本回显前必须过 `redactSecret`。
