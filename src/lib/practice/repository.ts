@@ -1,5 +1,6 @@
 import { getDb } from '../db';
 import type { QuestionAnswer, QuestionType } from '../questions/types';
+import { WRONG_AUTO_REMOVE_STREAK } from './constants';
 
 export type PracticeQuestion = {
   id: number;
@@ -101,17 +102,18 @@ export function getPracticeQuestion(questionId: number): PracticeQuestionDetail 
   return row ? toPractice(row) : null;
 }
 
-/** 记录一次作答；错误时同步累加错题本。 */
+/** 记录一次作答；错误时同步累加错题本，连续答对达到阈值时自动移出。 */
 export function recordAttempt(input: {
   questionId: number;
   documentId: number;
   answer: unknown;
   correct: boolean;
   gradedBy: 'auto' | 'self';
-}): void {
+}): { wrongAnswerRemoved: boolean } {
   const db = getDb();
   const now = new Date().toISOString();
   const answerJson = JSON.stringify(input.answer ?? null);
+  let wrongAnswerRemoved = false;
 
   const run = db.transaction(() => {
     db.prepare(
@@ -140,10 +142,36 @@ export function recordAttempt(input: {
          VALUES ('wrong_question', ?, ?)
          ON CONFLICT(item_type, item_id) DO NOTHING`,
       ).run(wrong.id, tomorrow);
+      return;
+    }
+
+    const wrong = db
+      .prepare(
+        'SELECT id, last_wrong_at AS lastWrongAt FROM wrong_answers WHERE question_id = ?',
+      )
+      .get(input.questionId) as { id: number; lastWrongAt: string } | undefined;
+    if (!wrong) return;
+
+    // 自最近一次答错之后的连续答对次数（包含本次）。
+    const streak = db
+      .prepare(
+        `SELECT COUNT(1) AS c
+           FROM attempts
+          WHERE question_id = ? AND is_correct = 1 AND created_at > ?`,
+      )
+      .get(input.questionId, wrong.lastWrongAt) as { c: number };
+
+    if (streak.c >= WRONG_AUTO_REMOVE_STREAK) {
+      db.prepare("DELETE FROM review_state WHERE item_type = 'wrong_question' AND item_id = ?").run(
+        wrong.id,
+      );
+      db.prepare('DELETE FROM wrong_answers WHERE id = ?').run(wrong.id);
+      wrongAnswerRemoved = true;
     }
   });
 
   run();
+  return { wrongAnswerRemoved };
 }
 
 const SELECT_WRONG = `

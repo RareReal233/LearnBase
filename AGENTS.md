@@ -39,7 +39,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.5 | 学习概览：今日/累计统计与到期预测 | 已完成 |
 | Stage 2.6 | 全量回归收尾：浏览器回归、构建与文档清理 | 已完成 |
 | Stage 2.7 | 数据备份校验与覆盖恢复（预览、冲突提示、保留密钥） | 已完成 |
-| Stage 2.8 | 错题重练完成历史与连续答对自动移出错题本 | 未开始 |
+| Stage 2.8 | 错题重练完成历史与连续答对自动移出错题本 | 已完成 |
 | Stage 2.9 | 学习概览连续学习天数与最近 7 天趋势 | 未开始 |
 | Stage 2.10 | SM-2 → FSRS 迁移评估 | 未开始 |
 
@@ -64,6 +64,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - 闪卡导出：Obsidian Markdown / Anki CSV 生成于 `src/lib/flashcards/export.ts`，JSON 备份在 `src/lib/export/backup.ts`；导出接口 `src/app/api/export/` 均做同源校验，JSON 备份不含 API Key / MinerU Token。
 - 数据恢复：校验与覆盖导入在 `src/lib/export/restore.ts`，接口 `src/app/api/import/backup/route.ts`，设置页表单 `src/components/backup-restore-form.tsx`；只覆盖学习数据，保留本机密钥配置。
 - 错题重练：入口 `/wrong-answers/practice`，复用 `PracticeRunner` 的会话模式（`sessionKey` + localStorage 快照）；只取已发布状态的错题。
+- 错题自动移出：自最近一次答错起连续答对 `WRONG_AUTO_REMOVE_STREAK`（3）次，删除 `wrong_answers` 与对应 `review_state`；常量在 `src/lib/practice/constants.ts`，完成历史在 `src/lib/practice/history.ts`（localStorage，最多 5 条）。
 - 学习概览：`/overview` 的聚合查询在 `src/lib/overview/repository.ts`，复用 `getReviewToday` 的统计与到期数据，不引入图表库。
 
 ## 4. 安全红线（每轮必须遵守）

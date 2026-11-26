@@ -59,7 +59,7 @@ export async function POST(request: Request) {
     gradedBy = 'auto';
   }
 
-  recordAttempt({
+  const attempt = recordAttempt({
     questionId: question.id,
     documentId: question.documentId,
     answer: body.answer ?? null,
@@ -76,6 +76,7 @@ export async function POST(request: Request) {
       explanation: question.explanation,
       location: question.location,
       kpTitle: question.kpTitle,
+      wrongAnswerRemoved: attempt.wrongAnswerRemoved,
     },
     { headers: NO_STORE },
   );

@@ -3,6 +3,12 @@
 import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import { LatexText } from '@/components/latex-text';
+import { WRONG_AUTO_REMOVE_STREAK } from '@/lib/practice/constants';
+import {
+  buildPracticeHistoryEntry,
+  prependPracticeHistory,
+  type PracticeHistoryEntry,
+} from '@/lib/practice/history';
 import { formatAnswer, QUESTION_TYPE_LABELS } from '@/lib/questions/types';
 import type { QuestionAnswer, QuestionType } from '@/lib/questions/types';
 
@@ -35,6 +41,7 @@ type AttemptResult = {
   correctAnswer: QuestionAnswer;
   explanation: string | null;
   location: string;
+  wrongAnswerRemoved: boolean;
 };
 
 type AttemptResponse = AttemptResult & { ok?: boolean; error?: string };
@@ -84,11 +91,22 @@ export function PracticeRunner({
   const [sessionReady, setSessionReady] = useState(!sessionKey);
   const [stage, setStage] = useState<'idle' | 'resumable' | 'active' | 'finished'>('idle');
   const [order, setOrder] = useState<PracticeOrder>('random');
+  const [history, setHistory] = useState<PracticeHistoryEntry[]>([]);
 
   useEffect(() => {
     if (!sessionKey) return;
 
     try {
+      const rawHistory = window.localStorage.getItem(`${sessionKey}:history`);
+      if (rawHistory) {
+        try {
+          const parsedHistory = JSON.parse(rawHistory) as PracticeHistoryEntry[];
+          if (Array.isArray(parsedHistory)) setHistory(parsedHistory.slice(0, 5));
+        } catch {
+          // 历史记录损坏时忽略。
+        }
+      }
+
       const raw = window.localStorage.getItem(sessionKey);
       if (!raw) return;
 
@@ -239,6 +257,7 @@ export function PracticeRunner({
         correctAnswer: data.correctAnswer,
         explanation: data.explanation,
         location: data.location,
+        wrongAnswerRemoved: Boolean(data.wrongAnswerRemoved),
       });
 
       const nextAnswered = answered + 1;
@@ -294,6 +313,21 @@ export function PracticeRunner({
         finished: true,
         order,
       });
+
+      if (sessionKey) {
+        const entry = buildPracticeHistoryEntry({
+          total: orderedQuestions.length,
+          answered,
+          correct: correctCount,
+        });
+        const nextHistory = prependPracticeHistory(history, entry);
+        setHistory(nextHistory);
+        try {
+          window.localStorage.setItem(`${sessionKey}:history`, JSON.stringify(nextHistory));
+        } catch {
+          // 忽略写入失败
+        }
+      }
       return;
     }
 
@@ -395,6 +429,20 @@ export function PracticeRunner({
               </div>
             </>
           )}
+
+          {history.length > 0 ? (
+            <div className="mt-4 rounded-control border border-line bg-canvas px-3 py-2">
+              <p className="text-meta font-medium text-ink">最近完成</p>
+              <ul className="mt-1 space-y-1 text-meta app-muted">
+                {history.slice(0, 3).map((entry) => (
+                  <li key={entry.finishedAt}>
+                    {new Date(entry.finishedAt).toLocaleString('zh-CN')} · {entry.total} 题 · 答对{' '}
+                    {entry.correct} · {entry.accuracy}%
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
         </section>
       );
     }
@@ -625,6 +673,11 @@ export function PracticeRunner({
             {result.correct ? '回答正确' : '回答错误'}
             {result.gradedBy === 'self' ? '（自评）' : ''}
           </p>
+          {result.wrongAnswerRemoved ? (
+            <p className="mt-1 font-medium">
+              已连续答对 {WRONG_AUTO_REMOVE_STREAK} 次，本题已自动移出错题本。
+            </p>
+          ) : null}
           <p className="mt-1">
             <span className="font-medium">正确答案：</span>
             <LatexText
