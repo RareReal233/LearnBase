@@ -9,7 +9,8 @@ export function buildLearningBackup(now: Date = new Date()) {
 
   const documents = db
     .prepare(
-      `SELECT id, filename, mime, size, status, group_alias AS groupAlias, created_at AS createdAt
+      `SELECT id, filename, mime, size, file_path AS filePath, status, group_alias AS groupAlias,
+              created_at AS createdAt
          FROM documents ORDER BY id`,
     )
     .all();
@@ -63,7 +64,8 @@ export function buildLearningBackup(now: Date = new Date()) {
     .all();
   const documentAssets = db
     .prepare(
-      `SELECT id, document_id AS documentId, slide, name, bbox, created_at AS createdAt
+      `SELECT id, document_id AS documentId, slide, name, file_path AS filePath, bbox,
+              created_at AS createdAt
          FROM document_assets ORDER BY id`,
     )
     .all();
@@ -77,9 +79,9 @@ export function buildLearningBackup(now: Date = new Date()) {
 
   return {
     format: 'learnbase-backup',
-    version: 1,
+    version: 2,
     exportedAt: now.toISOString(),
-    notes: '不包含 API Key、MinerU Token 与原文件二进制。',
+    notes: '不包含 API Key、MinerU Token；原文件二进制需单独保留在 data/files/。',
     documents,
     rawPassages,
     knowledgePoints,

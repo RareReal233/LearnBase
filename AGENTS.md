@@ -38,6 +38,10 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.4 | 错题重练：错题专项练习、随机顺序与断点续练 | 已完成 |
 | Stage 2.5 | 学习概览：今日/累计统计与到期预测 | 已完成 |
 | Stage 2.6 | 全量回归收尾：浏览器回归、构建与文档清理 | 已完成 |
+| Stage 2.7 | 数据备份校验与覆盖恢复（预览、冲突提示、保留密钥） | 已完成 |
+| Stage 2.8 | 错题重练完成历史与连续答对自动移出错题本 | 未开始 |
+| Stage 2.9 | 学习概览连续学习天数与最近 7 天趋势 | 未开始 |
+| Stage 2.10 | SM-2 → FSRS 迁移评估 | 未开始 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3。
 
@@ -58,6 +62,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - 复习调度：手写 SM-2 于 `src/lib/review/sm2.ts`；每日队列与统计在 `src/lib/review/repository.ts`；每日上限存 `settings.review_daily_limit`（默认 50）。
 - 复习会话：逐卡推送、顺序选择与断点续接在 `src/lib/review/session.ts` + `use-review-session.ts`，会话快照与当日忘记计数存 localStorage（键含日期，跨日失效）；只读浏览区在 `src/app/review/review-browse.tsx`。
 - 闪卡导出：Obsidian Markdown / Anki CSV 生成于 `src/lib/flashcards/export.ts`，JSON 备份在 `src/lib/export/backup.ts`；导出接口 `src/app/api/export/` 均做同源校验，JSON 备份不含 API Key / MinerU Token。
+- 数据恢复：校验与覆盖导入在 `src/lib/export/restore.ts`，接口 `src/app/api/import/backup/route.ts`，设置页表单 `src/components/backup-restore-form.tsx`；只覆盖学习数据，保留本机密钥配置。
 - 错题重练：入口 `/wrong-answers/practice`，复用 `PracticeRunner` 的会话模式（`sessionKey` + localStorage 快照）；只取已发布状态的错题。
 - 学习概览：`/overview` 的聚合查询在 `src/lib/overview/repository.ts`，复用 `getReviewToday` 的统计与到期数据，不引入图表库。
 

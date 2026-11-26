@@ -1,0 +1,676 @@
+import { getDb } from '../db';
+import { REVIEW_LIMIT_KEY } from '../review/settings';
+import type { BackupCounts } from './types';
+
+export type BackupPreview = {
+  format: string;
+  version: number;
+  exportedAt: string;
+  counts: BackupCounts;
+  existing: BackupCounts;
+  hasExisting: boolean;
+  warnings: string[];
+};
+
+export class BackupValidationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = 'BackupValidationError';
+  }
+}
+
+type DocumentRow = {
+  id: number;
+  filename: string;
+  mime: string;
+  size: number;
+  filePath: string | null;
+  status: string;
+  groupAlias: string | null;
+  createdAt: string;
+};
+
+type PassageRow = {
+  id: number;
+  documentId: number;
+  ordinal: number;
+  content: string;
+  location: string;
+};
+
+type KnowledgeRow = {
+  id: number;
+  documentId: number;
+  ordinal: number;
+  title: string;
+  content: string;
+  location: string;
+  status: string;
+  createdAt: string;
+};
+
+type QuestionRow = {
+  id: number;
+  documentId: number;
+  knowledgePointId: number | null;
+  type: string;
+  stem: string;
+  options: string | null;
+  answer: string;
+  explanation: string | null;
+  location: string;
+  status: string;
+  favorited: number;
+  createdAt: string;
+};
+
+type FlashcardRow = {
+  id: number;
+  type: string;
+  sourceKind: string;
+  sourceId: number | null;
+  front: string;
+  back: string;
+  note: string | null;
+  createdAt: string;
+};
+
+type AttemptRow = {
+  id: number;
+  questionId: number;
+  documentId: number;
+  answer: string;
+  isCorrect: number;
+  gradedBy: string;
+  createdAt: string;
+};
+
+type WrongAnswerRow = {
+  id: number;
+  questionId: number;
+  documentId: number;
+  wrongCount: number;
+  lastAnswer: string;
+  firstWrongAt: string;
+  lastWrongAt: string;
+};
+
+type ReviewStateRow = {
+  id: number;
+  itemType: string;
+  itemId: number;
+  ease: number;
+  intervalDays: number;
+  reps: number;
+  lapses: number;
+  dueAt: string;
+  lastReviewedAt: string | null;
+};
+
+type AssetRow = {
+  id: number;
+  documentId: number;
+  slide: number;
+  name: string;
+  filePath: string | null;
+  bbox: string | null;
+  createdAt: string;
+};
+
+type SettingRow = { key: string; value: string };
+
+type ValidatedBackup = {
+  version: number;
+  exportedAt: string;
+  documents: DocumentRow[];
+  rawPassages: PassageRow[];
+  knowledgePoints: KnowledgeRow[];
+  questions: QuestionRow[];
+  flashcards: FlashcardRow[];
+  attempts: AttemptRow[];
+  wrongAnswers: WrongAnswerRow[];
+  reviewState: ReviewStateRow[];
+  documentAssets: AssetRow[];
+  settings: SettingRow[];
+};
+
+function fail(message: string): never {
+  throw new BackupValidationError(message);
+}
+
+function asObject(value: unknown, label: string): Record<string, unknown> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) fail(`${label} 必须是对象。`);
+  return value as Record<string, unknown>;
+}
+
+function asArray(value: unknown, label: string): unknown[] {
+  if (!Array.isArray(value)) fail(`${label} 必须是数组。`);
+  return value;
+}
+
+function asInt(value: unknown, label: string): number {
+  const number = Number(value);
+  if (!Number.isInteger(number) || number < 0) fail(`${label} 必须是非负整数。`);
+  return number;
+}
+
+function asNumber(value: unknown, label: string): number {
+  const number = Number(value);
+  if (!Number.isFinite(number)) fail(`${label} 必须是数字。`);
+  return number;
+}
+
+function asString(value: unknown, label: string): string {
+  if (typeof value !== 'string' || value.length === 0) fail(`${label} 必须是非空字符串。`);
+  return value;
+}
+
+function asOptionalString(value: unknown, label: string): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string') fail(`${label} 必须是字符串或 null。`);
+  return value;
+}
+
+function asOptionalInt(value: unknown, label: string): number | null {
+  if (value === null || value === undefined) return null;
+  return asInt(value, label);
+}
+
+function uniqueIds(rows: Array<{ id: number }>, label: string): Set<number> {
+  const set = new Set<number>();
+  for (const row of rows) {
+    if (set.has(row.id)) fail(`${label} 中存在重复 id：${row.id}。`);
+    set.add(row.id);
+  }
+  return set;
+}
+
+function tableCounts(): BackupCounts {
+  const db = getDb();
+  const count = (table: string): number =>
+    (db.prepare(`SELECT COUNT(1) AS c FROM ${table}`).get() as { c: number }).c;
+
+  return {
+    documents: count('documents'),
+    rawPassages: count('raw_passages'),
+    knowledgePoints: count('knowledge_points'),
+    questions: count('questions'),
+    flashcards: count('flashcards'),
+    attempts: count('attempts'),
+    wrongAnswers: count('wrong_answers'),
+    reviewState: count('review_state'),
+    documentAssets: count('document_assets'),
+  };
+}
+
+function totalCount(counts: BackupCounts): number {
+  return Object.values(counts).reduce((sum, value) => sum + value, 0);
+}
+
+function parseBackup(raw: unknown): ValidatedBackup {
+  const root = asObject(raw, '备份文件');
+  if (root.format !== 'learnbase-backup') fail('不是 LearnBase 备份文件。');
+
+  const version = asInt(root.version, 'version');
+  if (version !== 1 && version !== 2) fail(`不支持的备份版本：${version}。`);
+  const exportedAt = asString(root.exportedAt, 'exportedAt');
+
+  const documents = asArray(root.documents, 'documents').map((item, index): DocumentRow => {
+    const row = asObject(item, `documents[${index}]`);
+    return {
+      id: asInt(row.id, `documents[${index}].id`),
+      filename: asString(row.filename, `documents[${index}].filename`),
+      mime: asString(row.mime, `documents[${index}].mime`),
+      size: asInt(row.size, `documents[${index}].size`),
+      filePath: asOptionalString(row.filePath, `documents[${index}].filePath`),
+      status: asString(row.status, `documents[${index}].status`),
+      groupAlias: asOptionalString(row.groupAlias, `documents[${index}].groupAlias`),
+      createdAt: asString(row.createdAt, `documents[${index}].createdAt`),
+    };
+  });
+
+  const rawPassages = asArray(root.rawPassages, 'rawPassages').map((item, index): PassageRow => {
+    const row = asObject(item, `rawPassages[${index}]`);
+    return {
+      id: asInt(row.id, `rawPassages[${index}].id`),
+      documentId: asInt(row.documentId, `rawPassages[${index}].documentId`),
+      ordinal: asInt(row.ordinal, `rawPassages[${index}].ordinal`),
+      content: asString(row.content, `rawPassages[${index}].content`),
+      location: asString(row.location, `rawPassages[${index}].location`),
+    };
+  });
+
+  const knowledgePoints = asArray(root.knowledgePoints, 'knowledgePoints').map(
+    (item, index): KnowledgeRow => {
+      const row = asObject(item, `knowledgePoints[${index}]`);
+      return {
+        id: asInt(row.id, `knowledgePoints[${index}].id`),
+        documentId: asInt(row.documentId, `knowledgePoints[${index}].documentId`),
+        ordinal: asInt(row.ordinal, `knowledgePoints[${index}].ordinal`),
+        title: asString(row.title, `knowledgePoints[${index}].title`),
+        content: asString(row.content, `knowledgePoints[${index}].content`),
+        location: asString(row.location, `knowledgePoints[${index}].location`),
+        status: asString(row.status, `knowledgePoints[${index}].status`),
+        createdAt: asString(row.createdAt, `knowledgePoints[${index}].createdAt`),
+      };
+    },
+  );
+
+  const questions = asArray(root.questions, 'questions').map((item, index): QuestionRow => {
+    const row = asObject(item, `questions[${index}]`);
+    return {
+      id: asInt(row.id, `questions[${index}].id`),
+      documentId: asInt(row.documentId, `questions[${index}].documentId`),
+      knowledgePointId: asOptionalInt(row.knowledgePointId, `questions[${index}].knowledgePointId`),
+      type: asString(row.type, `questions[${index}].type`),
+      stem: asString(row.stem, `questions[${index}].stem`),
+      options: asOptionalString(row.options, `questions[${index}].options`),
+      answer: asString(row.answer, `questions[${index}].answer`),
+      explanation: asOptionalString(row.explanation, `questions[${index}].explanation`),
+      location: asString(row.location, `questions[${index}].location`),
+      status: asString(row.status, `questions[${index}].status`),
+      favorited: asInt(row.favorited ?? 0, `questions[${index}].favorited`),
+      createdAt: asString(row.createdAt, `questions[${index}].createdAt`),
+    };
+  });
+
+  const flashcards = asArray(root.flashcards, 'flashcards').map((item, index): FlashcardRow => {
+    const row = asObject(item, `flashcards[${index}]`);
+    return {
+      id: asInt(row.id, `flashcards[${index}].id`),
+      type: asString(row.type, `flashcards[${index}].type`),
+      sourceKind: asString(row.sourceKind, `flashcards[${index}].sourceKind`),
+      sourceId: asOptionalInt(row.sourceId, `flashcards[${index}].sourceId`),
+      front: asString(row.front, `flashcards[${index}].front`),
+      back: asString(row.back, `flashcards[${index}].back`),
+      note: asOptionalString(row.note, `flashcards[${index}].note`),
+      createdAt: asString(row.createdAt, `flashcards[${index}].createdAt`),
+    };
+  });
+
+  const attempts = asArray(root.attempts, 'attempts').map((item, index): AttemptRow => {
+    const row = asObject(item, `attempts[${index}]`);
+    return {
+      id: asInt(row.id, `attempts[${index}].id`),
+      questionId: asInt(row.questionId, `attempts[${index}].questionId`),
+      documentId: asInt(row.documentId, `attempts[${index}].documentId`),
+      answer: asString(row.answer, `attempts[${index}].answer`),
+      isCorrect: asInt(row.isCorrect, `attempts[${index}].isCorrect`),
+      gradedBy: asString(row.gradedBy, `attempts[${index}].gradedBy`),
+      createdAt: asString(row.createdAt, `attempts[${index}].createdAt`),
+    };
+  });
+
+  const wrongAnswers = asArray(root.wrongAnswers, 'wrongAnswers').map(
+    (item, index): WrongAnswerRow => {
+      const row = asObject(item, `wrongAnswers[${index}]`);
+      return {
+        id: asInt(row.id, `wrongAnswers[${index}].id`),
+        questionId: asInt(row.questionId, `wrongAnswers[${index}].questionId`),
+        documentId: asInt(row.documentId, `wrongAnswers[${index}].documentId`),
+        wrongCount: asInt(row.wrongCount, `wrongAnswers[${index}].wrongCount`),
+        lastAnswer: asString(row.lastAnswer, `wrongAnswers[${index}].lastAnswer`),
+        firstWrongAt: asString(row.firstWrongAt, `wrongAnswers[${index}].firstWrongAt`),
+        lastWrongAt: asString(row.lastWrongAt, `wrongAnswers[${index}].lastWrongAt`),
+      };
+    },
+  );
+
+  const reviewState = asArray(root.reviewState, 'reviewState').map(
+    (item, index): ReviewStateRow => {
+      const row = asObject(item, `reviewState[${index}]`);
+      return {
+        id: asInt(row.id, `reviewState[${index}].id`),
+        itemType: asString(row.itemType, `reviewState[${index}].itemType`),
+        itemId: asInt(row.itemId, `reviewState[${index}].itemId`),
+        ease: asNumber(row.ease, `reviewState[${index}].ease`),
+        intervalDays: asNumber(row.intervalDays, `reviewState[${index}].intervalDays`),
+        reps: asInt(row.reps, `reviewState[${index}].reps`),
+        lapses: asInt(row.lapses, `reviewState[${index}].lapses`),
+        dueAt: asString(row.dueAt, `reviewState[${index}].dueAt`),
+        lastReviewedAt: asOptionalString(row.lastReviewedAt, `reviewState[${index}].lastReviewedAt`),
+      };
+    },
+  );
+
+  const documentAssets = asArray(root.documentAssets, 'documentAssets').map(
+    (item, index): AssetRow => {
+      const row = asObject(item, `documentAssets[${index}]`);
+      return {
+        id: asInt(row.id, `documentAssets[${index}].id`),
+        documentId: asInt(row.documentId, `documentAssets[${index}].documentId`),
+        slide: asInt(row.slide, `documentAssets[${index}].slide`),
+        name: asString(row.name, `documentAssets[${index}].name`),
+        filePath: asOptionalString(row.filePath, `documentAssets[${index}].filePath`),
+        bbox: asOptionalString(row.bbox, `documentAssets[${index}].bbox`),
+        createdAt: asString(row.createdAt, `documentAssets[${index}].createdAt`),
+      };
+    },
+  );
+
+  const settings = Array.isArray(root.settings)
+    ? root.settings.map((item, index): SettingRow => {
+        const row = asObject(item, `settings[${index}]`);
+        return {
+          key: asString(row.key, `settings[${index}].key`),
+          value: typeof row.value === 'string' ? row.value : fail(`settings[${index}].value 必须是字符串。`),
+        };
+      })
+    : [];
+
+  const documentIds = uniqueIds(documents, 'documents');
+  uniqueIds(rawPassages, 'rawPassages');
+  const knowledgeIds = uniqueIds(knowledgePoints, 'knowledgePoints');
+  const questionIds = uniqueIds(questions, 'questions');
+  const flashcardIds = uniqueIds(flashcards, 'flashcards');
+  uniqueIds(attempts, 'attempts');
+  const wrongIds = uniqueIds(wrongAnswers, 'wrongAnswers');
+  uniqueIds(reviewState, 'reviewState');
+  uniqueIds(documentAssets, 'documentAssets');
+
+  for (const row of rawPassages) {
+    if (!documentIds.has(row.documentId)) fail(`rawPassages 引用了不存在的文档 ${row.documentId}。`);
+  }
+  for (const row of knowledgePoints) {
+    if (!documentIds.has(row.documentId)) fail(`knowledgePoints 引用了不存在的文档 ${row.documentId}。`);
+  }
+  for (const row of questions) {
+    if (!documentIds.has(row.documentId)) fail(`questions 引用了不存在的文档 ${row.documentId}。`);
+    if (row.knowledgePointId !== null && !knowledgeIds.has(row.knowledgePointId)) {
+      fail(`questions 引用了不存在的知识点 ${row.knowledgePointId}。`);
+    }
+  }
+  for (const row of attempts) {
+    if (!questionIds.has(row.questionId)) fail(`attempts 引用了不存在的习题 ${row.questionId}。`);
+    if (!documentIds.has(row.documentId)) fail(`attempts 引用了不存在的文档 ${row.documentId}。`);
+  }
+  for (const row of wrongAnswers) {
+    if (!questionIds.has(row.questionId)) fail(`wrongAnswers 引用了不存在的习题 ${row.questionId}。`);
+    if (!documentIds.has(row.documentId)) fail(`wrongAnswers 引用了不存在的文档 ${row.documentId}。`);
+  }
+  for (const row of documentAssets) {
+    if (!documentIds.has(row.documentId)) fail(`documentAssets 引用了不存在的文档 ${row.documentId}。`);
+  }
+
+  const reviewKeys = new Set<string>();
+  for (const row of reviewState) {
+    if (row.itemType !== 'flashcard' && row.itemType !== 'wrong_question') {
+      fail(`reviewState 包含未知类型：${row.itemType}。`);
+    }
+    if (row.itemType === 'flashcard' && !flashcardIds.has(row.itemId)) {
+      fail(`reviewState 引用了不存在的闪卡 ${row.itemId}。`);
+    }
+    if (row.itemType === 'wrong_question' && !wrongIds.has(row.itemId)) {
+      fail(`reviewState 引用了不存在的错题 ${row.itemId}。`);
+    }
+    const key = `${row.itemType}:${row.itemId}`;
+    if (reviewKeys.has(key)) fail(`reviewState 存在重复项：${key}。`);
+    reviewKeys.add(key);
+  }
+
+  const sourceKeys = new Set<string>();
+  for (const row of flashcards) {
+    if (row.type !== 'knowledge' && row.type !== 'wrong' && row.type !== 'memory') {
+      fail(`flashcards 包含未知类型：${row.type}。`);
+    }
+    if (row.sourceKind !== 'knowledge_point' && row.sourceKind !== 'wrong_answer' && row.sourceKind !== 'memory') {
+      fail(`flashcards 包含未知来源：${row.sourceKind}。`);
+    }
+    if (row.sourceId !== null) {
+      if (row.sourceKind === 'knowledge_point' && !knowledgeIds.has(row.sourceId)) {
+        fail(`flashcards 引用了不存在的知识点 ${row.sourceId}。`);
+      }
+      if (row.sourceKind === 'wrong_answer' && !wrongIds.has(row.sourceId)) {
+        fail(`flashcards 引用了不存在的错题 ${row.sourceId}。`);
+      }
+      const key = `${row.sourceKind}:${row.sourceId}`;
+      if (sourceKeys.has(key)) fail(`flashcards 存在重复来源：${key}。`);
+      sourceKeys.add(key);
+    }
+  }
+
+  return {
+    version,
+    exportedAt,
+    documents,
+    rawPassages,
+    knowledgePoints,
+    questions,
+    flashcards,
+    attempts,
+    wrongAnswers,
+    reviewState,
+    documentAssets,
+    settings,
+  };
+}
+
+function buildCounts(backup: ValidatedBackup): BackupCounts {
+  return {
+    documents: backup.documents.length,
+    rawPassages: backup.rawPassages.length,
+    knowledgePoints: backup.knowledgePoints.length,
+    questions: backup.questions.length,
+    flashcards: backup.flashcards.length,
+    attempts: backup.attempts.length,
+    wrongAnswers: backup.wrongAnswers.length,
+    reviewState: backup.reviewState.length,
+    documentAssets: backup.documentAssets.length,
+  };
+}
+
+/** 只校验并生成预览，不写库。 */
+export function previewBackup(raw: unknown): BackupPreview {
+  const backup = parseBackup(raw);
+  const counts = buildCounts(backup);
+  const existing = tableCounts();
+  const warnings: string[] = [];
+
+  if (totalCount(existing) > 0) {
+    warnings.push('恢复会覆盖并清空当前学习数据（保留本机 API Key 与 MinerU Token）。');
+  }
+  if (backup.version === 1) {
+    warnings.push('旧版备份不含原文件路径，恢复后原件预览可能不可用。');
+  }
+  const missingFilePaths = backup.documents.filter((row) => !row.filePath).length;
+  if (missingFilePaths > 0) {
+    warnings.push(`有 ${missingFilePaths} 份资料没有文件路径，恢复后原件预览可能不可用。`);
+  }
+
+  return {
+    format: 'learnbase-backup',
+    version: backup.version,
+    exportedAt: backup.exportedAt,
+    counts,
+    existing,
+    hasExisting: totalCount(existing) > 0,
+    warnings,
+  };
+}
+
+/** 覆盖恢复：清空学习数据后按备份重建；保留 settings 中的密钥配置。 */
+export function restoreBackup(raw: unknown): { counts: BackupCounts; preview: BackupPreview } {
+  const backup = parseBackup(raw);
+  const preview = previewBackup(raw);
+  const db = getDb();
+
+  const run = db.transaction(() => {
+    db.exec(`
+      DELETE FROM review_state;
+      DELETE FROM attempts;
+      DELETE FROM wrong_answers;
+      DELETE FROM flashcards;
+      DELETE FROM questions;
+      DELETE FROM knowledge_points;
+      DELETE FROM raw_passages;
+      DELETE FROM document_assets;
+      DELETE FROM documents;
+    `);
+
+    const insertDocument = db.prepare(
+      `INSERT INTO documents (id, filename, mime, size, file_path, status, group_alias, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const row of backup.documents) {
+      insertDocument.run(
+        row.id,
+        row.filename,
+        row.mime,
+        row.size,
+        row.filePath,
+        row.status,
+        row.groupAlias,
+        row.createdAt,
+      );
+    }
+
+    const insertPassage = db.prepare(
+      `INSERT INTO raw_passages (id, document_id, ordinal, content, location)
+       VALUES (?, ?, ?, ?, ?)`,
+    );
+    for (const row of backup.rawPassages) {
+      insertPassage.run(row.id, row.documentId, row.ordinal, row.content, row.location);
+    }
+
+    const insertKnowledge = db.prepare(
+      `INSERT INTO knowledge_points
+         (id, document_id, ordinal, title, content, location, status, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const row of backup.knowledgePoints) {
+      insertKnowledge.run(
+        row.id,
+        row.documentId,
+        row.ordinal,
+        row.title,
+        row.content,
+        row.location,
+        row.status,
+        row.createdAt,
+      );
+    }
+
+    const insertQuestion = db.prepare(
+      `INSERT INTO questions
+         (id, document_id, knowledge_point_id, type, stem, options, answer, explanation, location,
+          status, favorited, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const row of backup.questions) {
+      insertQuestion.run(
+        row.id,
+        row.documentId,
+        row.knowledgePointId,
+        row.type,
+        row.stem,
+        row.options,
+        row.answer,
+        row.explanation,
+        row.location,
+        row.status,
+        row.favorited,
+        row.createdAt,
+      );
+    }
+
+    const insertFlashcard = db.prepare(
+      `INSERT INTO flashcards (id, type, source_kind, source_id, front, back, note, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const row of backup.flashcards) {
+      insertFlashcard.run(
+        row.id,
+        row.type,
+        row.sourceKind,
+        row.sourceId,
+        row.front,
+        row.back,
+        row.note,
+        row.createdAt,
+      );
+    }
+
+    const insertAttempt = db.prepare(
+      `INSERT INTO attempts (id, question_id, document_id, answer, is_correct, graded_by, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const row of backup.attempts) {
+      insertAttempt.run(
+        row.id,
+        row.questionId,
+        row.documentId,
+        row.answer,
+        row.isCorrect,
+        row.gradedBy,
+        row.createdAt,
+      );
+    }
+
+    const insertWrong = db.prepare(
+      `INSERT INTO wrong_answers
+         (id, question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const row of backup.wrongAnswers) {
+      insertWrong.run(
+        row.id,
+        row.questionId,
+        row.documentId,
+        row.wrongCount,
+        row.lastAnswer,
+        row.firstWrongAt,
+        row.lastWrongAt,
+      );
+    }
+
+    const insertReview = db.prepare(
+      `INSERT INTO review_state
+         (id, item_type, item_id, ease, interval_days, reps, lapses, due_at, last_reviewed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const row of backup.reviewState) {
+      insertReview.run(
+        row.id,
+        row.itemType,
+        row.itemId,
+        row.ease,
+        row.intervalDays,
+        row.reps,
+        row.lapses,
+        row.dueAt,
+        row.lastReviewedAt,
+      );
+    }
+
+    const insertAsset = db.prepare(
+      `INSERT INTO document_assets
+         (id, document_id, slide, name, file_path, bbox, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const row of backup.documentAssets) {
+      insertAsset.run(
+        row.id,
+        row.documentId,
+        row.slide,
+        row.name,
+        row.filePath,
+        row.bbox,
+        row.createdAt,
+      );
+    }
+
+    const limitSetting = backup.settings.find((row) => row.key === REVIEW_LIMIT_KEY);
+    if (limitSetting) {
+      const limit = Number.parseInt(limitSetting.value, 10);
+      if (Number.isInteger(limit) && limit > 0) {
+        db.prepare(
+          `INSERT INTO settings (key, value) VALUES (?, ?)
+             ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+        ).run(REVIEW_LIMIT_KEY, String(limit));
+      }
+    }
+  });
+
+  run();
+  return { counts: buildCounts(backup), preview };
+}

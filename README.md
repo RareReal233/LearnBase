@@ -209,6 +209,7 @@ npm run ai:smoke
 - **Obsidian**：`/flashcards` 顶部「导出 Obsidian」生成 `#flashcards` 标签 + `> [!tip] 闪卡 N` callout 的 Markdown，正面、`==答案：…==`、解析三段式，可直接放入 Obsidian Vault（兼容 obsidian-spaced-repetition 插件）。
 - **Anki**：`/flashcards` 顶部「导出 Anki CSV」生成 UTF-8 BOM 的 `Front,Back,Tags` CSV，可直接用 Anki「基础」笔记类型导入；有解析时追加在 Back 末尾。
 - **JSON 备份**：`/settings` 的「数据导出」可下载全量 JSON（文档元数据、原文、知识点、习题、闪卡、错题、复习状态与安全配置项）；不包含 API Key、MinerU Token 与原文件二进制。
+- **数据恢复**：`/settings` 的「数据恢复（覆盖导入）」选择 JSON 后会先校验并预览「备份内容 / 当前数据」计数与警告；勾选确认后覆盖恢复。恢复只替换学习数据，保留本机 API Key 与 MinerU Token；原文件二进制需自行保留在 `data/files/`。
 - 导出接口均经同源校验，只在本机使用。
 
 ## 复习调度（SM-2 基线）

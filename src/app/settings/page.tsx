@@ -5,6 +5,7 @@ import { PROVIDER_PRESETS } from '@/lib/ai/providers';
 import { getPublicMineruSettings } from '@/lib/mineru/settings';
 import { readReviewDailyLimit } from '@/lib/review/settings';
 import { MineruSettingsForm } from '@/components/mineru-settings-form';
+import { BackupRestoreForm } from '@/components/backup-restore-form';
 import { ReviewSettingsForm } from '@/components/review-settings-form';
 import { SettingsForm } from '@/components/settings-form';
 
@@ -64,6 +65,8 @@ export default function SettingsPage() {
           </a>
         </div>
       </section>
+
+      <BackupRestoreForm />
 
       <section className="app-card app-card-pad mt-6" aria-labelledby="security-heading">
         <h2 id="security-heading" className="app-subheading">
