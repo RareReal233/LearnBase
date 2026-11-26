@@ -30,6 +30,7 @@ export function KnowledgePanel({ documentId, points, generatedFlashcardIds = [] 
   const [editContent, setEditContent] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
   const [flashcardBusyId, setFlashcardBusyId] = useState<number | null>(null);
@@ -77,6 +78,7 @@ export function KnowledgePanel({ documentId, points, generatedFlashcardIds = [] 
   ): Promise<boolean> {
     setBusyId(id);
     setError(null);
+    setNotice(null);
 
     try {
       const response = await fetch(`/api/knowledge-points/${id}`, {
@@ -131,11 +133,16 @@ export function KnowledgePanel({ documentId, points, generatedFlashcardIds = [] 
     setEditTitle(point.title);
     setEditContent(point.content);
     setError(null);
+    setNotice(null);
   }
 
-  async function saveEdit(id: number) {
-    const ok = await send(id, 'PATCH', { title: editTitle, content: editContent });
-    if (ok) setEditingId(null);
+  async function saveEdit(point: KnowledgePointItem) {
+    const ok = await send(point.id, 'PATCH', { title: editTitle, content: editContent });
+    if (!ok) return;
+    setEditingId(null);
+    if (point.status === 'published') {
+      setNotice('已保存并退回草稿；重新发布后才会用于生成习题。');
+    }
   }
 
   return (
@@ -153,6 +160,11 @@ export function KnowledgePanel({ documentId, points, generatedFlashcardIds = [] 
         {error ? (
           <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-body text-red-800">
             {error}
+          </p>
+        ) : null}
+        {notice ? (
+          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-body text-emerald-800">
+            {notice}
           </p>
         ) : null}
       </div>
@@ -242,7 +254,7 @@ export function KnowledgePanel({ documentId, points, generatedFlashcardIds = [] 
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => saveEdit(point.id)}
+                        onClick={() => void saveEdit(point)}
                         className="inline-flex h-9 items-center rounded-lg bg-slate-900 px-4 text-body font-medium text-white hover:bg-slate-700 disabled:opacity-60"
                       >
                         保存

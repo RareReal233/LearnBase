@@ -99,13 +99,16 @@ export function setKnowledgePointStatus(
   return info.changes > 0;
 }
 
-/** 审核编辑：同时更新标题与内容。 */
+/**
+ * 审核编辑：同时更新标题与内容。
+ * 为避免已发布内容被悄悄改写后继续用于出题，编辑后统一退回 draft，需重新发布。
+ */
 export function updateKnowledgePoint(
   id: number,
   input: { title: string; content: string },
 ): boolean {
   const info = getDb()
-    .prepare('UPDATE knowledge_points SET title = ?, content = ? WHERE id = ?')
+    .prepare("UPDATE knowledge_points SET title = ?, content = ?, status = 'draft' WHERE id = ?")
     .run(input.title, input.content, id);
   return info.changes > 0;
 }
