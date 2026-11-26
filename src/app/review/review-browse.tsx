@@ -1,6 +1,8 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
+import { locationToFocusToken } from '@/lib/source-location';
 import type { ReviewBrowse, ReviewBrowseItem, ReviewBrowseStatus } from '@/lib/review/repository';
 
 type Props = {
@@ -18,6 +20,15 @@ const STATUS_META: Record<
 
 function countStatus(items: ReviewBrowseItem[], status: ReviewBrowseStatus): number {
   return items.filter((item) => item.status === status).length;
+}
+
+/** 浏览区只读跳转：回到来源文档；能解析位置时带上 focus 定位。 */
+function sourceHref(item: ReviewBrowseItem): string | null {
+  if (!item.documentId) return null;
+  const token = item.location ? locationToFocusToken(item.location) : null;
+  return token
+    ? `/documents/${item.documentId}?focus=${token}`
+    : `/documents/${item.documentId}`;
 }
 
 export function ReviewBrowsePanel({ browse }: Props) {
@@ -88,6 +99,7 @@ export function ReviewBrowsePanel({ browse }: Props) {
                 <ul className="mt-3 grid gap-2 md:grid-cols-2">
                   {group.items.map((item) => {
                     const meta = STATUS_META[item.status];
+                    const href = sourceHref(item);
 
                     return (
                       <li
@@ -109,6 +121,14 @@ export function ReviewBrowsePanel({ browse }: Props) {
                           <p className="mt-1 truncate text-meta app-subtle" title={item.source}>
                             来源：{item.source}
                           </p>
+                        ) : null}
+                        {href ? (
+                          <Link
+                            href={href}
+                            className="mt-1 inline-flex text-meta text-brand hover:underline"
+                          >
+                            查看原文
+                          </Link>
                         ) : null}
                       </li>
                     );

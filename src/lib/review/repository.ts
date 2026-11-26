@@ -51,6 +51,8 @@ export type ReviewBrowseItem = {
   itemId: number;
   summary: string;
   source: string | null;
+  documentId: number | null;
+  location: string | null;
   dueAt: string;
   lastReviewedAt: string | null;
   status: ReviewBrowseStatus;
@@ -156,7 +158,9 @@ const FLASHCARD_BROWSE_SQL = `
          r.reps,
          r.lapses,
          f.front AS summary,
-         COALESCE(k.title, q.stem, '记忆闪卡') AS source
+         COALESCE(k.title, q.stem, '记忆闪卡') AS source,
+         COALESCE(k.document_id, w.document_id) AS documentId,
+         COALESCE(k.location, q.location) AS location
     FROM review_state r
     JOIN flashcards f ON f.id = r.item_id
     LEFT JOIN knowledge_points k
@@ -184,7 +188,9 @@ const WRONG_BROWSE_SQL = `
          r.reps,
          r.lapses,
          q.stem AS summary,
-         d.filename AS source
+         d.filename AS source,
+         w.document_id AS documentId,
+         q.location AS location
     FROM review_state r
     JOIN wrong_answers w ON w.id = r.item_id
     JOIN questions q ON q.id = w.question_id
@@ -244,6 +250,8 @@ type BrowseRow = {
   lapses: number;
   summary: string;
   source: string | null;
+  documentId: number | null;
+  location: string | null;
 };
 
 function safeParse(value: string | null): unknown {
@@ -284,6 +292,8 @@ function toBrowseItem(
     itemId: row.itemId,
     summary: row.summary,
     source: row.source,
+    documentId: row.documentId,
+    location: row.location,
     dueAt: row.dueAt,
     lastReviewedAt: row.lastReviewedAt,
     status,
