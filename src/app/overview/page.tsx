@@ -28,8 +28,9 @@ function StatCard({
 
 export default function OverviewPage() {
   const overview = getOverview();
-  const { content, review, forecast } = overview;
+  const { content, review, forecast, streak, trend } = overview;
   const maxForecast = Math.max(1, ...forecast.map((day) => day.total));
+  const maxTrend = Math.max(1, ...trend.map((day) => Math.max(day.attempts, day.reviewed)));
   const today = new Date(overview.generatedAt);
   const dateLabel = `${today.getFullYear()} 年 ${today.getMonth() + 1} 月 ${today.getDate()} 日`;
 
@@ -52,7 +53,7 @@ export default function OverviewPage() {
           </span>
         </div>
 
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <StatCard
             label="今日已复习"
             value={review.reviewedTotal}
@@ -67,6 +68,11 @@ export default function OverviewPage() {
             label="明日预计"
             value={review.tomorrowTotal}
             hint={`闪卡 ${review.tomorrowFlashcards} · 错题 ${review.tomorrowWrongQuestions}`}
+          />
+          <StatCard
+            label="连续学习"
+            value={`${streak.current} 天`}
+            hint={streak.activeToday ? '今天已学习' : '今天还没学习'}
           />
           <StatCard
             label="今日状态"
@@ -149,6 +155,52 @@ export default function OverviewPage() {
             hint="SM-2 调度 · 每日上限"
           />
         </div>
+      </section>
+
+      <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-trend-heading">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 id="overview-trend-heading" className="app-subheading">
+              最近 7 天趋势
+            </h2>
+            <p className="mt-1 text-meta app-subtle">按作答记录与复习项的最后复习时间统计。</p>
+          </div>
+          <div className="flex items-center gap-3 text-meta app-muted">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-3 rounded-sm bg-brand" aria-hidden />
+              作答
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-3 rounded-sm bg-accent" aria-hidden />
+              复习
+            </span>
+          </div>
+        </div>
+
+        <ul className="mt-4 space-y-3">
+          {trend.map((day) => (
+            <li key={day.date} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3">
+              <span className="text-meta app-muted">{day.label}</span>
+              <div className="space-y-1">
+                <div className="h-1.5 overflow-hidden rounded-full bg-canvas">
+                  <div
+                    className="h-full bg-brand"
+                    style={{ width: `${(day.attempts / maxTrend) * 100}%` }}
+                  />
+                </div>
+                <div className="h-1.5 overflow-hidden rounded-full bg-canvas">
+                  <div
+                    className="h-full bg-accent"
+                    style={{ width: `${(day.reviewed / maxTrend) * 100}%` }}
+                  />
+                </div>
+              </div>
+              <span className="text-meta app-subtle">
+                作答 {day.attempts} · 复习 {day.reviewed}
+              </span>
+            </li>
+          ))}
+        </ul>
       </section>
 
       <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-forecast-heading">

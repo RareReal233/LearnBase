@@ -11,6 +11,14 @@ export type OverviewDay = {
   total: number;
 };
 
+export type OverviewTrendDay = {
+  date: string;
+  label: string;
+  attempts: number;
+  reviewed: number;
+  total: number;
+};
+
 export type Overview = {
   generatedAt: string;
   content: {
@@ -38,6 +46,11 @@ export type Overview = {
     limitReached: boolean;
   };
   forecast: OverviewDay[];
+  streak: {
+    current: number;
+    activeToday: boolean;
+  };
+  trend: OverviewTrendDay[];
 };
 
 function countRows(table: string): number {
@@ -124,6 +137,55 @@ export function getOverview(now: Date = new Date()): Overview {
     };
   });
 
+  const attemptActivity = db
+    .prepare('SELECT created_at AS createdAt FROM attempts')
+    .all() as Array<{ createdAt: string }>;
+  const reviewActivity = db
+    .prepare(
+      'SELECT last_reviewed_at AS lastReviewedAt FROM review_state WHERE last_reviewed_at IS NOT NULL',
+    )
+    .all() as Array<{ lastReviewedAt: string }>;
+
+  const activeDates = new Set<string>();
+  const attemptByDate = new Map<string, number>();
+  const reviewedByDate = new Map<string, number>();
+
+  for (const row of attemptActivity) {
+    const key = localDateKey(new Date(row.createdAt));
+    activeDates.add(key);
+    attemptByDate.set(key, (attemptByDate.get(key) ?? 0) + 1);
+  }
+  for (const row of reviewActivity) {
+    const key = localDateKey(new Date(row.lastReviewedAt));
+    activeDates.add(key);
+    reviewedByDate.set(key, (reviewedByDate.get(key) ?? 0) + 1);
+  }
+
+  const todayKey = localDateKey(startToday);
+  const activeToday = activeDates.has(todayKey);
+  let cursor = activeToday ? startToday : addLocalDays(startToday, -1);
+  let streakCurrent = 0;
+  while (activeDates.has(localDateKey(cursor))) {
+    streakCurrent += 1;
+    cursor = addLocalDays(cursor, -1);
+  }
+
+  const trend: OverviewTrendDay[] = Array.from({ length: 7 }, (_, index) => {
+    const offset = index - 6;
+    const date = addLocalDays(startToday, offset);
+    const key = localDateKey(date);
+    const attempts = attemptByDate.get(key) ?? 0;
+    const reviewed = reviewedByDate.get(key) ?? 0;
+    const label =
+      offset === 0
+        ? '今天'
+        : offset === -1
+          ? '昨天'
+          : `${date.getMonth() + 1}/${date.getDate()} ${WEEKDAYS[date.getDay()]}`;
+
+    return { date: key, label, attempts, reviewed, total: attempts + reviewed };
+  });
+
   const review = getReviewToday(now).stats;
 
   return {
@@ -145,5 +207,10 @@ export function getOverview(now: Date = new Date()): Overview {
     },
     review,
     forecast,
+    streak: {
+      current: streakCurrent,
+      activeToday,
+    },
+    trend,
   };
 }
