@@ -23,9 +23,17 @@ export function QuizOverview() {
 
   return (
     <div>
-      <p className="text-body app-muted">
-        全部文档的题目概况，点击进入对应文档开始刷题。当前共有 {totalPublished} 道已发布习题。
-      </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <p className="text-body app-muted">
+          全部文档的题目概况，点击进入对应文档开始刷题。当前共有 {totalPublished} 道已发布习题。
+        </p>
+        <Link
+          href="/wrong-answers/practice"
+          className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-4 text-body text-muted hover:bg-canvas hover:text-ink"
+        >
+          错题重练
+        </Link>
+      </div>
 
       <ul className="mt-4 space-y-3">
         {documents.map((item) => (

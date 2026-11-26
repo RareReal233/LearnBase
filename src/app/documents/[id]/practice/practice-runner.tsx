@@ -1,13 +1,15 @@
 'use client';
 
 import Link from 'next/link';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { LatexText } from '@/components/latex-text';
 import { formatAnswer, QUESTION_TYPE_LABELS } from '@/lib/questions/types';
 import type { QuestionAnswer, QuestionType } from '@/lib/questions/types';
 
 type PracticeQuestion = {
   id: number;
+  documentId?: number;
+  filename?: string;
   type: QuestionType;
   stem: string;
   options: string[] | null;
@@ -18,8 +20,13 @@ type PracticeQuestion = {
 };
 
 type Props = {
-  documentId: number;
+  documentId?: number;
   questions: PracticeQuestion[];
+  /** 传入后启用错题重练会话：随机/原顺序、localStorage 断点续练。 */
+  sessionKey?: string;
+  enableShuffle?: boolean;
+  backHref?: string;
+  backLabel?: string;
 };
 
 type AttemptResult = {
@@ -32,7 +39,35 @@ type AttemptResult = {
 
 type AttemptResponse = AttemptResult & { ok?: boolean; error?: string };
 
-export function PracticeRunner({ documentId, questions }: Props) {
+type PracticeOrder = 'random' | 'original';
+
+type SessionSnapshot = {
+  ids: number[];
+  index: number;
+  answered: number;
+  correct: number;
+  finished: boolean;
+  order: PracticeOrder;
+  updatedAt: string;
+};
+
+function shuffleQuestions(items: PracticeQuestion[]): PracticeQuestion[] {
+  const next = [...items];
+  for (let i = next.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [next[i], next[j]] = [next[j], next[i]];
+  }
+  return next;
+}
+
+export function PracticeRunner({
+  documentId,
+  questions,
+  sessionKey,
+  enableShuffle = true,
+  backHref,
+  backLabel,
+}: Props) {
   const [index, setIndex] = useState(0);
   const [single, setSingle] = useState<number | null>(null);
   const [multiple, setMultiple] = useState<number[]>([]);
@@ -45,23 +80,123 @@ export function PracticeRunner({ documentId, questions }: Props) {
   const [answered, setAnswered] = useState(0);
   const [correctCount, setCorrectCount] = useState(0);
   const [finished, setFinished] = useState(false);
+  const [orderedQuestions, setOrderedQuestions] = useState(questions);
+  const [sessionReady, setSessionReady] = useState(!sessionKey);
+  const [stage, setStage] = useState<'idle' | 'resumable' | 'active' | 'finished'>('idle');
+  const [order, setOrder] = useState<PracticeOrder>('random');
+
+  useEffect(() => {
+    if (!sessionKey) return;
+
+    try {
+      const raw = window.localStorage.getItem(sessionKey);
+      if (!raw) return;
+
+      const snapshot = JSON.parse(raw) as SessionSnapshot;
+      if (!snapshot || !Array.isArray(snapshot.ids)) return;
+
+      const byId = new Map(questions.map((item) => [item.id, item]));
+      const ordered = snapshot.ids
+        .map((id) => byId.get(id))
+        .filter((item): item is PracticeQuestion => Boolean(item));
+
+      if (ordered.length === 0) {
+        window.localStorage.removeItem(sessionKey);
+        return;
+      }
+
+      const savedIndex = Number.isInteger(snapshot.index) ? snapshot.index : 0;
+      const isFinished = Boolean(snapshot.finished) || savedIndex >= ordered.length;
+
+      setOrderedQuestions(ordered);
+      setOrder(snapshot.order === 'original' ? 'original' : 'random');
+      setIndex(Math.min(Math.max(savedIndex, 0), ordered.length - 1));
+      setAnswered(Number.isFinite(snapshot.answered) ? snapshot.answered : 0);
+      setCorrectCount(Number.isFinite(snapshot.correct) ? snapshot.correct : 0);
+      setFinished(isFinished);
+      setStage(isFinished ? 'finished' : 'resumable');
+    } catch {
+      // 快照损坏时按无会话处理。
+    } finally {
+      setSessionReady(true);
+    }
+  }, [sessionKey, questions]);
+
+  function persistSession(next: {
+    ids: number[];
+    index: number;
+    answered: number;
+    correct: number;
+    finished: boolean;
+    order: PracticeOrder;
+  }) {
+    if (!sessionKey) return;
+    try {
+      window.localStorage.setItem(
+        sessionKey,
+        JSON.stringify({ ...next, updatedAt: new Date().toISOString() } satisfies SessionSnapshot),
+      );
+    } catch {
+      // 忽略写入失败，本次练习仍可继续。
+    }
+  }
+
+  function startSession(selectedOrder: PracticeOrder) {
+    const base =
+      selectedOrder === 'random' && enableShuffle ? shuffleQuestions(questions) : [...questions];
+
+    setOrderedQuestions(base);
+    setOrder(selectedOrder);
+    setIndex(0);
+    setAnswered(0);
+    setCorrectCount(0);
+    setFinished(false);
+    setStage('active');
+    resetForNext();
+    persistSession({
+      ids: base.map((item) => item.id),
+      index: 0,
+      answered: 0,
+      correct: 0,
+      finished: false,
+      order: selectedOrder,
+    });
+  }
+
+  function restartSession() {
+    if (sessionKey) {
+      try {
+        window.localStorage.removeItem(sessionKey);
+      } catch {
+        // 忽略删除失败
+      }
+    }
+    startSession(order);
+  }
+
+  const resolvedBackHref = backHref ?? (documentId ? `/documents/${documentId}` : '/wrong-answers');
+  const resolvedBackLabel = backLabel ?? (documentId ? '返回文档' : '返回错题本');
 
   if (questions.length === 0) {
     return (
       <div className="rounded-card border border-dashed border-slate-300 bg-surface px-6 py-12 text-center">
-        <p className="text-body font-medium text-slate-700">还没有已发布的习题</p>
-        <p className="mt-1 text-body text-slate-500">回到文档页生成习题并发布后再来刷题。</p>
+        <p className="text-body font-medium text-slate-700">
+          {sessionKey ? '错题本里还没有可重练的题' : '还没有已发布的习题'}
+        </p>
+        <p className="mt-1 text-body text-slate-500">
+          {sessionKey ? '先去刷题，答错的题会自动进入错题本。' : '回到文档页生成习题并发布后再来刷题。'}
+        </p>
         <Link
-          href={`/documents/${documentId}`}
+          href={resolvedBackHref}
           className="mt-4 inline-flex h-9 items-center rounded-lg border border-slate-300 px-4 text-body text-slate-700 hover:bg-slate-50"
         >
-          返回文档
+          {resolvedBackLabel}
         </Link>
       </div>
     );
   }
 
-  const question = questions[index];
+  const question = orderedQuestions[index];
   const isManual = question.type === 'short_answer' || question.type === 'calculation';
 
   function resetForNext() {
@@ -105,8 +240,19 @@ export function PracticeRunner({ documentId, questions }: Props) {
         explanation: data.explanation,
         location: data.location,
       });
-      setAnswered((value) => value + 1);
-      if (data.correct) setCorrectCount((value) => value + 1);
+
+      const nextAnswered = answered + 1;
+      const nextCorrect = correctCount + (data.correct ? 1 : 0);
+      setAnswered(nextAnswered);
+      setCorrectCount(nextCorrect);
+      persistSession({
+        ids: orderedQuestions.map((item) => item.id),
+        index,
+        answered: nextAnswered,
+        correct: nextCorrect,
+        finished: false,
+        order,
+      });
     } catch {
       setError('请求失败，请确认本地服务仍在运行。');
     } finally {
@@ -135,12 +281,123 @@ export function PracticeRunner({ documentId, questions }: Props) {
   }
 
   function goNext() {
-    if (index + 1 >= questions.length) {
+    const ids = orderedQuestions.map((item) => item.id);
+
+    if (index + 1 >= orderedQuestions.length) {
       setFinished(true);
+      setStage('finished');
+      persistSession({
+        ids,
+        index: orderedQuestions.length,
+        answered,
+        correct: correctCount,
+        finished: true,
+        order,
+      });
       return;
     }
-    setIndex((value) => value + 1);
+
+    const nextIndex = index + 1;
+    setIndex(nextIndex);
+    persistSession({
+      ids,
+      index: nextIndex,
+      answered,
+      correct: correctCount,
+      finished: false,
+      order,
+    });
     resetForNext();
+  }
+
+  if (sessionKey) {
+    if (!sessionReady) {
+      return (
+        <div className="rounded-card border border-line bg-surface px-6 py-12 text-center">
+          <p className="text-body app-muted">正在读取练习进度…</p>
+        </div>
+      );
+    }
+
+    if (stage === 'idle' || stage === 'resumable') {
+      return (
+        <section className="rounded-card border border-slate-200 bg-surface p-6 shadow-card" aria-labelledby="wrong-practice-heading">
+          <h2 id="wrong-practice-heading" className="text-lg font-semibold">
+            错题重练
+          </h2>
+          <p className="mt-2 text-body app-muted">
+            共 {questions.length} 道错题；练习进度会自动保存，可随时中断后继续。
+          </p>
+
+          {stage === 'resumable' ? (
+            <>
+              <p className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-body text-sky-800">
+                上次练到第 {Math.min(index + 1, orderedQuestions.length)} / {orderedQuestions.length}{' '}
+                题，继续练习不会重复已作答题。
+              </p>
+              <div className="mt-4 flex flex-wrap gap-3">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setStage('active');
+                    resetForNext();
+                  }}
+                  className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white hover:bg-slate-700"
+                >
+                  继续练习
+                </button>
+                <button
+                  type="button"
+                  onClick={restartSession}
+                  className="inline-flex h-10 items-center rounded-lg border border-slate-300 px-5 text-body text-slate-700 hover:bg-slate-50"
+                >
+                  重新开始
+                </button>
+              </div>
+            </>
+          ) : (
+            <>
+              <div className="mt-4 flex flex-wrap items-center gap-2">
+                <span className="text-meta app-subtle">顺序</span>
+                <button
+                  type="button"
+                  aria-pressed={order === 'random'}
+                  onClick={() => setOrder('random')}
+                  className={`inline-flex h-8 items-center rounded-control border px-3 text-meta ${
+                    order === 'random'
+                      ? 'border-brand bg-brand text-brand-contrast'
+                      : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+                  }`}
+                >
+                  随机顺序
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={order === 'original'}
+                  onClick={() => setOrder('original')}
+                  className={`inline-flex h-8 items-center rounded-control border px-3 text-meta ${
+                    order === 'original'
+                      ? 'border-brand bg-brand text-brand-contrast'
+                      : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+                  }`}
+                >
+                  按错题顺序
+                </button>
+              </div>
+              <div className="mt-4">
+                <button
+                  type="button"
+                  onClick={() => startSession(order)}
+                  className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white hover:bg-slate-700"
+                >
+                  开始练习
+                </button>
+              </div>
+            </>
+          )}
+        </section>
+      );
+    }
   }
 
   if (finished) {
@@ -158,12 +415,22 @@ export function PracticeRunner({ documentId, questions }: Props) {
           >
             查看错题本
           </Link>
-          <Link
-            href={`/documents/${documentId}`}
-            className="inline-flex h-10 items-center rounded-lg border border-slate-300 px-5 text-body text-slate-700 hover:bg-slate-50"
-          >
-            返回文档
-          </Link>
+          {sessionKey ? (
+            <button
+              type="button"
+              onClick={restartSession}
+              className="inline-flex h-10 items-center rounded-lg border border-slate-300 px-5 text-body text-slate-700 hover:bg-slate-50"
+            >
+              再练一轮
+            </button>
+          ) : (
+            <Link
+              href={resolvedBackHref}
+              className="inline-flex h-10 items-center rounded-lg border border-slate-300 px-5 text-body text-slate-700 hover:bg-slate-50"
+            >
+              {resolvedBackLabel}
+            </Link>
+          )}
         </div>
       </div>
     );
@@ -173,14 +440,14 @@ export function PracticeRunner({ documentId, questions }: Props) {
     <section className="rounded-card border border-slate-200 bg-surface p-6 shadow-card" aria-labelledby="practice-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="practice-heading" className="text-body font-semibold text-ink">
-          第 {index + 1}/{questions.length} 题
+          第 {index + 1}/{orderedQuestions.length} 题
         </h2>
         <div className="flex items-center gap-2">
           <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-meta text-sky-800">
             {QUESTION_TYPE_LABELS[question.type]}
           </span>
           <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-meta app-muted">
-            {question.location}
+            {question.filename ? `${question.filename} · ${question.location}` : question.location}
           </span>
         </div>
       </div>
@@ -374,7 +641,7 @@ export function PracticeRunner({ documentId, questions }: Props) {
             onClick={goNext}
             className="mt-3 inline-flex h-9 items-center rounded-lg bg-slate-900 px-4 text-body font-medium text-white hover:bg-slate-700"
           >
-            {index + 1 >= questions.length ? '完成本轮' : '下一题'}
+            {index + 1 >= orderedQuestions.length ? '完成本轮' : '下一题'}
           </button>
         </div>
       ) : null}

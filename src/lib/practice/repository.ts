@@ -206,6 +206,37 @@ export function listWrongAnswers(): WrongAnswerRow[] {
   }));
 }
 
+export type WrongPracticeQuestion = PracticeQuestionDetail & {
+  filename: string;
+};
+
+/** 错题重练：只取仍为已发布状态的错题，按最近答错排序。 */
+export function listWrongPracticeQuestions(): WrongPracticeQuestion[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT q.id,
+              q.document_id AS documentId,
+              q.type,
+              q.stem,
+              q.options,
+              q.answer,
+              q.explanation,
+              q.location,
+              q.status,
+              k.title AS kpTitle,
+              d.filename
+         FROM wrong_answers w
+         JOIN questions q ON q.id = w.question_id
+         JOIN documents d ON d.id = w.document_id
+         LEFT JOIN knowledge_points k ON k.id = q.knowledge_point_id
+        WHERE q.status = 'published'
+        ORDER BY w.last_wrong_at DESC, w.id DESC`,
+    )
+    .all() as Array<QuestionRow & { filename: string }>;
+
+  return rows.map((row) => ({ ...toPractice(row), filename: row.filename }));
+}
+
 export function deleteWrongAnswer(id: number): boolean {
   const db = getDb();
 

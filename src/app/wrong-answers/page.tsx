@@ -16,11 +16,21 @@ export default function ReviewPage() {
 
   return (
     <main className="app-page">
-      <header>
-        <h1 className="app-heading">错题本</h1>
-        <p className="mt-1 text-body app-muted">
-          刷题答错的题目会自动收录；再次答错会累加次数。共 {items.length} 题。
-        </p>
+      <header className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h1 className="app-heading">错题本</h1>
+          <p className="mt-1 text-body app-muted">
+            刷题答错的题目会自动收录；再次答错会累加次数。共 {items.length} 题。
+          </p>
+        </div>
+        {items.length > 0 ? (
+          <Link
+            href="/wrong-answers/practice"
+            className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85"
+          >
+            错题重练
+          </Link>
+        ) : null}
       </header>
 
       {items.length === 0 ? (

@@ -35,7 +35,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.2 | 复习页重构为「会话+浏览」两层结构（会话续接、今日总结、只读浏览区） | 进行中 |
 | Stage 4 | 间隔复习 + 闪卡（由 Stage 2.0/2.1/2.2 承接） | 已完成 |
 | Stage 2.3 | 闪卡导出（Obsidian Markdown / Anki CSV）与全量 JSON 备份 | 已完成 |
-| Stage 2.4 | 错题重练：错题专项练习、随机顺序与断点续练 | 未开始 |
+| Stage 2.4 | 错题重练：错题专项练习、随机顺序与断点续练 | 已完成 |
 | Stage 2.5 | 学习概览：今日/累计统计与到期预测 | 未开始 |
 | Stage 2.6 | 全量回归收尾：浏览器回归、构建与文档清理 | 未开始 |
 
@@ -58,6 +58,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - 复习调度：手写 SM-2 于 `src/lib/review/sm2.ts`；每日队列与统计在 `src/lib/review/repository.ts`；每日上限存 `settings.review_daily_limit`（默认 50）。
 - 复习会话：逐卡推送、顺序选择与断点续接在 `src/lib/review/session.ts` + `use-review-session.ts`，会话快照与当日忘记计数存 localStorage（键含日期，跨日失效）；只读浏览区在 `src/app/review/review-browse.tsx`。
 - 闪卡导出：Obsidian Markdown / Anki CSV 生成于 `src/lib/flashcards/export.ts`，JSON 备份在 `src/lib/export/backup.ts`；导出接口 `src/app/api/export/` 均做同源校验，JSON 备份不含 API Key / MinerU Token。
+- 错题重练：入口 `/wrong-answers/practice`，复用 `PracticeRunner` 的会话模式（`sessionKey` + localStorage 快照）；只取已发布状态的错题。
 
 ## 4. 安全红线（每轮必须遵守）
 - API Key 明文只存本机 SQLite 与 `.env`；任何 API 响应、日志、错误信息只允许出现掩码（如 `sk-***abcd`），文本回显前必须过 `redactSecret`。
