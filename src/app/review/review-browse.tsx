@@ -1,0 +1,124 @@
+'use client';
+
+import { useState } from 'react';
+import type { ReviewBrowse, ReviewBrowseItem, ReviewBrowseStatus } from '@/lib/review/repository';
+
+type Props = {
+  browse: ReviewBrowse;
+};
+
+const STATUS_META: Record<
+  ReviewBrowseStatus,
+  { label: string; className: string }
+> = {
+  due: { label: '到期', className: 'border-warning-line bg-warning-surface text-warning' },
+  reviewed: { label: '已复习', className: 'border-success-line bg-success-surface text-success' },
+  tomorrow: { label: '明天到期', className: 'border-accent-line bg-accent-surface text-accent' },
+};
+
+function countStatus(items: ReviewBrowseItem[], status: ReviewBrowseStatus): number {
+  return items.filter((item) => item.status === status).length;
+}
+
+export function ReviewBrowsePanel({ browse }: Props) {
+  const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+
+  const groups: Array<{ key: string; title: string; hint: string; items: ReviewBrowseItem[] }> = [
+    { key: 'wrong', title: '错题', hint: '来自错题本', items: browse.wrong },
+    { key: 'flashcard', title: '闪卡', hint: '知识 / 错题 / 记忆闪卡', items: browse.flashcard },
+  ];
+
+  return (
+    <section className="mt-6" aria-labelledby="review-browse-heading">
+      <div className="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <h2 id="review-browse-heading" className="app-subheading">
+            今日待复习
+          </h2>
+          <p className="mt-1 text-meta app-subtle">只读浏览区：查看今日到期与已评分项，不在此作答。</p>
+        </div>
+      </div>
+
+      {groups.map((group) => {
+        const isExpanded = Boolean(expanded[group.key]);
+        const due = countStatus(group.items, 'due');
+        const reviewed = countStatus(group.items, 'reviewed');
+        const tomorrow = countStatus(group.items, 'tomorrow');
+
+        return (
+          <div key={group.key} className="mt-3 rounded-card border border-line bg-surface p-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  aria-expanded={isExpanded}
+                  onClick={() =>
+                    setExpanded((current) => ({ ...current, [group.key]: !current[group.key] }))
+                  }
+                  className="inline-flex h-8 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-meta text-muted hover:bg-canvas hover:text-ink"
+                >
+                  <span aria-hidden>{isExpanded ? '▾' : '▸'}</span>
+                  {isExpanded ? '收起' : '展开'}
+                </button>
+                <h3 className="text-body font-semibold text-ink">{group.title}</h3>
+                <span className="text-meta app-subtle">（{group.hint}）</span>
+                <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+                  共 {group.items.length} 项
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5 text-meta">
+                <span className="rounded border border-warning-line bg-warning-surface px-2 py-0.5 text-warning">
+                  到期 {due}
+                </span>
+                <span className="rounded border border-success-line bg-success-surface px-2 py-0.5 text-success">
+                  已复习 {reviewed}
+                </span>
+                <span className="rounded border border-accent-line bg-accent-surface px-2 py-0.5 text-accent">
+                  明天到期 {tomorrow}
+                </span>
+              </div>
+            </div>
+
+            {isExpanded ? (
+              group.items.length === 0 ? (
+                <p className="mt-3 rounded-control border border-dashed border-line-strong px-3 py-4 text-center text-body app-subtle">
+                  今日暂无{group.title}。
+                </p>
+              ) : (
+                <ul className="mt-3 grid gap-2 md:grid-cols-2">
+                  {group.items.map((item) => {
+                    const meta = STATUS_META[item.status];
+
+                    return (
+                      <li
+                        key={`${item.kind}-${item.itemId}`}
+                        className="rounded-control border border-line bg-canvas px-3 py-2"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-meta app-subtle">
+                            {item.kind === 'wrong_question' ? '错题' : '闪卡'}
+                          </span>
+                          <span className={`rounded border px-2 py-0.5 text-meta ${meta.className}`}>
+                            {meta.label}
+                          </span>
+                        </div>
+                        <p className="mt-1 line-clamp-2 text-body leading-5 text-ink">
+                          {item.summary}
+                        </p>
+                        {item.source ? (
+                          <p className="mt-1 truncate text-meta app-subtle" title={item.source}>
+                            来源：{item.source}
+                          </p>
+                        ) : null}
+                      </li>
+                    );
+                  })}
+                </ul>
+              )
+            ) : null}
+          </div>
+        );
+      })}
+    </section>
+  );
+}

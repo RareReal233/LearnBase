@@ -31,6 +31,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 1.14 | 错题本二级题型标签筛选、题目收藏（题库全集/错题子集共享收藏状态） | 已完成 |
 | Stage 2.0 | 闪卡体系：三种类型（知识/错题/记忆）、AI 生成、手写与代写、管理页 | 已完成 |
 | Stage 2.1 | 复习调度引擎：SM-2 基线、每日复习队列与进度统计 | 已完成 |
+| Stage 2.2 | 复习页「会话 + 浏览」两层结构：逐卡会话、断点续接、今日总结、只读浏览区 | 已完成 |
 | Stage 2.2 | 复习页重构为「会话+浏览」两层结构（会话续接、今日总结、只读浏览区） | 进行中 |
 | Stage 4 | 间隔复习 + 闪卡（由 Stage 2.0/2.1 承接） | 进行中 |
 
@@ -51,6 +52,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
   - `scripts/ai-smoke.ts`、`scripts/check-kp.ts` — 验证脚本。
 - 已有表：`documents`、`raw_passages`（location 存页码/行号依据）、`settings`、`knowledge_points`（Stage 1：title/content/location/status=draft）、`questions`、`attempts`、`wrong_answers`、`ai_tasks`、`document_assets`、`flashcards`（Stage 2.0：type/source_kind/source_id/front/back/note，`UNIQUE(source_kind, source_id)` 去重）、`review_state`（Stage 2.1：item_type/item_id + ease/interval_days/reps/lapses/due_at/last_reviewed_at）。
 - 复习调度：手写 SM-2 于 `src/lib/review/sm2.ts`；每日队列与统计在 `src/lib/review/repository.ts`；每日上限存 `settings.review_daily_limit`（默认 50）。
+- 复习会话：逐卡推送、顺序选择与断点续接在 `src/lib/review/session.ts` + `use-review-session.ts`，会话快照与当日忘记计数存 localStorage（键含日期，跨日失效）；只读浏览区在 `src/app/review/review-browse.tsx`。
 
 ## 4. 安全红线（每轮必须遵守）
 - API Key 明文只存本机 SQLite 与 `.env`；任何 API 响应、日志、错误信息只允许出现掩码（如 `sk-***abcd`），文本回显前必须过 `redactSecret`。
