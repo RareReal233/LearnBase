@@ -32,6 +32,7 @@ export type WrongAnswerRow = {
   location: string;
   filename: string;
   groupAlias: string | null;
+  favorited: boolean;
 };
 
 type QuestionRow = {
@@ -147,6 +148,7 @@ const SELECT_WRONG = `
          q.answer,
          q.explanation,
          q.location,
+         q.favorited,
          d.filename,
          d.group_alias AS groupAlias
     FROM wrong_answers w
@@ -171,6 +173,7 @@ export function listWrongAnswers(): WrongAnswerRow[] {
     location: string;
     filename: string;
     groupAlias: string | null;
+    favorited: number;
   }>;
 
   return rows.map((row) => ({
@@ -188,6 +191,7 @@ export function listWrongAnswers(): WrongAnswerRow[] {
     location: row.location,
     filename: row.filename,
     groupAlias: row.groupAlias,
+    favorited: Boolean(row.favorited),
   }));
 }
 

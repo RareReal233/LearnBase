@@ -11,6 +11,7 @@ type QuestionDbRow = {
   explanation: string | null;
   location: string;
   status: string;
+  favorited?: number;
   createdAt: string;
   kpTitle: string | null;
 };
@@ -27,6 +28,7 @@ function safeParseJson(value: string | null): unknown {
 export type QuestionListItem = QuestionView & {
   documentId: number;
   filename: string;
+  favorited: boolean;
 };
 
 /** 习题页：全库习题（带文档名），按文档分组展示。 */
@@ -44,6 +46,7 @@ export function listAllQuestions(): QuestionListItem[] {
               q.explanation,
               q.location,
               q.status,
+              q.favorited,
               q.created_at AS createdAt,
               k.title AS kpTitle
          FROM questions q
@@ -65,6 +68,7 @@ export function listAllQuestions(): QuestionListItem[] {
     explanation: row.explanation,
     location: row.location,
     status: row.status,
+    favorited: Boolean(row.favorited),
     createdAt: row.createdAt,
     kpTitle: row.kpTitle ?? '（知识点已删除）',
   }));
@@ -154,6 +158,14 @@ export function insertQuestions(
 
 export function setQuestionStatus(id: number, status: 'draft' | 'published'): boolean {
   const info = getDb().prepare('UPDATE questions SET status = ? WHERE id = ?').run(status, id);
+  return info.changes > 0;
+}
+
+/** 收藏是题目属性，题库与错题本共享同一标记。 */
+export function setQuestionFavorited(id: number, favorited: boolean): boolean {
+  const info = getDb()
+    .prepare('UPDATE questions SET favorited = ? WHERE id = ?')
+    .run(favorited ? 1 : 0, id);
   return info.changes > 0;
 }
 

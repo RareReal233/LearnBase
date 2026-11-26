@@ -58,6 +58,9 @@ export function QuestionsBrowser({
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [favoriteFilter, setFavoriteFilter] = useState<'all' | 'favorited'>('all');
+  const [favorites, setFavorites] = useState<Record<number, boolean>>({});
+  const [favoriteBusyId, setFavoriteBusyId] = useState<number | null>(null);
 
   const [generatorOpen, setGeneratorOpen] = useState(false);
   const [generatorDoc, setGeneratorDoc] = useState('');
@@ -78,15 +81,23 @@ export function QuestionsBrowser({
     return [...known, ...extras];
   }, [questions]);
 
+  function isFavorited(question: QuestionListItem): boolean {
+    return favorites[question.id] ?? question.favorited;
+  }
+
   const filtered = useMemo(
     () =>
       questions.filter((question) => {
+        if (favoriteFilter === 'favorited' && !isFavorited(question)) return false;
         if (documentFilter !== 'all' && question.documentId !== Number(documentFilter)) return false;
         if (typeFilter !== 'all' && question.type !== typeFilter) return false;
         return true;
       }),
-    [questions, documentFilter, typeFilter],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [questions, documentFilter, typeFilter, favoriteFilter, favorites],
   );
+
+  const favoriteCount = questions.filter((question) => isFavorited(question)).length;
 
   const visibleSelected = useMemo(
     () => filtered.filter((question) => selected.includes(question.id)).map((question) => question.id),
@@ -182,6 +193,37 @@ export function QuestionsBrowser({
     setSelected((current) => (checked ? [...current, id] : current.filter((value) => value !== id)));
   }
 
+  async function toggleFavorite(question: QuestionListItem) {
+    const previous = isFavorited(question);
+    const next = !previous;
+
+    setFavoriteBusyId(question.id);
+    setError(null);
+    setFavorites((current) => ({ ...current, [question.id]: next }));
+
+    try {
+      const response = await fetch(`/api/questions/${question.id}/favorite`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ favorited: next }),
+      });
+      const data = (await response.json().catch(() => null)) as ApiResponse | null;
+
+      if (!response.ok || !data?.ok) {
+        setFavorites((current) => ({ ...current, [question.id]: previous }));
+        setError(data?.error ?? `收藏失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      router.refresh();
+    } catch {
+      setFavorites((current) => ({ ...current, [question.id]: previous }));
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setFavoriteBusyId(null);
+    }
+  }
+
   function toggleCollapsed(documentId: number) {
     setCollapsed((current) =>
       current.includes(documentId)
@@ -260,9 +302,35 @@ export function QuestionsBrowser({
     }
   }
 
+  const favoriteTabClass = (active: boolean) =>
+    `inline-flex h-8 items-center gap-1 rounded-control border px-3 text-meta transition-colors ${
+      active
+        ? 'border-brand bg-brand text-brand-contrast'
+        : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+    }`;
+
   return (
     <div>
-      <section className="mt-5 app-card app-card-pad" aria-labelledby="generate-main-heading">
+      <div role="tablist" aria-label="收藏筛选" className="mt-5 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          aria-selected={favoriteFilter === 'all'}
+          onClick={() => setFavoriteFilter('all')}
+          className={favoriteTabClass(favoriteFilter === 'all')}
+        >
+          全部 <span className="opacity-80">{questions.length}</span>
+        </button>
+        <button
+          type="button"
+          aria-selected={favoriteFilter === 'favorited'}
+          onClick={() => setFavoriteFilter('favorited')}
+          className={favoriteTabClass(favoriteFilter === 'favorited')}
+        >
+          已收藏 <span className="opacity-80">{favoriteCount}</span>
+        </button>
+      </div>
+
+      <section className="mt-4 app-card app-card-pad" aria-labelledby="generate-main-heading">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id="generate-main-heading" className="app-subheading">
@@ -529,6 +597,19 @@ export function QuestionsBrowser({
                         <p className="mt-1 text-meta app-subtle">来源知识点：{question.kpTitle}</p>
 
                         <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            aria-pressed={isFavorited(question)}
+                            disabled={favoriteBusyId === question.id}
+                            onClick={() => void toggleFavorite(question)}
+                            className={
+                              isFavorited(question)
+                                ? 'inline-flex h-8 items-center rounded-control border border-warning-line bg-warning-surface px-3 text-meta text-warning disabled:opacity-60'
+                                : 'inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60'
+                            }
+                          >
+                            {isFavorited(question) ? '★ 已收藏' : '☆ 收藏'}
+                          </button>
                           <button
                             type="button"
                             disabled={busy}

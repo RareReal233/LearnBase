@@ -58,6 +58,7 @@ CREATE TABLE IF NOT EXISTS questions (
   explanation         TEXT,
   location            TEXT    NOT NULL,
   status              TEXT    NOT NULL DEFAULT 'draft',
+  favorited           INTEGER NOT NULL DEFAULT 0,
   created_at          TEXT    NOT NULL
 );
 
@@ -140,6 +141,7 @@ export function getDb(): SqliteDb {
   db.exec(SCHEMA);
   migrateDocumentsTable(db);
   migrateDocumentAssetsTable(db);
+  migrateQuestionsTable(db);
 
   globalForDb.__learnbaseDb = db;
   return db;
@@ -158,6 +160,15 @@ function migrateDocumentsTable(db: SqliteDb): void {
   }
   if (!names.has('group_alias')) {
     db.exec('ALTER TABLE documents ADD COLUMN group_alias TEXT');
+  }
+}
+
+/** questions 旧库缺少 favorited 列时补建（收藏为题目属性）。 */
+function migrateQuestionsTable(db: SqliteDb): void {
+  const columns = db.prepare('PRAGMA table_info(questions)').all() as Array<{ name: string }>;
+  if (columns.length === 0) return;
+  if (!columns.some((column) => column.name === 'favorited')) {
+    db.exec('ALTER TABLE questions ADD COLUMN favorited INTEGER NOT NULL DEFAULT 0');
   }
 }
 

@@ -27,13 +27,14 @@ type WrongItem = {
   location: string;
   filename: string;
   groupAlias: string | null;
+  favorited: boolean;
 };
 
 type Props = {
   items: WrongItem[];
 };
 
-type GroupBy = 'document' | 'type';
+type Section = 'wrong' | 'favorited';
 type SortBy = 'recent' | 'count';
 
 type Group = {
@@ -59,11 +60,14 @@ function typeOrder(type: string): number {
 
 export function ReviewList({ items }: Props) {
   const router = useRouter();
-  const [groupBy, setGroupBy] = useState<GroupBy>('document');
+  const [section, setSection] = useState<Section>('wrong');
+  const [typeFilter, setTypeFilter] = useState('all');
   const [sortBy, setSortBy] = useState<SortBy>('recent');
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const [removedIds, setRemovedIds] = useState<number[]>([]);
+  const [favorites, setFavorites] = useState<Record<number, boolean>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [favoriteBusyId, setFavoriteBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const activeItems = useMemo(
@@ -71,8 +75,35 @@ export function ReviewList({ items }: Props) {
     [items, removedIds],
   );
 
+  function isFavorited(item: WrongItem): boolean {
+    return favorites[item.questionId] ?? item.favorited;
+  }
+
+  const typeOptions = useMemo(() => {
+    const present = new Set(activeItems.map((item) => item.type as string));
+    const known = QUESTION_TYPES.map((type: QuestionType) => ({
+      value: type as string,
+      label: QUESTION_TYPE_LABELS[type],
+    }));
+    const extras = [...present]
+      .filter((type) => !(QUESTION_TYPES as readonly string[]).includes(type))
+      .map((type) => ({ value: type, label: type }));
+    return [...known, ...extras];
+  }, [activeItems]);
+
+  const sectionItems = useMemo(
+    () => activeItems.filter((item) => (section === 'wrong' ? true : isFavorited(item))),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeItems, section, favorites],
+  );
+
+  const filteredItems = useMemo(
+    () => sectionItems.filter((item) => typeFilter === 'all' || item.type === typeFilter),
+    [sectionItems, typeFilter],
+  );
+
   const sortedItems = useMemo(() => {
-    const next = [...activeItems];
+    const next = [...filteredItems];
     next.sort((a, b) => {
       if (sortBy === 'count') {
         return b.wrongCount - a.wrongCount || b.lastWrongAt.localeCompare(a.lastWrongAt);
@@ -80,28 +111,9 @@ export function ReviewList({ items }: Props) {
       return b.lastWrongAt.localeCompare(a.lastWrongAt) || b.wrongCount - a.wrongCount;
     });
     return next;
-  }, [activeItems, sortBy]);
+  }, [filteredItems, sortBy]);
 
   const groups = useMemo(() => {
-    if (groupBy === 'type') {
-      const map = new Map<string, Group>();
-      for (const item of sortedItems) {
-        const key = `type-${item.type}`;
-        const group = map.get(key) ?? {
-          key,
-          label: typeLabel(item.type),
-          items: [],
-        };
-        group.items.push(item);
-        map.set(key, group);
-      }
-      return [...map.values()].sort(
-        (a, b) =>
-          typeOrder(a.key.slice('type-'.length)) - typeOrder(b.key.slice('type-'.length)) ||
-          a.label.localeCompare(b.label, 'zh-CN'),
-      );
-    }
-
     const map = new Map<number, Group>();
     for (const item of sortedItems) {
       const group = map.get(item.documentId) ?? {
@@ -113,11 +125,12 @@ export function ReviewList({ items }: Props) {
       group.items.push(item);
       map.set(item.documentId, group);
     }
-
     return [...map.entries()]
       .sort((a, b) => b[0] - a[0])
       .map(([, group]) => group);
-  }, [sortedItems, groupBy]);
+  }, [sortedItems]);
+
+  const favoriteCount = activeItems.filter((item) => isFavorited(item)).length;
 
   function toggleCollapsed(key: string) {
     setCollapsed((current) =>
@@ -151,6 +164,39 @@ export function ReviewList({ items }: Props) {
     }
   }
 
+  async function toggleFavorite(item: WrongItem) {
+    const previous = isFavorited(item);
+    const next = !previous;
+
+    setFavoriteBusyId(item.questionId);
+    setError(null);
+    setFavorites((current) => ({ ...current, [item.questionId]: next }));
+
+    try {
+      const response = await fetch(`/api/questions/${item.questionId}/favorite`, {
+        method: 'PUT',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ favorited: next }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; error?: string }
+        | null;
+
+      if (!response.ok || !data?.ok) {
+        setFavorites((current) => ({ ...current, [item.questionId]: previous }));
+        setError(data?.error ?? `收藏失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      router.refresh();
+    } catch {
+      setFavorites((current) => ({ ...current, [item.questionId]: previous }));
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setFavoriteBusyId(null);
+    }
+  }
+
   const optionClass = (active: boolean) =>
     `inline-flex h-8 items-center rounded-control border px-3 text-meta transition-colors ${
       active
@@ -160,28 +206,35 @@ export function ReviewList({ items }: Props) {
 
   return (
     <>
-      <section className="mt-5 app-card app-card-pad" aria-label="错题视图设置">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="text-meta app-subtle">分组</span>
-            <button
-              type="button"
-              aria-pressed={groupBy === 'document'}
-              onClick={() => setGroupBy('document')}
-              className={optionClass(groupBy === 'document')}
-            >
-              按资料
-            </button>
-            <button
-              type="button"
-              aria-pressed={groupBy === 'type'}
-              onClick={() => setGroupBy('type')}
-              className={optionClass(groupBy === 'type')}
-            >
-              按题型
-            </button>
-          </div>
+      <div role="tablist" aria-label="错题本视图" className="mt-5 flex flex-wrap items-center gap-2">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'wrong'}
+          onClick={() => {
+            setSection('wrong');
+            setTypeFilter('all');
+          }}
+          className={optionClass(section === 'wrong')}
+        >
+          错题 <span className="ml-1 opacity-80">{activeItems.length}</span>
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={section === 'favorited'}
+          onClick={() => {
+            setSection('favorited');
+            setTypeFilter('all');
+          }}
+          className={optionClass(section === 'favorited')}
+        >
+          已收藏 <span className="ml-1 opacity-80">{favoriteCount}</span>
+        </button>
+      </div>
 
+      <section className="mt-4 app-card app-card-pad" aria-label="错题筛选与排序">
+        <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-meta app-subtle">排序</span>
             <button
@@ -201,10 +254,32 @@ export function ReviewList({ items }: Props) {
               错得最多
             </button>
           </div>
-
           <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
-            当前 {activeItems.length} 题
+            当前 {filteredItems.length} 题
           </span>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <span className="text-meta app-subtle">题型</span>
+          <button
+            type="button"
+            aria-pressed={typeFilter === 'all'}
+            onClick={() => setTypeFilter('all')}
+            className={optionClass(typeFilter === 'all')}
+          >
+            全部
+          </button>
+          {typeOptions.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={typeFilter === option.value}
+              onClick={() => setTypeFilter(option.value)}
+              className={optionClass(typeFilter === option.value)}
+            >
+              {option.label}
+            </button>
+          ))}
         </div>
       </section>
 
@@ -216,10 +291,14 @@ export function ReviewList({ items }: Props) {
         ) : null}
       </div>
 
-      {activeItems.length === 0 ? (
+      {filteredItems.length === 0 ? (
         <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
-          <p className="text-body font-medium text-ink">错题本已清空</p>
-          <p className="mt-1 text-body app-subtle">后续刷题答错会自动重新收录。</p>
+          <p className="text-body font-medium text-ink">
+            {section === 'favorited' ? '还没有收藏的错题' : '错题本已清空'}
+          </p>
+          <p className="mt-1 text-body app-subtle">
+            {section === 'favorited' ? '在下方错题卡上点击收藏。' : '后续刷题答错会自动重新收录。'}
+          </p>
         </div>
       ) : (
         groups.map((group) => {
@@ -252,91 +331,108 @@ export function ReviewList({ items }: Props) {
 
               {!isCollapsed ? (
                 <ul className="mt-3 space-y-3">
-                  {group.items.map((item) => (
-                    <li
-                      key={item.id}
-                      className="rounded-card border border-line bg-surface p-5 shadow-card"
-                    >
-                      <div className="flex flex-wrap items-start justify-between gap-2">
-                        <div className="flex flex-wrap items-center gap-2">
-                          <span className="rounded border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent">
-                            {typeLabel(item.type)}
-                          </span>
-                          <span className="rounded border border-danger-line bg-danger-surface px-2 py-0.5 text-meta text-danger">
-                            错 {item.wrongCount} 次
-                          </span>
-                          <span className="text-meta app-subtle">
-                            最近答错：{new Date(item.lastWrongAt).toLocaleString('zh-CN')}
+                  {group.items.map((item) => {
+                    const favorited = isFavorited(item);
+
+                    return (
+                      <li
+                        key={item.id}
+                        className="rounded-card border border-line bg-surface p-5 shadow-card"
+                      >
+                        <div className="flex flex-wrap items-start justify-between gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="rounded border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent">
+                              {typeLabel(item.type)}
+                            </span>
+                            <span className="rounded border border-danger-line bg-danger-surface px-2 py-0.5 text-meta text-danger">
+                              错 {item.wrongCount} 次
+                            </span>
+                            <span className="text-meta app-subtle">
+                              最近答错：{new Date(item.lastWrongAt).toLocaleString('zh-CN')}
+                            </span>
+                          </div>
+                          <span className="rounded border border-line bg-canvas px-2 py-0.5 text-meta app-muted">
+                            {item.location}
                           </span>
                         </div>
-                        <span className="rounded border border-line bg-canvas px-2 py-0.5 text-meta app-muted">
-                          {item.location}
-                        </span>
-                      </div>
 
-                      <p className="mt-2 text-body font-medium leading-6 text-ink">
-                        <LatexText text={item.stem} />
-                      </p>
-
-                      {item.options ? (
-                        <ul className="mt-2 space-y-1 text-body text-slate-700">
-                          {item.options.map((option, index) => (
-                            <li key={`${item.id}-${index}`}>
-                              {String.fromCharCode(65 + index)}. <LatexText text={option} />
-                            </li>
-                          ))}
-                        </ul>
-                      ) : null}
-
-                      <div className="mt-2 space-y-1 text-body">
-                        <p className="app-muted">
-                          <span className="font-medium text-slate-800">你的答案：</span>
-                          <LatexText
-                            text={formatAnswer({
-                              type: item.type,
-                              options: item.options,
-                              answer: item.lastAnswer,
-                            })}
-                          />
+                        <p className="mt-2 text-body font-medium leading-6 text-ink">
+                          <LatexText text={item.stem} />
                         </p>
-                        <p className="text-slate-700">
-                          <span className="font-medium text-ink">正确答案：</span>
-                          <LatexText
-                            text={formatAnswer({
-                              type: item.type,
-                              options: item.options,
-                              answer: item.answer,
-                            })}
-                          />
-                        </p>
-                        {item.explanation ? (
-                          <p className="app-muted">
-                            <span className="font-medium text-slate-800">解析：</span>
-                            <LatexText text={item.explanation} />
-                          </p>
+
+                        {item.options ? (
+                          <ul className="mt-2 space-y-1 text-body text-slate-700">
+                            {item.options.map((option, index) => (
+                              <li key={`${item.id}-${index}`}>
+                                {String.fromCharCode(65 + index)}. <LatexText text={option} />
+                              </li>
+                            ))}
+                          </ul>
                         ) : null}
-                      </div>
 
-                      <p className="mt-2 text-meta text-subtle">来源：{item.filename}</p>
+                        <div className="mt-2 space-y-1 text-body">
+                          <p className="app-muted">
+                            <span className="font-medium text-slate-800">你的答案：</span>
+                            <LatexText
+                              text={formatAnswer({
+                                type: item.type,
+                                options: item.options,
+                                answer: item.lastAnswer,
+                              })}
+                            />
+                          </p>
+                          <p className="text-slate-700">
+                            <span className="font-medium text-ink">正确答案：</span>
+                            <LatexText
+                              text={formatAnswer({
+                                type: item.type,
+                                options: item.options,
+                                answer: item.answer,
+                              })}
+                            />
+                          </p>
+                          {item.explanation ? (
+                            <p className="app-muted">
+                              <span className="font-medium text-slate-800">解析：</span>
+                              <LatexText text={item.explanation} />
+                            </p>
+                          ) : null}
+                        </div>
 
-                      <div className="mt-3 flex flex-wrap gap-2">
-                        <Link
-                          href={`/documents/${item.documentId}/practice`}
-                          className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
-                        >
-                          去刷题
-                        </Link>
-                        <button
-                          type="button"
-                          disabled={busyId === item.id}
-                          onClick={() => void remove(item.id)}
-                          className="inline-flex h-8 items-center rounded-control border border-danger-line px-3 text-meta text-danger hover:bg-danger-surface disabled:opacity-60"
-                        >
-                          移出错题本
-                        </button>
-                      </div>
-                    </li>
-                  ))}
+                        <p className="mt-2 text-meta text-subtle">来源：{item.filename}</p>
+
+                        <div className="mt-3 flex flex-wrap gap-2">
+                          <button
+                            type="button"
+                            aria-pressed={favorited}
+                            disabled={favoriteBusyId === item.questionId}
+                            onClick={() => void toggleFavorite(item)}
+                            className={
+                              favorited
+                                ? 'inline-flex h-8 items-center rounded-control border border-warning-line bg-warning-surface px-3 text-meta text-warning disabled:opacity-60'
+                                : 'inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60'
+                            }
+                          >
+                            {favorited ? '★ 已收藏' : '☆ 收藏'}
+                          </button>
+                          <Link
+                            href={`/documents/${item.documentId}/practice`}
+                            className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+                          >
+                            去刷题
+                          </Link>
+                          <button
+                            type="button"
+                            disabled={busyId === item.id}
+                            onClick={() => void remove(item.id)}
+                            className="inline-flex h-8 items-center rounded-control border border-danger-line px-3 text-meta text-danger hover:bg-danger-surface disabled:opacity-60"
+                          >
+                            移出错题本
+                          </button>
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               ) : null}
             </section>

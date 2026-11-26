@@ -37,8 +37,8 @@ npm run dev
   - `/documents`：上传入口 + 文档列表
   - `/documents/[id]`：文档详情（PDF/PPT 按页阅读、原件对照、跳转知识库/题库）
   - `/search`：全库搜索（原文 / 知识点 / 题目；搜索历史胶囊、按资料分组分批展开）
-  - `/questions`：题库（默认「习题」tab，并列切换「刷题」；顶部统一生成表单、文档/题型筛选、分组折叠与审核）
-  - `/review`：错题本（按资料/题型分组、折叠、组内排序、移出错题本）
+  - `/questions`：题库（默认「习题」tab，并列切换「刷题」；全部/已收藏筛选、统一生成表单、文档/题型筛选、分组折叠与审核）
+  - `/review`：错题本（固定按资料分组、题型二级标签、组内排序、收藏、移出错题本）
   - `/knowledge`：全库知识点（顶部统一抽取表单、按资料分组、分组重命名/折叠、关键词搜索与审核发布）
   - `/quiz`：旧路由，重定向到 `/questions?tab=quiz`
   - `/settings`：模型服务商与 API 配置（替代手工编辑 `.env`）
@@ -179,7 +179,9 @@ npm run ai:smoke
 - `/documents/[id]/practice`：只取已发布习题，逐题作答并即时反馈；单选/多选/判断/填空自动判分，简答/计算需对照参考答案自评。
 - 每次作答写入 `attempts`；答错时同步累加 `wrong_answers`（同一题累加错误次数，不产生重复行）。
 - `/wrong-answers` 已迁移为 `/review`：错题本列表，展示题干、选项、你的答案、正确答案、解析、错误次数、最近答错时间与原文位置。
-- 错题本支持「按资料 / 按题型」分组（按资料时复用 `documents.group_alias`）、分组折叠，以及组内「最近错的 / 错得最多」排序；「移出错题本」只删除 `wrong_answers` 行，题目本身保留，之后答错会自动重新收录。
+- 错题本固定按资料分组（复用 `documents.group_alias`）并支持折叠；题型为二级横排标签（全部/单选/多选/判断/填空/问答/计算，动态补充库中实际题型），可与组内「最近错的 / 错得最多」排序叠加。
+- 错题本顶部有「错题 / 已收藏」并列标签；已收藏栏只显示收藏且在错题本中的题。题库「习题」tab 有「全部 / 已收藏」筛选，已收藏视图包含所有收藏题（含不在错题本中的题）。
+- 收藏是题目属性（`questions.favorited`），题库与错题本共享同一状态；「移出错题本」只删除 `wrong_answers` 行，题目本身保留，之后答错会自动重新收录。
 - 错题本移出校验：`npx tsx scripts/check-wrong.ts`（临时合成数据验证计数减少、题目仍在且可刷）。
 - 知识点列表支持全选、批量发布、批量退回、批量删除；习题在 `/questions` 逐条发布/退回/删除。
 - 抽取/生成任务进度写入 `ai_tasks`，页面刷新或中断后可从上次批次继续。
@@ -219,7 +221,7 @@ documents(id, filename, mime, size, file_path, status, group_alias, created_at)
 raw_passages(id, document_id, ordinal, content, location)
 settings(key, value)          -- AI 配置：provider/base_url/model/api_key/updated_at
 knowledge_points(id, document_id, ordinal, title, content, location, status, created_at)
-questions(id, document_id, knowledge_point_id, type, stem, options, answer, explanation, location, status, created_at)
+questions(id, document_id, knowledge_point_id, type, stem, options, answer, explanation, location, status, favorited, created_at)
 attempts(id, question_id, document_id, answer, is_correct, graded_by, created_at)
 wrong_answers(id, question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at)
 ai_tasks(id, document_id, kind, total_batches, next_batch, status, inserted, skipped, error, created_at, updated_at)
