@@ -37,9 +37,9 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.3 | 闪卡导出（Obsidian Markdown / Anki CSV）与全量 JSON 备份 | 已完成 |
 | Stage 2.4 | 错题重练：错题专项练习、随机顺序与断点续练 | 已完成 |
 | Stage 2.5 | 学习概览：今日/累计统计与到期预测 | 已完成 |
-| Stage 2.6 | 全量回归收尾：浏览器回归、构建与文档清理 | 未开始 |
+| Stage 2.6 | 全量回归收尾：浏览器回归、构建与文档清理 | 已完成 |
 
-注意：闪卡字段格式规范由用户提供，待补充；当前实现按最小结构假设（front/back/note）。
+注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3。
 
 ## 3. 技术栈与结构
 - Next.js 15（App Router）+ TypeScript 5 + Tailwind 4 + better-sqlite3，Node ≥ 20；默认不引入新依赖，**例外清单：jszip、katex（公式渲染）、pptx-wasm（浏览器内渲染 PPTX 原件，文件不上传）**；不引入 UI 组件库，原生协议用 `fetch` 手写。
