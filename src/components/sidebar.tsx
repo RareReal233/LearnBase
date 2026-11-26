@@ -69,6 +69,18 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    href: '/flashcards',
+    label: '闪卡',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <rect x="3" y="6" width="13" height="15" rx="2" />
+        <path d="M8 3h10a2 2 0 0 1 2 2v12" />
+        <path d="M7 11h5" />
+        <path d="M7 15h5" />
+      </svg>
+    ),
+  },
+  {
     href: '/search',
     label: '搜索',
     icon: (

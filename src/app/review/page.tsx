@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { listWrongAnswers } from '@/lib/practice/repository';
+import { listFlashcardSourceIds } from '@/lib/flashcards/repository';
 import { ReviewList } from './review-list';
 
 export const dynamic = 'force-dynamic';
@@ -11,6 +12,7 @@ export const metadata: Metadata = {
 
 export default function ReviewPage() {
   const items = listWrongAnswers();
+  const generatedFlashcardIds = listFlashcardSourceIds('wrong_answer');
 
   return (
     <main className="app-page">
@@ -33,7 +35,7 @@ export default function ReviewPage() {
           </Link>
         </div>
       ) : (
-        <ReviewList items={items} />
+        <ReviewList items={items} generatedFlashcardIds={generatedFlashcardIds} />
       )}
     </main>
   );

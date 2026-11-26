@@ -1,7 +1,7 @@
 # LearnBase
 
 LearnBase 是一个**本地运行**的学习工作台：把 PDF / PPT / DOCX / Markdown / 文本等零散资料，
-逐步转化为「带原文位置依据的知识点 → 习题 → 刷题 → 错题 → 间隔复习」的学习闭环。
+逐步转化为「带原文位置依据的知识点 → 习题 → 刷题 → 错题 → 闪卡 → 间隔复习」的学习闭环。
 
 当前仓库处于 **Stage 0（骨架阶段）**，只打通一条最小链路：
 
@@ -40,6 +40,7 @@ npm run dev
   - `/questions`：题库（默认「习题」tab，并列切换「刷题」；全部/已收藏筛选、统一生成表单、文档/题型筛选、分组折叠与审核）
   - `/review`：错题本（固定按资料分组、题型二级标签、组内排序、收藏、移出错题本）
   - `/knowledge`：全库知识点（顶部统一抽取表单、按资料分组、分组重命名/折叠、关键词搜索与审核发布）
+  - `/flashcards`：闪卡（知识 / 错题 / 记忆三类，按资料分组折叠，支持编辑、删除、手写与 AI 代写）
   - `/quiz`：旧路由，重定向到 `/questions?tab=quiz`
   - `/settings`：模型服务商与 API 配置（替代手工编辑 `.env`）
 
@@ -130,7 +131,7 @@ npm run dev
 - 出站地址拦截：拒绝云元数据与链路本地地址（如 `169.254.169.254`、`fe80::/10`、`fd00:ec2::254`），并对域名做 DNS 解析后复核，防止 SSRF；回环与私网地址保留放行，供 Ollama / 局域网模型服务使用。
 - 「测试连接」接口有进程内限流（10 次/分钟），超限返回 429；重启服务后计数清零。
 - Base URL 使用 `http://`（如本地 Ollama）时页面会显示明文传输警告，但允许继续测试。
-- 知识点抽取会把用户文档内容发送至用户配置的模型服务商（仅在详情页点击「AI 抽取知识点」时触发，固定分批发送）。
+- 知识点抽取与闪卡生成会把用户文档内容发送至用户配置的模型服务商（仅在页面显式点击对应按钮时触发）。
 
 Ollama 本地示例：
 
@@ -161,7 +162,7 @@ npm run ai:smoke
 - 成功：打印配置来源、模型名与模型回复，退出码 `0`
 - 未配置或调用失败：打印明确错误，退出码非 `0`
 
-> 除测试/冒烟固定使用的合成文本外，LearnBase 不会把用户导入的资料发送到任何外部服务；知识点抽取与习题生成是例外，且必须由用户在文档详情页显式点击触发。
+> 除测试/冒烟固定使用的合成文本外，LearnBase 不会把用户导入的资料发送到任何外部服务；知识点抽取、知识闪卡生成与记忆闪卡 AI 代写是例外，且必须由用户在页面上显式点击触发。
 
 ## 知识点与习题
 
@@ -172,6 +173,7 @@ npm run ai:smoke
 3. **习题审核**：在 `/questions` 按文档/题型筛选，生成结果为 `draft`，可发布或退回、删除，并可进入该文档答题；详情页只保留跳转到知识库/题库的入口。
 4. **落库校验**：`kpIndex` 越界、题干为空/过长、选择题选项或答案不合法、重复题目会被跳过，不写库。
 5. 生成/抽取均复用同源校验、出站地址拦截、60s 单批超时与进程内限流（各 60 次/分钟）。
+6. **知识闪卡**：每个知识点旁可「生成闪卡」，AI 按 `{front, back, note}` 生成正面/背面；顶部「全部生成闪卡」只遍历尚未生成的知识点并显示 `x/y` 进度，已有关联卡的自动跳过，重复触发幂等。
 
 ## 刷题与错题本
 
@@ -185,6 +187,17 @@ npm run ai:smoke
 - 错题本移出校验：`npx tsx scripts/check-wrong.ts`（临时合成数据验证计数减少、题目仍在且可刷）。
 - 知识点列表支持全选、批量发布、批量退回、批量删除；习题在 `/questions` 逐条发布/退回/删除。
 - 抽取/生成任务进度写入 `ai_tasks`，页面刷新或中断后可从上次批次继续。
+
+## 闪卡
+
+`/flashcards` 汇总三类闪卡，三个 tab 可切换，列表复用知识库的分组折叠（按资料分组，记忆闪卡单独成组）：
+
+- **知识闪卡**：在 `/knowledge` 每个知识点旁点击「生成闪卡」，AI 生成正面/背面并落库，按钮变为「已生成闪卡」；顶部「全部生成闪卡」批量处理未生成项并显示 `x/y`。同一知识点只保留一张卡。
+- **错题闪卡**：在 `/review` 每张错题卡旁点击「生成闪卡」，正面为题干、背面为正确答案与解析（本地拼装，不调用 AI）；生成后按钮置为「已生成闪卡」。
+- **记忆闪卡**：在 `/flashcards` 记忆 tab 手写正面/背面/备注保存；也可用「AI 代写」输入主题与要点生成草稿，预览可编辑后再保存，丢弃则不落库。
+- 每张卡可编辑正面/背面/备注与删除；删除知识/错题闪卡后，对应页面按钮恢复为可生成态。
+- 去重由 `flashcards` 表的 `UNIQUE(source_kind, source_id)` 保证；记忆闪卡 `source_id` 为 `NULL`，允许重复创建。
+- 写接口均经同源校验；AI 错误信息统一 redact。复习调度与到期队列为下一阶段内容。
 
 ## 目录结构
 
@@ -224,6 +237,7 @@ knowledge_points(id, document_id, ordinal, title, content, location, status, cre
 questions(id, document_id, knowledge_point_id, type, stem, options, answer, explanation, location, status, favorited, created_at)
 attempts(id, question_id, document_id, answer, is_correct, graded_by, created_at)
 wrong_answers(id, question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at)
+flashcards(id, type, source_kind, source_id, front, back, note, created_at)
 ai_tasks(id, document_id, kind, total_batches, next_batch, status, inserted, skipped, error, created_at, updated_at)
 document_assets(id, document_id, slide, name, file_path, bbox, created_at)
 ```

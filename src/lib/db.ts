@@ -68,6 +68,20 @@ CREATE INDEX IF NOT EXISTS idx_questions_document
 CREATE INDEX IF NOT EXISTS idx_questions_knowledge_point
   ON questions (knowledge_point_id);
 
+CREATE TABLE IF NOT EXISTS flashcards (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  type        TEXT    NOT NULL,
+  source_kind TEXT    NOT NULL,
+  source_id   INTEGER,
+  front       TEXT    NOT NULL,
+  back        TEXT    NOT NULL,
+  note        TEXT,
+  created_at  TEXT    NOT NULL,
+  UNIQUE (source_kind, source_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_flashcards_type ON flashcards (type);
+
 CREATE TABLE IF NOT EXISTS attempts (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,

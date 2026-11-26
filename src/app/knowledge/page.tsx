@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { listDocuments } from '@/lib/documents';
 import { listAllKnowledgePoints } from '@/lib/extract/knowledge';
+import { listFlashcardSourceIds } from '@/lib/flashcards/repository';
 import { KnowledgeExplorer } from './knowledge-explorer';
 
 export const dynamic = 'force-dynamic';
@@ -27,6 +28,7 @@ export default async function KnowledgePage({
     status: document.status,
   }));
   const points = listAllKnowledgePoints();
+  const flashcardSourceIds = listFlashcardSourceIds('knowledge_point');
 
   return (
     <main className="app-page">
@@ -53,6 +55,7 @@ export default async function KnowledgePage({
           documents={documents}
           points={points}
           initialDocument={initialDocument}
+          flashcardSourceIds={flashcardSourceIds}
         />
       )}
     </main>

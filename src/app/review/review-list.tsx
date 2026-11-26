@@ -32,6 +32,7 @@ type WrongItem = {
 
 type Props = {
   items: WrongItem[];
+  generatedFlashcardIds?: number[];
 };
 
 type Section = 'wrong' | 'favorited';
@@ -58,7 +59,7 @@ function typeOrder(type: string): number {
   return index >= 0 ? index : QUESTION_TYPES.length;
 }
 
-export function ReviewList({ items }: Props) {
+export function ReviewList({ items, generatedFlashcardIds = [] }: Props) {
   const router = useRouter();
   const [section, setSection] = useState<Section>('wrong');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -68,7 +69,13 @@ export function ReviewList({ items }: Props) {
   const [favorites, setFavorites] = useState<Record<number, boolean>>({});
   const [busyId, setBusyId] = useState<number | null>(null);
   const [favoriteBusyId, setFavoriteBusyId] = useState<number | null>(null);
+  const [flashcardBusyId, setFlashcardBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  const generatedFlashcardSet = useMemo(
+    () => new Set(generatedFlashcardIds),
+    [generatedFlashcardIds],
+  );
 
   const activeItems = useMemo(
     () => items.filter((item) => !removedIds.includes(item.id)),
@@ -194,6 +201,33 @@ export function ReviewList({ items }: Props) {
       setError('请求失败，请确认本地服务仍在运行。');
     } finally {
       setFavoriteBusyId(null);
+    }
+  }
+
+  async function generateFlashcard(item: WrongItem) {
+    setFlashcardBusyId(item.id);
+    setError(null);
+
+    try {
+      const response = await fetch('/api/flashcards/generate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ target: 'wrong', wrongAnswerId: item.id }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; error?: string }
+        | null;
+
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `生成闪卡失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      router.refresh();
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setFlashcardBusyId(null);
     }
   }
 
@@ -333,6 +367,7 @@ export function ReviewList({ items }: Props) {
                 <ul className="mt-3 space-y-3">
                   {group.items.map((item) => {
                     const favorited = isFavorited(item);
+                    const flashcardGenerated = generatedFlashcardSet.has(item.id);
 
                     return (
                       <li
@@ -414,6 +449,22 @@ export function ReviewList({ items }: Props) {
                             }
                           >
                             {favorited ? '★ 已收藏' : '☆ 收藏'}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={flashcardGenerated || flashcardBusyId === item.id}
+                            onClick={() => void generateFlashcard(item)}
+                            className={
+                              flashcardGenerated
+                                ? 'inline-flex h-8 items-center rounded-control border border-success-line bg-success-surface px-3 text-meta text-success disabled:opacity-100'
+                                : 'inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60'
+                            }
+                          >
+                            {flashcardGenerated
+                              ? '已生成闪卡'
+                              : flashcardBusyId === item.id
+                                ? '生成中…'
+                                : '生成闪卡'}
                           </button>
                           <Link
                             href={`/documents/${item.documentId}/practice`}

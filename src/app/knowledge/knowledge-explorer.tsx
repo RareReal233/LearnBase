@@ -28,10 +28,12 @@ type Props = {
   documents: DocumentItem[];
   points: KnowledgePointItem[];
   initialDocument: string;
+  flashcardSourceIds: number[];
 };
 
 type Progress = { documentId: number; current: number; total: number };
 type Summary = { documentId: number; extracted: number; skipped: number };
+type FlashcardSummary = { generated: number; skipped: number; failed: number };
 
 function displayName(document: DocumentItem): string {
   const alias = document.groupAlias?.trim();
@@ -39,7 +41,12 @@ function displayName(document: DocumentItem): string {
 }
 
 /** 知识库：分组展示、分组重命名与折叠，顶部统一 AI 抽取表单。 */
-export function KnowledgeExplorer({ documents, points, initialDocument }: Props) {
+export function KnowledgeExplorer({
+  documents,
+  points,
+  initialDocument,
+  flashcardSourceIds,
+}: Props) {
   const router = useRouter();
   const [query, setQuery] = useState('');
   const [documentFilter, setDocumentFilter] = useState(initialDocument);
@@ -56,7 +63,20 @@ export function KnowledgeExplorer({ documents, points, initialDocument }: Props)
   const [summary, setSummary] = useState<Summary | null>(null);
   const [generatorError, setGeneratorError] = useState<string | null>(null);
 
+  const [flashcardRunning, setFlashcardRunning] = useState(false);
+  const [flashcardProgress, setFlashcardProgress] = useState<{ current: number; total: number } | null>(
+    null,
+  );
+  const [flashcardSummary, setFlashcardSummary] = useState<FlashcardSummary | null>(null);
+  const [flashcardError, setFlashcardError] = useState<string | null>(null);
+
   const keyword = query.trim().toLowerCase();
+
+  const generatedFlashcardSet = useMemo(() => new Set(flashcardSourceIds), [flashcardSourceIds]);
+  const pendingFlashcardPoints = useMemo(
+    () => points.filter((point) => !generatedFlashcardSet.has(point.id)),
+    [points, generatedFlashcardSet],
+  );
 
   const groups = useMemo(() => {
     const scoped =
@@ -200,6 +220,57 @@ export function KnowledgeExplorer({ documents, points, initialDocument }: Props)
     }
   }
 
+  async function startAllFlashcards() {
+    if (pendingFlashcardPoints.length === 0) {
+      setFlashcardError('所有知识点都已生成闪卡。');
+      setFlashcardSummary(null);
+      return;
+    }
+
+    setFlashcardRunning(true);
+    setFlashcardError(null);
+    setFlashcardSummary(null);
+
+    let generated = 0;
+    let skipped = 0;
+    let failed = 0;
+    const total = pendingFlashcardPoints.length;
+
+    try {
+      for (let index = 0; index < pendingFlashcardPoints.length; index += 1) {
+        const point = pendingFlashcardPoints[index];
+        setFlashcardProgress({ current: index + 1, total });
+
+        try {
+          const response = await fetch('/api/flashcards/generate', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ target: 'knowledge', knowledgePointId: point.id }),
+          });
+          const data = (await response.json().catch(() => null)) as
+            | { ok?: boolean; skipped?: boolean; error?: string }
+            | null;
+
+          if (!response.ok || !data?.ok) {
+            failed += 1;
+            continue;
+          }
+
+          if (data.skipped) skipped += 1;
+          else generated += 1;
+        } catch {
+          failed += 1;
+        }
+      }
+
+      setFlashcardSummary({ generated, skipped, failed });
+      router.refresh();
+    } finally {
+      setFlashcardRunning(false);
+      setFlashcardProgress(null);
+    }
+  }
+
   return (
     <div>
       <section className="mt-5 app-card app-card-pad" aria-labelledby="extract-main-heading">
@@ -212,17 +283,49 @@ export function KnowledgeExplorer({ documents, points, initialDocument }: Props)
               选择一份资料后按原文分批抽取；进度与结果会显示在对应资料分组内。
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setGeneratorOpen((value) => !value);
-              setGeneratorError(null);
-            }}
-            className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast transition-colors hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-          >
-            {generatorOpen ? '收起表单' : 'AI 抽取知识点'}
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void startAllFlashcards()}
+              disabled={flashcardRunning}
+              className="inline-flex h-10 items-center rounded-control border border-line-strong bg-surface px-4 text-body font-medium text-ink transition-colors hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {flashcardRunning
+                ? '生成闪卡中…'
+                : `全部生成闪卡（${pendingFlashcardPoints.length}）`}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setGeneratorOpen((value) => !value);
+                setGeneratorError(null);
+              }}
+              className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast transition-colors hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            >
+              {generatorOpen ? '收起表单' : 'AI 抽取知识点'}
+            </button>
+          </div>
         </div>
+
+        {flashcardProgress ? (
+          <p className="mt-3 rounded-control border border-accent-line bg-accent-surface px-3 py-2 text-body text-accent">
+            正在生成闪卡：{flashcardProgress.current}/{flashcardProgress.total}…
+          </p>
+        ) : null}
+
+        {flashcardSummary ? (
+          <p className="mt-3 rounded-control border border-success-line bg-success-surface px-3 py-2 text-body text-success">
+            本次生成闪卡完成：新增 {flashcardSummary.generated} 张，跳过{' '}
+            {flashcardSummary.skipped} 张
+            {flashcardSummary.failed > 0 ? `，失败 ${flashcardSummary.failed} 张` : ''}。
+          </p>
+        ) : null}
+
+        {flashcardError ? (
+          <p role="alert" className="mt-3 rounded-control border border-danger-line bg-danger-surface px-3 py-2 text-body text-danger">
+            {flashcardError}
+          </p>
+        ) : null}
 
         {generatorOpen ? (
           <div className="mt-4 rounded-control border border-line bg-canvas p-3">
@@ -403,7 +506,11 @@ export function KnowledgeExplorer({ documents, points, initialDocument }: Props)
 
               {!isCollapsed ? (
                 <div className="mt-3">
-                  <KnowledgePanel documentId={group.document.id} points={group.items} />
+                  <KnowledgePanel
+                    documentId={group.document.id}
+                    points={group.items}
+                    generatedFlashcardIds={flashcardSourceIds}
+                  />
                 </div>
               ) : null}
             </section>

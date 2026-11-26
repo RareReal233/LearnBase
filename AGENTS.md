@@ -29,18 +29,17 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 1.12 | 知识库/题库生成表单化与分组折叠（题型筛选、分组别名）、搜索历史胶囊与分组结果 | 已完成 |
 | Stage 1.13 | 错题本改造：分组维度切换（资料/题型）、组内排序（错得最多/最近错）、移出错题本 | 已完成 |
 | Stage 1.14 | 错题本二级题型标签筛选、题目收藏（题库全集/错题子集共享收藏状态） | 已完成 |
-| Stage 2.0 | 闪卡体系：三种类型（知识/错题/记忆）、AI 生成、手写与代写、管理页 | 进行中 |
+| Stage 2.0 | 闪卡体系：三种类型（知识/错题/记忆）、AI 生成、手写与代写、管理页 | 已完成 |
 | Stage 2.1 | 复习调度引擎：SM-2 基线、每日复习队列与进度统计 | 未开始 |
 | Stage 4 | 间隔复习 + 闪卡（由 Stage 2.0/2.1 承接） | 进行中 |
 
-注意：闪卡字段格式规范由用户提供，待补充；补充前实现按最小结构假设（front/back/备注）。
-| Stage 4 | 间隔复习 + 闪卡 | 未开始 |
+注意：闪卡字段格式规范由用户提供，待补充；当前实现按最小结构假设（front/back/note）。
 
 ## 3. 技术栈与结构
 - Next.js 15（App Router）+ TypeScript 5 + Tailwind 4 + better-sqlite3，Node ≥ 20；默认不引入新依赖，**例外清单：jszip、katex（公式渲染）、pptx-wasm（浏览器内渲染 PPTX 原件，文件不上传）**；不引入 UI 组件库，原生协议用 `fetch` 手写。
 - 阅读进度与搜索历史存 localStorage（按 documentId 记页码；搜索历史去重、上限 20 条），不入数据库。
 - 题目收藏是题目属性（题库为全集、错题本为子集）：收藏状态存题目表，两处卡片共享同一标记。
-- 侧边栏结构（Stage 1.11 起）：资料库、题库（默认「习题」tab，并列按钮切「刷题」）、错题本、知识库、搜索、设置。
+- 侧边栏结构（Stage 1.11 起）：资料库、题库（默认「习题」tab，并列按钮切「刷题」）、错题本、知识库、闪卡、搜索、设置。
 - 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
 - 关键文件：
   - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。
@@ -49,14 +48,14 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
   - `src/lib/parse/` — PDF / DOCX / 文本解析管道（PPTX 于 Stage 1.5 加入；.ppt 旧格式明确报错不支持；Stage 1.9 决策：PPT 预览放弃排版还原，仅按页展示文字，供出题与知识点整理使用）。
   - `src/app/api/documents/`、`src/app/documents/` — 文档列表与详情。
   - `scripts/ai-smoke.ts`、`scripts/check-kp.ts` — 验证脚本。
-- 已有表：`documents`、`raw_passages`（location 存页码/行号依据）、`settings`、`knowledge_points`（Stage 1：title/content/location/status=draft）。
+- 已有表：`documents`、`raw_passages`（location 存页码/行号依据）、`settings`、`knowledge_points`（Stage 1：title/content/location/status=draft）、`questions`、`attempts`、`wrong_answers`、`ai_tasks`、`document_assets`、`flashcards`（Stage 2.0：type/source_kind/source_id/front/back/note，`UNIQUE(source_kind, source_id)` 去重）。
 
 ## 4. 安全红线（每轮必须遵守）
 - API Key 明文只存本机 SQLite 与 `.env`；任何 API 响应、日志、错误信息只允许出现掩码（如 `sk-***abcd`），文本回显前必须过 `redactSecret`。
 - Key 与用户文档内容只允许发往用户在 `/settings` 配置的 Base URL；不接任何遥测；服务端日志不记录请求体。
 - 用户文档出站通道仅限两条：① 用户配置的模型服务商；② MinerU 云端解析（须用户在设置页显式开启并填写 Token，上传前 UI 明确提示文件将上传至 MinerU）。MinerU Token 与 API Key 同等保密：掩码返回、回显前 redact、不入日志。
 - 所有写路由必须经 `src/lib/http/guard.ts` 同源校验，不得绕过或削弱；错误响应沿用 `{ ok: false, error }` + `no-store`。
-- 连通性/测试请求固定发送合成文本 `ping`；知识点抽取是唯一可发送用户文档内容的通道，且必须由用户在页面上显式触发。
+- 连通性/测试请求固定发送合成文本 `ping`；知识点抽取、知识闪卡生成、记忆闪卡 AI 代写是仅有的可发送用户文档/输入内容的通道，且必须由用户在页面上显式触发。错题闪卡本地拼装，不调用 AI。
 - `.gitignore` 覆盖 `.env*`（`!.env.example`）与 `data/`；任何验收里 `git status` 不得出现这两者下的文件。
 - 示例/种子数据一律为合成内容并注释声明。
 - 已知遗留（不主动修）：出站 DNS 校验 TOCTOU（单机场景接受）；Key 明文存储；限流为进程内内存；私网段放行以兼容本地模型服务。

@@ -18,11 +18,12 @@ type KnowledgePointItem = {
 type Props = {
   documentId: number;
   points: KnowledgePointItem[];
+  generatedFlashcardIds?: number[];
 };
 
 type ApiResponse = { ok?: boolean; error?: string };
 
-export function KnowledgePanel({ documentId, points }: Props) {
+export function KnowledgePanel({ documentId, points, generatedFlashcardIds = [] }: Props) {
   const router = useRouter();
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -31,6 +32,7 @@ export function KnowledgePanel({ documentId, points }: Props) {
   const [error, setError] = useState<string | null>(null);
   const [selected, setSelected] = useState<number[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
+  const [flashcardBusyId, setFlashcardBusyId] = useState<number | null>(null);
 
   const publishedCount = points.filter((point) => point.status === 'published').length;
   const allSelected = points.length > 0 && selected.length === points.length;
@@ -96,6 +98,31 @@ export function KnowledgePanel({ documentId, points }: Props) {
       return false;
     } finally {
       setBusyId(null);
+    }
+  }
+
+  async function generateFlashcard(point: KnowledgePointItem) {
+    setFlashcardBusyId(point.id);
+    setError(null);
+
+    try {
+      const response = await fetch('/api/flashcards/generate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ target: 'knowledge', knowledgePointId: point.id }),
+      });
+      const data = (await response.json().catch(() => null)) as ApiResponse | null;
+
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `生成闪卡失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      router.refresh();
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setFlashcardBusyId(null);
     }
   }
 
@@ -180,6 +207,7 @@ export function KnowledgePanel({ documentId, points }: Props) {
           {points.map((point) => {
             const editing = editingId === point.id;
             const busy = busyId === point.id;
+            const flashcardGenerated = generatedFlashcardIds.includes(point.id);
             const focusToken = locationToFocusToken(point.location);
 
             return (
@@ -272,6 +300,18 @@ export function KnowledgePanel({ documentId, points }: Props) {
                       <LatexText text={point.content} />
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
+                      <button
+                        type="button"
+                        disabled={busy || flashcardGenerated || flashcardBusyId === point.id}
+                        onClick={() => void generateFlashcard(point)}
+                        className="inline-flex h-8 items-center rounded-md border border-slate-300 px-3 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                      >
+                        {flashcardGenerated
+                          ? '已生成闪卡'
+                          : flashcardBusyId === point.id
+                            ? '生成中…'
+                            : '生成闪卡'}
+                      </button>
                       <button
                         type="button"
                         disabled={busy}
