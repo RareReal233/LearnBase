@@ -64,8 +64,8 @@ export function draftKnowledgeFlashcard(point: {
   const prompt = [
     '你是学习闪卡助手。请根据下面的知识点生成一张问答式闪卡。',
     '只返回一个 JSON 对象，不要 Markdown 代码块，不要额外说明。',
-    '格式：{"front":"正面问题或提示","back":"背面答案","note":"可选备注或记忆线索"}',
-    '要求：front 不超过 200 字，back 简洁准确，note 可为空字符串。',
+    '格式：{"front":"正面问题或提示","back":"背面答案","note":"可选解析或补充说明"}',
+    '要求：front 不超过 200 字，back 简洁准确，note 写简短解析或补充说明，可为空字符串。',
     '',
     '【知识点标题】',
     point.title,
@@ -85,8 +85,8 @@ export function draftMemoryFlashcard(topic: string, points: string): Promise<Fla
   const prompt = [
     '你是学习闪卡助手。请根据用户提供的主题与要点生成一张问答式闪卡。',
     '只返回一个 JSON 对象，不要 Markdown 代码块，不要额外说明。',
-    '格式：{"front":"正面问题或提示","back":"背面答案","note":"可选备注或记忆线索"}',
-    '要求：front 不超过 200 字，back 简洁准确，note 可为空字符串。',
+    '格式：{"front":"正面问题或提示","back":"背面答案","note":"可选解析或补充说明"}',
+    '要求：front 不超过 200 字，back 简洁准确，note 写简短解析或补充说明，可为空字符串。',
     '',
     '【主题】',
     topic,

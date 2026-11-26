@@ -44,6 +44,27 @@ export default function SettingsPage() {
 
       <ReviewSettingsForm initialLimit={reviewLimit} />
 
+      <section className="app-card app-card-pad mt-6" aria-labelledby="export-heading">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 id="export-heading" className="app-subheading">
+              数据导出
+            </h2>
+            <p className="mt-1 text-body app-muted">
+              导出学习数据全量 JSON 备份（文档元数据、原文、知识点、习题、闪卡、错题与复习状态）。
+              不包含 API Key、MinerU Token 与原文件二进制。
+            </p>
+          </div>
+          <a
+            href="/api/export/backup"
+            download
+            className="inline-flex h-10 items-center rounded-control border border-line-strong bg-surface px-5 text-body text-muted hover:bg-canvas hover:text-ink"
+          >
+            下载 JSON 备份
+          </a>
+        </div>
+      </section>
+
       <section className="app-card app-card-pad mt-6" aria-labelledby="security-heading">
         <h2 id="security-heading" className="app-subheading">
           存储与安全

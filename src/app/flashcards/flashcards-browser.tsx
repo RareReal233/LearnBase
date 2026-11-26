@@ -293,7 +293,7 @@ export function FlashcardsBrowser({ cards }: Props) {
               </div>
               <div>
                 <label htmlFor="manual-note" className="block text-body font-medium text-ink">
-                  备注（可选）
+                  解析/备注（可选）
                 </label>
                 <input
                   id="manual-note"
@@ -377,7 +377,7 @@ export function FlashcardsBrowser({ cards }: Props) {
                     className="mt-1 w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-body text-ink"
                   />
                   <label htmlFor="draft-note" className="mt-2 block text-body font-medium text-ink">
-                    备注
+                    解析/备注
                   </label>
                   <input
                     id="draft-note"
@@ -487,8 +487,8 @@ export function FlashcardsBrowser({ cards }: Props) {
                           <input
                             value={editNote}
                             onChange={(event) => setEditNote(event.target.value)}
-                            aria-label="备注"
-                            placeholder="备注（可选）"
+                            aria-label="解析/备注"
+                            placeholder="解析/备注（可选）"
                             className="h-9 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
                           />
                           <div className="flex flex-wrap gap-2">
@@ -519,7 +519,7 @@ export function FlashcardsBrowser({ cards }: Props) {
                           </p>
                           {card.note ? (
                             <p className="mt-2 text-meta app-muted">
-                              备注：<LatexText text={card.note} />
+                              解析/备注：<LatexText text={card.note} />
                             </p>
                           ) : null}
                           <p className="mt-2 text-meta app-subtle">

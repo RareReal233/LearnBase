@@ -347,7 +347,7 @@ export function ReviewSession({ initial }: Props) {
                   <LatexText text={current.back} />
                   {current.note ? (
                     <p className="mt-2 text-meta app-muted">
-                      备注：<LatexText text={current.note} />
+                      解析/备注：<LatexText text={current.note} />
                     </p>
                   ) : null}
                 </div>

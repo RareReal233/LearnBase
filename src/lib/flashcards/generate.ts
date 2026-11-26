@@ -74,28 +74,23 @@ export function generateWrongFlashcard(
   const row = getDb()
     .prepare(
       `SELECT w.id,
-              w.wrong_count AS wrongCount,
               q.type,
               q.stem,
               q.options,
               q.answer,
-              q.explanation,
-              d.filename
+              q.explanation
          FROM wrong_answers w
          JOIN questions q ON q.id = w.question_id
-         JOIN documents d ON d.id = w.document_id
         WHERE w.id = ?`,
     )
     .get(wrongAnswerId) as
     | {
         id: number;
-        wrongCount: number;
         type: string;
         stem: string;
         options: string | null;
         answer: string;
         explanation: string | null;
-        filename: string;
       }
     | undefined;
 
@@ -110,9 +105,8 @@ export function generateWrongFlashcard(
     options,
     answer,
   });
-  const back = [`正确答案：${answerText}`, row.explanation ? `解析：${row.explanation}` : '']
-    .filter(Boolean)
-    .join('\n\n');
+  // 与 Obsidian 闪卡格式对齐：背面只放答案，解析放 note（导出时作为第三段）。
+  const back = `正确答案：${answerText}`;
 
   const id = createFlashcard({
     type: 'wrong',
@@ -120,7 +114,7 @@ export function generateWrongFlashcard(
     sourceId: row.id,
     front: row.stem,
     back,
-    note: `来自错题本 · ${row.filename} · 错 ${row.wrongCount} 次`,
+    note: row.explanation?.trim() || null,
   });
 
   const card = getFlashcard(id);
