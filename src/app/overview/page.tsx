@@ -1,0 +1,199 @@
+import type { Metadata } from 'next';
+import Link from 'next/link';
+import { getOverview } from '@/lib/overview/repository';
+
+export const dynamic = 'force-dynamic';
+
+export const metadata: Metadata = {
+  title: '学习概览',
+};
+
+function StatCard({
+  label,
+  value,
+  hint,
+}: {
+  label: string;
+  value: number | string;
+  hint: string;
+}) {
+  return (
+    <div className="rounded-card border border-line bg-surface px-4 py-3">
+      <p className="text-meta app-subtle">{label}</p>
+      <p className="mt-1 text-title font-semibold text-ink">{value}</p>
+      <p className="mt-1 text-meta app-muted">{hint}</p>
+    </div>
+  );
+}
+
+export default function OverviewPage() {
+  const overview = getOverview();
+  const { content, review, forecast } = overview;
+  const maxForecast = Math.max(1, ...forecast.map((day) => day.total));
+  const today = new Date(overview.generatedAt);
+  const dateLabel = `${today.getFullYear()} 年 ${today.getMonth() + 1} 月 ${today.getDate()} 日`;
+
+  return (
+    <main className="app-page">
+      <header>
+        <h1 className="app-heading">学习概览</h1>
+        <p className="mt-1 text-body app-muted">
+          {dateLabel} · 今日复习、内容资产与未来 7 天到期预测。
+        </p>
+      </header>
+
+      <section className="mt-5" aria-labelledby="overview-today-heading">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <h2 id="overview-today-heading" className="app-subheading">
+            今日复习
+          </h2>
+          <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+            每日上限 {review.limit} 项
+          </span>
+        </div>
+
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <StatCard
+            label="今日已复习"
+            value={review.reviewedTotal}
+            hint={`闪卡 ${review.reviewedFlashcards} · 错题 ${review.reviewedWrongQuestions}`}
+          />
+          <StatCard
+            label="今日还剩"
+            value={review.remainingTotal}
+            hint={`闪卡 ${review.remainingFlashcards} · 错题 ${review.remainingWrongQuestions}`}
+          />
+          <StatCard
+            label="明日预计"
+            value={review.tomorrowTotal}
+            hint={`闪卡 ${review.tomorrowFlashcards} · 错题 ${review.tomorrowWrongQuestions}`}
+          />
+          <StatCard
+            label="今日状态"
+            value={review.limitReached ? '已达上限' : '可继续'}
+            hint={review.limitReached ? '今日队列暂停出题' : '按计划继续复习'}
+          />
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          <Link
+            href="/review"
+            className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85"
+          >
+            开始复习
+          </Link>
+          <Link
+            href="/wrong-answers/practice"
+            className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-4 text-body text-muted hover:bg-canvas hover:text-ink"
+          >
+            错题重练
+          </Link>
+          <Link
+            href="/questions?tab=quiz"
+            className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-4 text-body text-muted hover:bg-canvas hover:text-ink"
+          >
+            去刷题
+          </Link>
+          <Link
+            href="/documents"
+            className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-4 text-body text-muted hover:bg-canvas hover:text-ink"
+          >
+            导入资料
+          </Link>
+        </div>
+      </section>
+
+      <section className="mt-6" aria-labelledby="overview-content-heading">
+        <h2 id="overview-content-heading" className="app-subheading">
+          内容资产
+        </h2>
+        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <StatCard
+            label="资料与原文"
+            value={content.documents}
+            hint={`${content.passages} 段原文`}
+          />
+          <StatCard
+            label="知识点"
+            value={content.knowledge.total}
+            hint={`已发布 ${content.knowledge.published} · 草稿 ${content.knowledge.draft}`}
+          />
+          <StatCard
+            label="习题"
+            value={content.questions.total}
+            hint={`已发布 ${content.questions.published} · 草稿 ${content.questions.draft}`}
+          />
+          <StatCard
+            label="闪卡"
+            value={content.flashcards.total}
+            hint={`知识 ${content.flashcards.knowledge} · 错题 ${content.flashcards.wrong} · 记忆 ${content.flashcards.memory}`}
+          />
+          <StatCard
+            label="错题本"
+            value={content.wrongAnswers}
+            hint="当前收录的错题数"
+          />
+          <StatCard
+            label="累计作答"
+            value={content.attempts}
+            hint={`答对 ${content.correctAttempts} 次`}
+          />
+          <StatCard
+            label="正确率"
+            value={content.accuracy === null ? '—' : `${content.accuracy}%`}
+            hint="按全部作答次数统计"
+          />
+          <StatCard
+            label="复习状态"
+            value={review.limitReached ? '已满' : '进行中'}
+            hint="SM-2 调度 · 每日上限"
+          />
+        </div>
+      </section>
+
+      <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-forecast-heading">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 id="overview-forecast-heading" className="app-subheading">
+              未来 7 天到期预测
+            </h2>
+            <p className="mt-1 text-meta app-subtle">按到期日统计，已掌握的错题不计入。</p>
+          </div>
+          <div className="flex items-center gap-3 text-meta app-muted">
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-3 rounded-sm bg-accent" aria-hidden />
+              闪卡
+            </span>
+            <span className="inline-flex items-center gap-1">
+              <span className="h-2 w-3 rounded-sm bg-warning" aria-hidden />
+              错题
+            </span>
+          </div>
+        </div>
+
+        <ul className="mt-4 space-y-3">
+          {forecast.map((day) => (
+            <li key={day.date} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3">
+              <span className="text-meta app-muted">{day.label}</span>
+              <div className="h-2 overflow-hidden rounded-full bg-canvas">
+                <div className="flex h-full">
+                  <div
+                    className="bg-accent"
+                    style={{ width: `${(day.flashcard / maxForecast) * 100}%` }}
+                  />
+                  <div
+                    className="bg-warning"
+                    style={{ width: `${(day.wrongQuestion / maxForecast) * 100}%` }}
+                  />
+                </div>
+              </div>
+              <span className="text-meta app-subtle">
+                {day.total} 项（闪卡 {day.flashcard} · 错题 {day.wrongQuestion}）
+              </span>
+            </li>
+          ))}
+        </ul>
+      </section>
+    </main>
+  );
+}

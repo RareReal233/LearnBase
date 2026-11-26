@@ -36,7 +36,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 4 | 间隔复习 + 闪卡（由 Stage 2.0/2.1/2.2 承接） | 已完成 |
 | Stage 2.3 | 闪卡导出（Obsidian Markdown / Anki CSV）与全量 JSON 备份 | 已完成 |
 | Stage 2.4 | 错题重练：错题专项练习、随机顺序与断点续练 | 已完成 |
-| Stage 2.5 | 学习概览：今日/累计统计与到期预测 | 未开始 |
+| Stage 2.5 | 学习概览：今日/累计统计与到期预测 | 已完成 |
 | Stage 2.6 | 全量回归收尾：浏览器回归、构建与文档清理 | 未开始 |
 
 注意：闪卡字段格式规范由用户提供，待补充；当前实现按最小结构假设（front/back/note）。
@@ -45,7 +45,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - Next.js 15（App Router）+ TypeScript 5 + Tailwind 4 + better-sqlite3，Node ≥ 20；默认不引入新依赖，**例外清单：jszip、katex（公式渲染）、pptx-wasm（浏览器内渲染 PPTX 原件，文件不上传）**；不引入 UI 组件库，原生协议用 `fetch` 手写。
 - 阅读进度与搜索历史存 localStorage（按 documentId 记页码；搜索历史去重、上限 20 条），不入数据库。
 - 题目收藏是题目属性（题库为全集、错题本为子集）：收藏状态存题目表，两处卡片共享同一标记。
-- 侧边栏结构（Stage 1.11 起）：资料库、题库（默认「习题」tab，并列按钮切「刷题」）、错题本（`/wrong-answers`）、复习（`/review`）、知识库、闪卡、搜索、设置。
+- 侧边栏结构（Stage 1.11 起）：概览（`/overview`）、资料库、题库（默认「习题」tab，并列按钮切「刷题」）、错题本（`/wrong-answers`）、复习（`/review`）、知识库、闪卡、搜索、设置。
 - 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
 - 关键文件：
   - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。
@@ -59,6 +59,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - 复习会话：逐卡推送、顺序选择与断点续接在 `src/lib/review/session.ts` + `use-review-session.ts`，会话快照与当日忘记计数存 localStorage（键含日期，跨日失效）；只读浏览区在 `src/app/review/review-browse.tsx`。
 - 闪卡导出：Obsidian Markdown / Anki CSV 生成于 `src/lib/flashcards/export.ts`，JSON 备份在 `src/lib/export/backup.ts`；导出接口 `src/app/api/export/` 均做同源校验，JSON 备份不含 API Key / MinerU Token。
 - 错题重练：入口 `/wrong-answers/practice`，复用 `PracticeRunner` 的会话模式（`sessionKey` + localStorage 快照）；只取已发布状态的错题。
+- 学习概览：`/overview` 的聚合查询在 `src/lib/overview/repository.ts`，复用 `getReviewToday` 的统计与到期数据，不引入图表库。
 
 ## 4. 安全红线（每轮必须遵守）
 - API Key 明文只存本机 SQLite 与 `.env`；任何 API 响应、日志、错误信息只允许出现掩码（如 `sk-***abcd`），文本回显前必须过 `redactSecret`。

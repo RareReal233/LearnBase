@@ -24,6 +24,18 @@ const ICON_PROPS = {
 
 const NAV_ITEMS: NavItem[] = [
   {
+    href: '/overview',
+    label: '概览',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <rect x="3" y="3" width="7" height="7" rx="1" />
+        <rect x="14" y="3" width="7" height="7" rx="1" />
+        <rect x="3" y="14" width="7" height="7" rx="1" />
+        <rect x="14" y="14" width="7" height="7" rx="1" />
+      </svg>
+    ),
+  },
+  {
     href: '/documents',
     label: '资料库',
     icon: (

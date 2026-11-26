@@ -1,0 +1,149 @@
+import { getDb } from '../db';
+import { getReviewToday } from '../review/repository';
+import { localDateKey } from '../review/session';
+import { addLocalDays, startOfLocalDay } from '../review/time';
+
+export type OverviewDay = {
+  date: string;
+  label: string;
+  flashcard: number;
+  wrongQuestion: number;
+  total: number;
+};
+
+export type Overview = {
+  generatedAt: string;
+  content: {
+    documents: number;
+    passages: number;
+    knowledge: { draft: number; published: number; total: number };
+    questions: { draft: number; published: number; total: number };
+    flashcards: { knowledge: number; wrong: number; memory: number; total: number };
+    wrongAnswers: number;
+    attempts: number;
+    correctAttempts: number;
+    accuracy: number | null;
+  };
+  review: {
+    reviewedFlashcards: number;
+    reviewedWrongQuestions: number;
+    reviewedTotal: number;
+    remainingFlashcards: number;
+    remainingWrongQuestions: number;
+    remainingTotal: number;
+    tomorrowFlashcards: number;
+    tomorrowWrongQuestions: number;
+    tomorrowTotal: number;
+    limit: number;
+    limitReached: boolean;
+  };
+  forecast: OverviewDay[];
+};
+
+function countRows(table: string): number {
+  return (getDb().prepare(`SELECT COUNT(1) AS c FROM ${table}`).get() as { c: number }).c;
+}
+
+function statusCounts(table: string): { draft: number; published: number } {
+  const rows = getDb()
+    .prepare(`SELECT status, COUNT(1) AS c FROM ${table} GROUP BY status`)
+    .all() as Array<{ status: string; c: number }>;
+
+  return {
+    draft: rows.find((row) => row.status === 'draft')?.c ?? 0,
+    published: rows.find((row) => row.status === 'published')?.c ?? 0,
+  };
+}
+
+function flashcardCounts(): { knowledge: number; wrong: number; memory: number } {
+  const rows = getDb()
+    .prepare('SELECT type, COUNT(1) AS c FROM flashcards GROUP BY type')
+    .all() as Array<{ type: string; c: number }>;
+
+  return {
+    knowledge: rows.find((row) => row.type === 'knowledge')?.c ?? 0,
+    wrong: rows.find((row) => row.type === 'wrong')?.c ?? 0,
+    memory: rows.find((row) => row.type === 'memory')?.c ?? 0,
+  };
+}
+
+const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+/** 学习概览：内容资产、今日复习与未来 7 天到期预测（不依赖图表库）。 */
+export function getOverview(now: Date = new Date()): Overview {
+  const db = getDb();
+  const startToday = startOfLocalDay(now);
+  const endForecast = addLocalDays(startToday, 7);
+
+  const knowledge = statusCounts('knowledge_points');
+  const questions = statusCounts('questions');
+  const flashcardByType = flashcardCounts();
+
+  const attemptRow = db
+    .prepare('SELECT COUNT(1) AS total, COALESCE(SUM(is_correct), 0) AS correct FROM attempts')
+    .get() as { total: number; correct: number };
+
+  const forecastRows = db
+    .prepare(
+      `SELECT item_type AS itemType, due_at AS dueAt
+         FROM review_state
+        WHERE due_at >= ? AND due_at < ?
+          AND NOT (item_type = 'wrong_question' AND reps >= 2 AND interval_days >= 7)`,
+    )
+    .all(startToday.toISOString(), endForecast.toISOString()) as Array<{
+    itemType: string;
+    dueAt: string;
+  }>;
+
+  const forecastMap = new Map<string, { flashcard: number; wrongQuestion: number }>();
+  for (const row of forecastRows) {
+    const key = localDateKey(new Date(row.dueAt));
+    const entry = forecastMap.get(key) ?? { flashcard: 0, wrongQuestion: 0 };
+    if (row.itemType === 'flashcard') entry.flashcard += 1;
+    else entry.wrongQuestion += 1;
+    forecastMap.set(key, entry);
+  }
+
+  const forecast: OverviewDay[] = Array.from({ length: 7 }, (_, offset) => {
+    const date = addLocalDays(startToday, offset);
+    const key = localDateKey(date);
+    const entry = forecastMap.get(key) ?? { flashcard: 0, wrongQuestion: 0 };
+    const label =
+      offset === 0
+        ? '今天'
+        : offset === 1
+          ? '明天'
+          : `${date.getMonth() + 1}/${date.getDate()} ${WEEKDAYS[date.getDay()]}`;
+
+    return {
+      date: key,
+      label,
+      flashcard: entry.flashcard,
+      wrongQuestion: entry.wrongQuestion,
+      total: entry.flashcard + entry.wrongQuestion,
+    };
+  });
+
+  const review = getReviewToday(now).stats;
+
+  return {
+    generatedAt: now.toISOString(),
+    content: {
+      documents: countRows('documents'),
+      passages: countRows('raw_passages'),
+      knowledge: { ...knowledge, total: knowledge.draft + knowledge.published },
+      questions: { ...questions, total: questions.draft + questions.published },
+      flashcards: {
+        ...flashcardByType,
+        total: flashcardByType.knowledge + flashcardByType.wrong + flashcardByType.memory,
+      },
+      wrongAnswers: countRows('wrong_answers'),
+      attempts: attemptRow.total,
+      correctAttempts: attemptRow.correct,
+      accuracy:
+        attemptRow.total === 0 ? null : Math.round((attemptRow.correct / attemptRow.total) * 100),
+    },
+    review,
+    forecast,
+  };
+}
