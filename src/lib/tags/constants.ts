@@ -21,3 +21,10 @@ export function normalizeTags(values: unknown): ItemTag[] {
   const set = new Set(values.filter(isItemTag));
   return ITEM_TAGS.filter((tag) => set.has(tag));
 }
+
+/** 解析 URL 中的 `tag` 参数：支持重复参数与逗号分隔，非法值忽略。 */
+export function parseTagsParam(value: string | string[] | undefined): ItemTag[] {
+  if (!value) return [];
+  const raw = Array.isArray(value) ? value : [value];
+  return normalizeTags(raw.flatMap((item) => item.split(',').map((part) => part.trim())));
+}

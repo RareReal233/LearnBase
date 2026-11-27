@@ -24,23 +24,33 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
   const [purgeStep, setPurgeStep] = useState(0);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
+  const [typeFilter, setTypeFilter] = useState<'all' | TrashItemType>('all');
+  const [sortOrder, setSortOrder] = useState<'desc' | 'asc'>('desc');
 
   const total = trash.counts.document + trash.counts.knowledge_point + trash.counts.question + trash.counts.flashcard;
   const keyword = query.trim().toLowerCase();
 
   const visibleGroups = useMemo(
     () =>
-      trash.groups.map((group) => ({
-        ...group,
-        items: keyword
-          ? group.items.filter(
+      trash.groups
+        .filter((group) => typeFilter === 'all' || group.type === typeFilter)
+        .map((group) => ({
+          ...group,
+          items: group.items
+            .filter(
               (item) =>
+                !keyword ||
                 item.title.toLowerCase().includes(keyword) ||
                 (item.subtitle ?? '').toLowerCase().includes(keyword),
             )
-          : group.items,
-      })),
-    [trash.groups, keyword],
+            .slice()
+            .sort((a, b) =>
+              sortOrder === 'desc'
+                ? b.deletedAt.localeCompare(a.deletedAt)
+                : a.deletedAt.localeCompare(b.deletedAt),
+            ),
+        })),
+    [trash.groups, keyword, typeFilter, sortOrder],
   );
 
   const visibleTotal = visibleGroups.reduce((sum, group) => sum + group.items.length, 0);
@@ -199,18 +209,48 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
         </div>
       </div>
 
-      <div className="mt-3">
-        <label htmlFor="trash-search" className="sr-only">
-          搜索回收站
+      <div className="mt-3 flex flex-wrap items-center gap-2">
+        <div className="min-w-0 flex-1">
+          <label htmlFor="trash-search" className="sr-only">
+            搜索回收站
+          </label>
+          <input
+            id="trash-search"
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="按名称或来源搜索回收站"
+            className="block h-10 w-full max-w-md rounded-control border border-line-strong bg-surface px-3 text-body text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          />
+        </div>
+        <label className="flex items-center gap-2 text-meta app-subtle">
+          排序
+          <select
+            value={sortOrder}
+            onChange={(event) => setSortOrder(event.target.value === 'asc' ? 'asc' : 'desc')}
+            className="h-9 rounded-control border border-line-strong bg-surface px-2 text-meta text-ink"
+          >
+            <option value="desc">最近删除优先</option>
+            <option value="asc">最早删除优先</option>
+          </select>
         </label>
-        <input
-          id="trash-search"
-          type="search"
-          value={query}
-          onChange={(event) => setQuery(event.target.value)}
-          placeholder="按名称或来源搜索回收站"
-          className="block h-10 w-full max-w-md rounded-control border border-line-strong bg-surface px-3 text-body text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-        />
+        <div className="flex flex-wrap items-center gap-1">
+          {(['all', 'document', 'knowledge_point', 'question', 'flashcard'] as const).map((type) => (
+            <button
+              key={type}
+              type="button"
+              aria-pressed={typeFilter === type}
+              onClick={() => setTypeFilter(type)}
+              className={`inline-flex h-8 items-center rounded-full border px-3 text-meta ${
+                typeFilter === type
+                  ? 'border-brand bg-brand text-brand-contrast'
+                  : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+              }`}
+            >
+              {type === 'all' ? '全部' : TYPE_LABELS[type]}
+            </button>
+          ))}
+        </div>
       </div>
 
       <div aria-live="polite" className="mt-3 space-y-2 empty:mt-0">

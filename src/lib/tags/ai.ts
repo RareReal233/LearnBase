@@ -4,9 +4,12 @@ import { normalizeTags, type ItemTag } from './constants';
 
 export type TagSuggestion = { id: number; tags: ItemTag[] };
 
+/** 支持 AI 打标签的条目类型；闪卡只取正面/背面摘要。 */
+export type TagSourceType = 'knowledge_point' | 'question' | 'flashcard';
+
 type TaggingSource = {
   id: number;
-  kind: '知识点' | '题目';
+  kind: '知识点' | '题目' | '闪卡';
   text: string;
 };
 
@@ -21,13 +24,41 @@ export class TagSuggestionError extends Error {
  * 读取待打标签条目的最小文本：知识点标题+内容摘要，题目只取题干。
  * 仅允许未删除且来源文档未删除的条目，避免把回收站内容发往模型。
  */
-export function loadTaggingSources(
-  itemType: 'knowledge_point' | 'question',
-  ids: number[],
-): TaggingSource[] {
+export function loadTaggingSources(itemType: TagSourceType, ids: number[]): TaggingSource[] {
   if (ids.length === 0) return [];
   const placeholders = ids.map(() => '?').join(', ');
   const db = getDb();
+
+  if (itemType === 'flashcard') {
+    const rows = db
+      .prepare(
+        `SELECT f.id, f.front, f.back
+           FROM flashcards f
+          WHERE f.id IN (${placeholders})
+            AND f.deleted_at IS NULL
+            AND (
+              f.source_kind = 'memory'
+              OR (f.source_kind = 'knowledge_point' AND EXISTS (
+                SELECT 1 FROM knowledge_points k
+                  JOIN documents d ON d.id = k.document_id
+                 WHERE k.id = f.source_id AND k.deleted_at IS NULL AND d.deleted_at IS NULL
+              ))
+              OR (f.source_kind = 'wrong_answer' AND EXISTS (
+                SELECT 1 FROM wrong_answers w
+                  JOIN questions q ON q.id = w.question_id
+                  JOIN documents d ON d.id = q.document_id
+                 WHERE w.id = f.source_id AND q.deleted_at IS NULL AND d.deleted_at IS NULL
+              ))
+            )`,
+      )
+      .all(...ids) as Array<{ id: number; front: string; back: string }>;
+
+    return rows.map((row) => ({
+      id: row.id,
+      kind: '闪卡' as const,
+      text: `正面：${row.front}；背面：${row.back}`.slice(0, 200),
+    }));
+  }
 
   if (itemType === 'knowledge_point') {
     const rows = db
@@ -128,7 +159,7 @@ export function parseTagSuggestions(text: string, allowedIds: number[]): TagSugg
  * 所有 AI 调用复用 provider.requestCompletion，不另起实现。
  */
 export async function suggestTags(
-  itemType: 'knowledge_point' | 'question',
+  itemType: TagSourceType,
   ids: number[],
 ): Promise<TagSuggestion[]> {
   const sources = loadTaggingSources(itemType, ids);

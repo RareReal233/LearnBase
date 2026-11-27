@@ -32,6 +32,7 @@ type Props = {
   documents: DocumentItem[];
   points: KnowledgePointItem[];
   initialDocument: string;
+  initialTags: ItemTag[];
   flashcardSourceIds: number[];
 };
 
@@ -49,12 +50,13 @@ export function KnowledgeExplorer({
   documents,
   points,
   initialDocument,
+  initialTags,
   flashcardSourceIds,
 }: Props) {
   const router = useRouter();
   const [query, setQuery] = useState('');
   const [documentFilter, setDocumentFilter] = useState(initialDocument);
-  const [selectedTags, setSelectedTags] = useState<ItemTag[]>([]);
+  const [selectedTags, setSelectedTags] = useState<ItemTag[]>(initialTags);
   const [collapsed, setCollapsed] = useState<number[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [aliasValue, setAliasValue] = useState('');
@@ -123,7 +125,6 @@ export function KnowledgeExplorer({
       groups
         .flatMap((group) => group.items)
         .filter((point) => (tagsByItem[point.id] ?? []).length === 0)
-        .slice(0, 20)
         .map((point) => ({ id: point.id, label: point.title })),
     [groups, tagsByItem],
   );

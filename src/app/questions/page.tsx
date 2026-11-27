@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { listDocuments } from '@/lib/documents';
 import { getPublishedKnowledgeCounts } from '@/lib/extract/knowledge';
 import { listAllQuestions } from '@/lib/questions/repository';
+import { parseTagsParam } from '@/lib/tags/constants';
 import { QuestionsBrowser } from './questions-browser';
 import { QuizOverview } from './quiz-overview';
 
@@ -24,6 +25,7 @@ export default async function QuestionsPage({
     document?: string | string[];
     type?: string | string[];
     tab?: string | string[];
+    tag?: string | string[];
   }>;
 }) {
   const params = await searchParams;
@@ -98,6 +100,7 @@ export default async function QuestionsPage({
           knowledgeCounts={knowledgeCounts}
           initialDocument={initialDocument}
           initialType={initialType}
+          initialTags={parseTagsParam(params.tag)}
         />
       )}
     </main>

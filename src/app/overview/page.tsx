@@ -177,7 +177,7 @@ export default async function OverviewPage({
               认知标签分布
             </h2>
             <p className="mt-1 text-meta app-subtle">
-              按「记忆 / 理解 / 应用」统计绑定条目；已掌握指复习次数 ≥ 2 且间隔 ≥ 7 天。
+              按「记忆 / 理解 / 应用」统计绑定条目；已掌握指复习次数 ≥ 2 且间隔 ≥ 7 天。点击数量可跳转到对应筛选列表。
             </p>
           </div>
           <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
@@ -205,9 +205,42 @@ export default async function OverviewPage({
                       {stat.tag}
                     </span>
                   </td>
-                  <td className="px-3 py-2 app-muted">{stat.knowledgePoints}</td>
-                  <td className="px-3 py-2 app-muted">{stat.questions}</td>
-                  <td className="px-3 py-2 app-muted">{stat.flashcards}</td>
+                  <td className="px-3 py-2 app-muted">
+                    {stat.knowledgePoints > 0 ? (
+                      <Link
+                        href={`/knowledge?tag=${encodeURIComponent(stat.tag)}`}
+                        className="underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+                      >
+                        {stat.knowledgePoints}
+                      </Link>
+                    ) : (
+                      0
+                    )}
+                  </td>
+                  <td className="px-3 py-2 app-muted">
+                    {stat.questions > 0 ? (
+                      <Link
+                        href={`/questions?tag=${encodeURIComponent(stat.tag)}`}
+                        className="underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+                      >
+                        {stat.questions}
+                      </Link>
+                    ) : (
+                      0
+                    )}
+                  </td>
+                  <td className="px-3 py-2 app-muted">
+                    {stat.flashcards > 0 ? (
+                      <Link
+                        href={`/flashcards?tag=${encodeURIComponent(stat.tag)}`}
+                        className="underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+                      >
+                        {stat.flashcards}
+                      </Link>
+                    ) : (
+                      0
+                    )}
+                  </td>
                   <td className="px-3 py-2 app-muted">{stat.mastered}</td>
                   <td className="px-3 py-2 app-muted">{stat.dueToday}</td>
                 </tr>

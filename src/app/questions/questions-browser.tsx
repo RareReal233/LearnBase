@@ -30,6 +30,7 @@ type Props = {
   knowledgeCounts: Record<number, number>;
   initialDocument: string;
   initialType: string;
+  initialTags: ItemTag[];
 };
 
 type ApiResponse = { ok?: boolean; error?: string };
@@ -53,6 +54,7 @@ export function QuestionsBrowser({
   knowledgeCounts,
   initialDocument,
   initialType,
+  initialTags,
 }: Props) {
   const router = useRouter();
   const [documentFilter, setDocumentFilter] = useState(initialDocument);
@@ -66,7 +68,7 @@ export function QuestionsBrowser({
   const [favoriteFilter, setFavoriteFilter] = useState<'all' | 'favorited'>('all');
   const [favorites, setFavorites] = useState<Record<number, boolean>>({});
   const [favoriteBusyId, setFavoriteBusyId] = useState<number | null>(null);
-  const [selectedTags, setSelectedTags] = useState<ItemTag[]>([]);
+  const [selectedTags, setSelectedTags] = useState<ItemTag[]>(initialTags);
   const { tagsByItem, setItemTags } = useItemTags(
     'question',
     questions.map((question) => question.id),
@@ -114,7 +116,6 @@ export function QuestionsBrowser({
     () =>
       filtered
         .filter((question) => (tagsByItem[question.id] ?? []).length === 0)
-        .slice(0, 20)
         .map((question) => ({
           id: question.id,
           label: question.stem.length > 60 ? `${question.stem.slice(0, 60)}…` : question.stem,

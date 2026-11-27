@@ -48,6 +48,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.14 | 合并自然键补充已有资料、快照保留与清理、CSV 时间/资料过滤、合并逐资料明细 | 已完成 |
 | Stage 3.0 | 删除与回收站（软删、分类恢复、清空二次确认）+ 认知标签（记忆/理解/应用，多选叠加筛选） | 已完成 |
 | Stage 3.1 | 标签与回收站增强：AI 标签建议（显式触发预览）、回收站搜索与多选批量恢复、闪卡批量删除、概览标签分布 | 已完成 |
+| Stage 3.2 | 标签与回收站补强：闪卡接入 AI 标签建议（批量上限提示/重试）、回收站类型筛选与删除时间排序、概览标签分布跳转筛选 | 已完成 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3-export。
 
@@ -62,6 +63,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - 认知标签（Stage 3.0 起）：记忆/理解/应用三类型（常量数组，可扩展），绑定关系存 `item_tags(item_type, item_id, tag)`，知识点/题目/闪卡卡面展示、支持多选叠加筛选（同时含所有选中标签）。
 - Stage 3.0 实现：软删列与迁移在 `src/lib/db.ts`（`migrateSoftDeleteColumns`）；回收站读写与级联恢复在 `src/lib/trash/repository.ts`（级联删除用同一时间戳，恢复文档按时间戳成批恢复；清空回收站物理删除记录、依赖数据与 `data/files/<id>`）；接口 `src/app/api/trash/`、`src/app/api/documents/[id]`（GET 计数 / DELETE 两种模式）；页面 `/trash` 与 `src/components/delete-document-button.tsx`、`src/components/tag-controls.tsx`。标签常量和读写分别在 `src/lib/tags/constants.ts`、`repository.ts`，接口 `/api/tags`（GET 支持 `ids` 批量）。复习仓库/概览/搜索/刷题/备份统一通过 SQL 过滤「本项已删或来源文档已删」，`review_state` 不删除，恢复后自动重新生效。
 - Stage 3.1 实现：AI 标签建议在 `src/lib/tags/ai.ts` + `POST /api/tags/suggest`（用户显式触发、限流 20 次/分钟、单次 ≤20 条，只发送标题/题干与 200 字摘要，只返回建议不写库；前端 `src/components/ai-tag-button.tsx` 预览勾选后与已有标签合并写入）；回收站页支持关键词搜索、分组全选/多选批量恢复；闪卡页支持多选批量删除；概览的标签分布与掌握度在 `src/lib/tags/stats.ts`（已掌握 = reps ≥ 2 且 interval ≥ 7 天）。
+- Stage 3.2 实现：`/api/tags/suggest` 支持 `flashcard`（正/背面各取摘要，仅有效闪卡），弹层显示单次 20 条上限与「重试未返回项」；回收站支持类型筛选与删除时间排序（客户端）；知识库/题库/闪卡页支持 URL `tag` 参数初始化筛选（`parseTagsParam`），概览标签分布的数量链接到对应页面。
 - 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
 - 关键文件：
   - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。

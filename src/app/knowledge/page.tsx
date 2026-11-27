@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { listDocumentsForKnowledge } from '@/lib/documents';
 import { listAllKnowledgePoints } from '@/lib/extract/knowledge';
 import { listFlashcardSourceIds } from '@/lib/flashcards/repository';
+import { parseTagsParam } from '@/lib/tags/constants';
 import { KnowledgeExplorer } from './knowledge-explorer';
 
 export const dynamic = 'force-dynamic';
@@ -14,7 +15,7 @@ export const metadata: Metadata = {
 export default async function KnowledgePage({
   searchParams,
 }: {
-  searchParams: Promise<{ document?: string | string[] }>;
+  searchParams: Promise<{ document?: string | string[]; tag?: string | string[] }>;
 }) {
   const params = await searchParams;
   const initialDocument =
@@ -55,6 +56,7 @@ export default async function KnowledgePage({
           documents={documents}
           points={points}
           initialDocument={initialDocument}
+          initialTags={parseTagsParam(params.tag)}
           flashcardSourceIds={flashcardSourceIds}
         />
       )}

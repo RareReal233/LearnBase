@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
+import { AiTagButton } from '@/components/ai-tag-button';
 import { LatexText } from '@/components/latex-text';
 import { TagEditor, TagFilterBar, matchesTags, useItemTags } from '@/components/tag-controls';
 import type { FlashcardItem, FlashcardType } from '@/lib/flashcards/repository';
@@ -10,6 +11,7 @@ import type { ItemTag } from '@/lib/tags/constants';
 
 type Props = {
   cards: FlashcardItem[];
+  initialTags: ItemTag[];
 };
 
 const TABS: Array<{ key: FlashcardType; label: string; hint: string }> = [
@@ -30,7 +32,7 @@ function displayName(card: FlashcardItem): string {
   return alias ? alias : card.filename ?? '未关联资料';
 }
 
-export function FlashcardsBrowser({ cards }: Props) {
+export function FlashcardsBrowser({ cards, initialTags }: Props) {
   const router = useRouter();
   const [tab, setTab] = useState<FlashcardType>('knowledge');
   const [collapsed, setCollapsed] = useState<string[]>([]);
@@ -40,7 +42,7 @@ export function FlashcardsBrowser({ cards }: Props) {
   const [editNote, setEditNote] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedTags, setSelectedTags] = useState<ItemTag[]>([]);
+  const [selectedTags, setSelectedTags] = useState<ItemTag[]>(initialTags);
   const [selectedCardIds, setSelectedCardIds] = useState<number[]>([]);
   const [batchBusy, setBatchBusy] = useState(false);
   const { tagsByItem, setItemTags } = useItemTags(
@@ -65,6 +67,17 @@ export function FlashcardsBrowser({ cards }: Props) {
         (card) => card.type === tab && matchesTags(tagsByItem, card.id, selectedTags),
       ),
     [cards, tab, tagsByItem, selectedTags],
+  );
+
+  const untaggedCards = useMemo(
+    () =>
+      tabCards
+        .filter((card) => (tagsByItem[card.id] ?? []).length === 0)
+        .map((card) => ({
+          id: card.id,
+          label: card.front.length > 60 ? `${card.front.slice(0, 60)}…` : card.front,
+        })),
+    [tabCards, tagsByItem],
   );
 
   const groups = useMemo<Group[]>(() => {
@@ -305,15 +318,23 @@ export function FlashcardsBrowser({ cards }: Props) {
         })}
       </div>
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
-        <TagFilterBar
-          selected={selectedTags}
-          onToggle={(tag) =>
-            setSelectedTags((current) =>
-              current.includes(tag) ? current.filter((value) => value !== tag) : [...current, tag],
-            )
-          }
-          onClear={() => setSelectedTags([])}
-        />
+        <div className="flex flex-wrap items-center gap-2">
+          <TagFilterBar
+            selected={selectedTags}
+            onToggle={(tag) =>
+              setSelectedTags((current) =>
+                current.includes(tag) ? current.filter((value) => value !== tag) : [...current, tag],
+              )
+            }
+            onClear={() => setSelectedTags([])}
+          />
+          <AiTagButton
+            itemType="flashcard"
+            candidates={untaggedCards}
+            tagsByItem={tagsByItem}
+            onApplied={(id, tags) => setItemTags(id, tags)}
+          />
+        </div>
         {selectedCardIds.length > 0 ? (
           <div className="flex items-center gap-2">
             <span className="text-meta app-subtle">已选 {selectedCardIds.length} 张</span>

@@ -32,9 +32,9 @@ export async function POST(request: Request) {
     | { itemType?: unknown; ids?: unknown }
     | null;
   const itemType = body?.itemType;
-  if (itemType !== 'knowledge_point' && itemType !== 'question') {
+  if (itemType !== 'knowledge_point' && itemType !== 'question' && itemType !== 'flashcard') {
     return NextResponse.json(
-      { ok: false, error: 'itemType 只支持 knowledge_point 或 question。' },
+      { ok: false, error: 'itemType 只支持 knowledge_point / question / flashcard。' },
       { status: 400, headers: NO_STORE },
     );
   }

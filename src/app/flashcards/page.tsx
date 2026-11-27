@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { listFlashcards } from '@/lib/flashcards/repository';
+import { parseTagsParam } from '@/lib/tags/constants';
 import { FlashcardsBrowser } from './flashcards-browser';
 
 export const dynamic = 'force-dynamic';
@@ -8,7 +9,12 @@ export const metadata: Metadata = {
   title: '闪卡',
 };
 
-export default function FlashcardsPage() {
+export default async function FlashcardsPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tag?: string | string[] }>;
+}) {
+  const params = await searchParams;
   const cards = listFlashcards();
 
   return (
@@ -38,7 +44,7 @@ export default function FlashcardsPage() {
         </div>
       </header>
 
-      <FlashcardsBrowser cards={cards} />
+      <FlashcardsBrowser cards={cards} initialTags={parseTagsParam(params.tag)} />
     </main>
   );
 }

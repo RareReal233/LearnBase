@@ -6,9 +6,11 @@ import { ITEM_TAGS, type ItemTag, type TagItemType } from '@/lib/tags/constants'
 type Candidate = { id: number; label: string };
 type Suggestion = { id: number; tags: ItemTag[] };
 
+const BATCH_LIMIT = 20;
+
 type Props = {
   itemType: TagItemType;
-  /** 当前筛选结果中尚未打标签的条目（最多 20 条）。 */
+  /** 当前筛选结果中尚未打标签的条目（可超过 20 条，单次只处理前 20 条）。 */
   candidates: Candidate[];
   tagsByItem: Record<number, ItemTag[]>;
   onApplied: (id: number, tags: ItemTag[]) => void;
@@ -17,6 +19,12 @@ type Props = {
 function mergeTags(existing: ItemTag[], suggested: ItemTag[]): ItemTag[] {
   const set = new Set([...existing, ...suggested]);
   return ITEM_TAGS.filter((tag) => set.has(tag));
+}
+
+function mergeSuggestions(current: Suggestion[], next: Suggestion[]): Suggestion[] {
+  const map = new Map(current.map((item) => [item.id, item]));
+  for (const item of next) map.set(item.id, item);
+  return [...map.values()];
 }
 
 /** 显式触发的 AI 标签建议：预览确认后合并写入，不覆盖已有标签。 */
@@ -28,9 +36,27 @@ export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Pro
   const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
   const [selected, setSelected] = useState<number[]>([]);
 
+  const batch = candidates.slice(0, BATCH_LIMIT);
   const labelById = new Map(candidates.map((item) => [item.id, item.label]));
+  const missing = batch.filter((item) => !suggestions.some((suggestion) => suggestion.id === item.id));
+
+  async function requestSuggestions(ids: number[]): Promise<Suggestion[]> {
+    const response = await fetch('/api/tags/suggest', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ itemType, ids }),
+    });
+    const data = (await response.json().catch(() => null)) as
+      | { ok?: boolean; suggestions?: Suggestion[]; error?: string }
+      | null;
+    if (!response.ok || !data?.ok || !data.suggestions) {
+      throw new Error(data?.error ?? `生成建议失败（HTTP ${response.status}）。`);
+    }
+    return data.suggestions;
+  }
 
   async function openDialog() {
+    if (batch.length === 0) return;
     setOpen(true);
     setBusy(true);
     setError(null);
@@ -38,22 +64,27 @@ export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Pro
     setSelected([]);
 
     try {
-      const response = await fetch('/api/tags/suggest', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ itemType, ids: candidates.map((item) => item.id) }),
-      });
-      const data = (await response.json().catch(() => null)) as
-        | { ok?: boolean; suggestions?: Suggestion[]; error?: string }
-        | null;
-      if (!response.ok || !data?.ok || !data.suggestions) {
-        setError(data?.error ?? `生成建议失败（HTTP ${response.status}）。`);
-        return;
-      }
-      setSuggestions(data.suggestions);
-      setSelected(data.suggestions.map((item) => item.id));
-    } catch {
-      setError('请求失败，请确认本地服务仍在运行。');
+      const list = await requestSuggestions(batch.map((item) => item.id));
+      setSuggestions(list);
+      setSelected(list.map((item) => item.id));
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : '请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function retryMissing() {
+    if (missing.length === 0) return;
+    setBusy(true);
+    setError(null);
+
+    try {
+      const list = await requestSuggestions(missing.map((item) => item.id));
+      setSuggestions((current) => mergeSuggestions(current, list));
+      setSelected((current) => [...new Set([...current, ...list.map((item) => item.id)])]);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : '请求失败，请确认本地服务仍在运行。');
     } finally {
       setBusy(false);
     }
@@ -109,7 +140,7 @@ export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Pro
         title={
           candidates.length === 0
             ? '当前筛选结果均已打标签'
-            : `将把 ${candidates.length} 条未打标签的内容发送到模型服务商`
+            : `当前 ${candidates.length} 条未打标签，单次最多处理 ${BATCH_LIMIT} 条`
         }
         className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5 disabled:cursor-not-allowed disabled:opacity-50"
       >
@@ -122,6 +153,13 @@ export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Pro
             <h3 className="text-body font-semibold text-ink">AI 标签建议</h3>
             <p className="mt-1 text-meta app-subtle">
               条目的标题/题干与内容摘要将发送到你配置的模型服务商；建议不会自动写入，勾选后点击「应用」。
+            </p>
+            <p className="mt-1 text-meta app-subtle">
+              本次发送 {batch.length} 条
+              {candidates.length > BATCH_LIMIT
+                ? `（当前共 ${candidates.length} 条未打标签，单次上限 ${BATCH_LIMIT} 条，其余可处理后再生成）`
+                : ''}
+              。
             </p>
 
             {busy ? <p className="mt-4 text-body app-muted">正在生成建议…</p> : null}
@@ -159,6 +197,20 @@ export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Pro
                   </li>
                 ))}
               </ul>
+            ) : null}
+
+            {!busy && missing.length > 0 && suggestions.length > 0 ? (
+              <div className="mt-3 flex flex-wrap items-center gap-2 text-meta app-subtle">
+                <span>有 {missing.length} 条未返回建议。</span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void retryMissing()}
+                  className="inline-flex h-7 items-center rounded-control border border-line-strong px-3 text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+                >
+                  重试未返回项
+                </button>
+              </div>
             ) : null}
 
             {!busy && !error && suggestions.length === 0 ? (
