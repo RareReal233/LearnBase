@@ -51,7 +51,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 3.2 | 标签与回收站补强：闪卡接入 AI 标签建议（批量上限提示/重试）、回收站类型筛选与删除时间排序、概览标签分布跳转筛选 | 已完成 |
 | Stage 3.3 | 标签与回收站收尾：错题本标签筛选与 AI 建议、建议草稿恢复、回收站彻底删除选中（二次确认）、概览标签跳转返回路径 | 已完成 |
 | Stage 4.0 | 学习地图：建图向导（学科判断→路线规划）、章/节/小节三段节点横版地图、资料之外区、手工自治 | 已完成 |
-| Stage 4.1 | 联网检索（默认关）与外部资源保存、节点跳转原文 | 未开始 |
+| Stage 4.1 | 联网检索（默认关）与外部资源保存、节点跳转原文 | 已完成 |
 | Stage 4.2 | 地图进度联动（阅读/复习/习题）、AI 按章分批绑定知识点/题目/闪卡、下一步建议 | 未开始 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3-export。
@@ -70,6 +70,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - Stage 3.2 实现：`/api/tags/suggest` 支持 `flashcard`（正/背面各取摘要，仅有效闪卡），弹层显示单次 20 条上限与「重试未返回项」；回收站支持类型筛选与删除时间排序（客户端）；知识库/题库/闪卡页支持 URL `tag` 参数初始化筛选（`parseTagsParam`），概览标签分布的数量链接到对应页面。
 - Stage 3.3 实现：错题本接入 `?tag=` 初始筛选与 AI 建议标签；`AiTagButton` 用 sessionStorage 按「类型 + 批量 ID」保存建议草稿（刷新重开不重复调用模型，可「重新生成」）；`purgeTrashItems` + `POST /api/trash/purge {confirm:"purge",items:[...]}` 支持彻底删除选中（仅允许已删记录，逐条物理删除并清磁盘文件，前端二次点击确认）；概览标签跳转进入的页面显示「返回概览 / 清除标签筛选」提示条。
 - Stage 4.0 实现：`maps`（document_id UNIQUE）、`map_nodes`（章/节/小节三段树，含 `deleted_at` 软删）、`map_node_bindings`（本轮仅建表）在 `src/lib/db.ts`；目录识别在 `src/lib/map/catalog.ts`（行级匹配章节标题，识别不到由用户填写学科）；建图 AI 在 `src/lib/map/ai.ts` + `POST /api/map/generate`（两步 detect/plan，有目录时根节点必须落在已识别章节内，超范围章节被丢弃，匹配不到时回退为「仅章」路线）；节点 CRUD/重排/软删在 `src/lib/map/repository.ts` + `src/app/api/map/[id]/nodes`；`/map` 页面横版章节列 + 纵向节/小节、难度徽标、下一步提示、资料之外区、HTML5 拖拽排序。地图节点软删进回收站类型 `map_node`（删除连同后代同一时间戳，恢复时连带恢复；彻底删除物理删除）。
+- Stage 4.1 实现：设置页新增「联网检索」（`settings.search_enabled` / `search_api_key`，Key 加密、只回掩码）；检索客户端 `src/lib/search/client.ts` 直调 Tavily（`TAVILY_SEARCH_ENDPOINT` 仅供本地验收覆盖），query 只含科目/章节标题；规划页可选勾选 `useSearch`（默认关，未配置时置灰），失败降级为仅模型知识并在页面提示；`node_resources` 表 + `POST/DELETE /api/map/[id]/resources` 按章/节/小节分批搜索、保存标题/URL/来源并支持删除；节点可绑定 `document_id/location`（`PATCH /api/map/[id]/nodes` 校验 location 属于该文档），标题点击跳转 `/documents/[id]?focus=...`。
 - 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
 - 关键文件：
   - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。
@@ -78,7 +79,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
   - `src/lib/parse/` — PDF / DOCX / 文本解析管道（PPTX 于 Stage 1.5 加入；.ppt 旧格式明确报错不支持；Stage 1.9 决策：PPT 预览放弃排版还原，仅按页展示文字，供出题与知识点整理使用）。
   - `src/app/api/documents/`、`src/app/documents/` — 文档列表与详情。
   - `scripts/ai-smoke.ts`、`scripts/check-kp.ts` — 验证脚本。
-- 已有表：`documents`、`raw_passages`（location 存页码/行号依据）、`settings`、`knowledge_points`（Stage 1：title/content/location/status=draft）、`questions`、`attempts`、`wrong_answers`、`ai_tasks`、`document_assets`、`flashcards`（Stage 2.0：type/source_kind/source_id/front/back/note，`UNIQUE(source_kind, source_id)` 去重）、`item_tags`（Stage 3.0：item_type/item_id/tag，无外键）、`documents/knowledge_points/questions/flashcards` 于 Stage 3.0 增加 `deleted_at`（NULL 为未删）、`review_state`（Stage 2.1：item_type/item_id + ease/interval_days/reps/lapses/due_at/last_reviewed_at；Stage 2.3 增加 `last_grade_key`）、`review_logs`（Stage 2.11：逐次评分流水，含评分前后状态与 `was_new`）。`attempts` 于 Stage 2.3 增加 `idempotency_key`，并建 `(question_id, idempotency_key)` 唯一部分索引。
+- 已有表：`documents`、`raw_passages`（location 存页码/行号依据）、`settings`、`knowledge_points`（Stage 1：title/content/location/status=draft）、`questions`、`attempts`、`wrong_answers`、`ai_tasks`、`document_assets`、`flashcards`（Stage 2.0：type/source_kind/source_id/front/back/note，`UNIQUE(source_kind, source_id)` 去重）、`item_tags`（Stage 3.0：item_type/item_id/tag，无外键）、`node_resources`（Stage 4.1：node_id/title/url/kind，节点外部资源）、`documents/knowledge_points/questions/flashcards` 于 Stage 3.0 增加 `deleted_at`（NULL 为未删）、`review_state`（Stage 2.1：item_type/item_id + ease/interval_days/reps/lapses/due_at/last_reviewed_at；Stage 2.3 增加 `last_grade_key`）、`review_logs`（Stage 2.11：逐次评分流水，含评分前后状态与 `was_new`）。`attempts` 于 Stage 2.3 增加 `idempotency_key`，并建 `(question_id, idempotency_key)` 唯一部分索引。
 - 复习调度：手写 SM-2 于 `src/lib/review/sm2.ts`；每日队列与统计在 `src/lib/review/repository.ts`；每日上限存 `settings.review_due_limit` / `review_new_limit`（默认各 50）。
 - 复习会话：逐卡推送、全局掌握度排序与断点续接在 `src/lib/review/session.ts` + `use-review-session.ts`（无顺序选择控件；恢复时以服务端 `reviewedKeys` 与配额内 `remainingKeys` 剔除已评分、失效或超出配额的项），会话快照与当日忘记计数存 localStorage（键含日期，跨日失效）；只读浏览区在 `src/app/review/review-browse.tsx`（四态：到期/已复习/明天到期/新卡；按题干/来源筛选，每组默认展示 20 项并可加载更多）。
 - 文档刷题会话化（Stage 2.11）：`PracticeRunner` 增加 `autoStart` / `defaultOrder` 等参数，文档刷题以 `learnbase:practice:document:<id>` 为会话键，进入即开始、快照记录 `answeredIds`，刷新或退出后跳过已作答题；错题重练沿用同一会话机制并保留顺序选择。
@@ -94,7 +95,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - Key 与用户文档内容只允许发往用户在 `/settings` 配置的 Base URL；不接任何遥测；服务端日志不记录请求体。
 - 用户文档出站通道仅限三条：① 用户配置的模型服务商；② MinerU 云端解析（须用户在设置页显式开启并填写 Token，上传前 UI 明确提示文件将上传至 MinerU）；③ 联网检索 API（Stage 4.1，设置页默认关、Key 掩码；**仅允许发送科目名/章节标题等派生文本，禁止发送资料原文**）。所有 Key 同等保密：掩码返回、回显前 redact、不入日志。
 - 所有写路由必须经 `src/lib/http/guard.ts` 同源校验，不得绕过或削弱；错误响应沿用 `{ ok: false, error }` + `no-store`。
-- 连通性/测试请求固定发送合成文本 `ping`；知识点抽取、知识闪卡生成、记忆闪卡 AI 代写、认知标签建议（Stage 3.1 起）、学习地图建图（Stage 4.0 起）是仅有的可发送用户文档/输入内容的通道，且必须由用户在页面上显式触发。标签建议只发送标题/题干与 200 字摘要，需在弹层预览确认后才写库；建图只发送目录/章节标题与最多 6000 字原文摘录。错题闪卡本地拼装，不调用 AI。
+- 连通性/测试请求固定发送合成文本 `ping`；知识点抽取、知识闪卡生成、记忆闪卡 AI 代写、认知标签建议（Stage 3.1 起）、学习地图建图（Stage 4.0 起）是仅有的可发送用户文档/输入内容的通道，且必须由用户在页面上显式触发。标签建议只发送标题/题干与 200 字摘要，需在弹层预览确认后才写库；建图只发送目录/章节标题与最多 6000 字原文摘录。联网检索（Stage 4.1）只发送科目名/章节标题等派生文本，禁止发送资料原文；检索失败必须降级而不阻塞建图。错题闪卡本地拼装，不调用 AI。
 - `.gitignore` 覆盖 `.env*`（`!.env.example`）与 `data/`；任何验收里 `git status` 不得出现这两者下的文件。
 - 示例/种子数据一律为合成内容并注释声明。
 - 已知遗留（不主动修）：出站 DNS 校验 TOCTOU（单机场景接受）；Key 明文存储；限流为进程内内存；私网段放行以兼容本地模型服务。

@@ -8,7 +8,9 @@ import { readReviewLimits } from '@/lib/review/settings';
 import { MineruSettingsForm } from '@/components/mineru-settings-form';
 import { BackupRestoreForm } from '@/components/backup-restore-form';
 import { ReviewSettingsForm } from '@/components/review-settings-form';
+import { SearchSettingsForm } from '@/components/search-settings-form';
 import { SettingsForm } from '@/components/settings-form';
+import { getPublicSearchSettings } from '@/lib/search/settings';
 
 export const dynamic = 'force-dynamic';
 
@@ -19,6 +21,7 @@ export const metadata: Metadata = {
 export default function SettingsPage() {
   const initial = getPublicAISettings();
   const mineru = getPublicMineruSettings();
+  const search = getPublicSearchSettings();
   const reviewLimits = readReviewLimits();
   const snapshotCount = listPreRestoreSnapshots().length;
 
@@ -44,6 +47,8 @@ export default function SettingsPage() {
       </div>
 
       <MineruSettingsForm initial={mineru} />
+
+      <SearchSettingsForm initial={search} />
 
       <ReviewSettingsForm initialDueLimit={reviewLimits.due} initialNewLimit={reviewLimits.new} />
 

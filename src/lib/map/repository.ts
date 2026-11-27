@@ -5,6 +5,14 @@ export type DifficultySource = 'catalog' | 'search' | 'model';
 
 export type OutOfScopeTopic = { title: string; reason: string };
 
+export type NodeResource = {
+  id: number;
+  title: string;
+  url: string;
+  kind: string;
+  createdAt: string;
+};
+
 export type MapNodeRecord = {
   id: number;
   parentId: number | null;
@@ -16,6 +24,7 @@ export type MapNodeRecord = {
   documentId: number | null;
   location: string | null;
   doneByUser: boolean;
+  resources: NodeResource[];
 };
 
 export type LearningMap = {
@@ -131,6 +140,23 @@ export function getLearningMap(mapId: number): LearningMap | null {
     )
     .all(mapId) as NodeRow[];
 
+  const resourceRows = db
+    .prepare(
+      `SELECT r.id, r.node_id AS nodeId, r.title, r.url, r.kind, r.created_at AS createdAt
+         FROM node_resources r
+         JOIN map_nodes n ON n.id = r.node_id
+        WHERE n.map_id = ?
+        ORDER BY r.id ASC`,
+    )
+    .all(mapId) as Array<{ nodeId: number } & NodeResource>;
+
+  const resourcesByNode = new Map<number, NodeResource[]>();
+  for (const row of resourceRows) {
+    const list = resourcesByNode.get(row.nodeId) ?? [];
+    list.push({ id: row.id, title: row.title, url: row.url, kind: row.kind, createdAt: row.createdAt });
+    resourcesByNode.set(row.nodeId, list);
+  }
+
   return {
     id: map.id,
     documentId: map.documentId,
@@ -151,13 +177,96 @@ export function getLearningMap(mapId: number): LearningMap | null {
       documentId: row.documentId,
       location: row.location,
       doneByUser: Boolean(row.doneByUser),
+      resources: resourcesByNode.get(row.id) ?? [],
     })),
   };
+}
+
+export type LocationOption = { location: string; preview: string };
+
+/** 文档下可用于绑定节点的原文位置（location + 摘要）。 */
+export function listDocumentLocations(documentId: number): LocationOption[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT location, content FROM raw_passages
+        WHERE document_id = ?
+        ORDER BY ordinal ASC`,
+    )
+    .all(documentId) as Array<{ location: string; content: string }>;
+
+  return rows.map((row) => ({
+    location: row.location,
+    preview: row.content.replace(/\s+/g, ' ').trim().slice(0, 60),
+  }));
+}
+
+/** 绑定/清除节点的原文位置；location 为空时同时清空 documentId。 */
+export function setNodeLocation(
+  nodeId: number,
+  documentId: number | null,
+  location: string | null,
+): boolean {
+  const info = getDb()
+    .prepare(
+      'UPDATE map_nodes SET document_id = ?, location = ? WHERE id = ? AND deleted_at IS NULL',
+    )
+    .run(location ? documentId : null, location || null, nodeId);
+  return info.changes > 0;
+}
+
+/** 批量写入外部资源（同一节点同一 URL 去重），返回新增数量。 */
+export function addNodeResources(
+  nodeId: number,
+  resources: Array<{ title: string; url: string; kind: string }>,
+): number {
+  if (resources.length === 0) return 0;
+  const db = getDb();
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO node_resources (node_id, title, url, kind, created_at)
+     VALUES (?, ?, ?, ?, ?)`,
+  );
+  const now = new Date().toISOString();
+  let added = 0;
+  const run = db.transaction(() => {
+    for (const resource of resources) {
+      const info = insert.run(nodeId, resource.title, resource.url, resource.kind, now);
+      added += info.changes;
+    }
+  });
+  run();
+  return added;
+}
+
+/** 删除某地图下的单条外部资源。 */
+export function deleteNodeResource(mapId: number, resourceId: number): boolean {
+  const info = getDb()
+    .prepare(
+      `DELETE FROM node_resources
+        WHERE id = ?
+          AND node_id IN (SELECT id FROM map_nodes WHERE map_id = ?)`,
+    )
+    .run(resourceId, mapId);
+  return info.changes > 0;
+}
+
+/** 节点下是否存在指定原文位置（用于校验手工绑定）。 */
+export function documentHasLocation(documentId: number, location: string): boolean {
+  const row = getDb()
+    .prepare('SELECT 1 AS ok FROM raw_passages WHERE document_id = ? AND location = ? LIMIT 1')
+    .get(documentId, location);
+  return Boolean(row);
 }
 
 export function mapExists(mapId: number): boolean {
   const row = getDb().prepare('SELECT id FROM maps WHERE id = ?').get(mapId);
   return Boolean(row);
+}
+
+export function getMapDocumentId(mapId: number): number | null {
+  const row = getDb()
+    .prepare('SELECT document_id AS documentId FROM maps WHERE id = ?')
+    .get(mapId) as { documentId: number } | undefined;
+  return row?.documentId ?? null;
 }
 
 /** 覆盖式写入一份新生成的路线（旧节点与其绑定一并清除）。 */

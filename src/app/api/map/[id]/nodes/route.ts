@@ -2,11 +2,14 @@ import { NextResponse } from 'next/server';
 import { assertSameOrigin } from '@/lib/http/guard';
 import {
   createNode,
+  documentHasLocation,
+  getMapDocumentId,
   getNodeMapId,
   mapExists,
   renameNode,
   reorderNodes,
   setNodeDone,
+  setNodeLocation,
   softDeleteNode,
   type MapLevel,
 } from '@/lib/map/repository';
@@ -95,6 +98,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         nodeId?: unknown;
         title?: unknown;
         doneByUser?: unknown;
+        location?: unknown;
         parentId?: unknown;
         orderedIds?: unknown;
       }
@@ -145,6 +149,26 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
     if (!setNodeDone(nodeId, body.doneByUser)) {
       return NextResponse.json({ ok: false, error: '节点不存在。' }, { status: 404, headers: NO_STORE });
+    }
+  }
+
+  // 手工绑定原文位置：只允许该地图所属文档下的 location；传空字符串表示清除绑定。
+  if (body?.location !== undefined) {
+    if (body.location !== null && typeof body.location !== 'string') {
+      return NextResponse.json({ ok: false, error: 'location 必须是字符串或 null。' }, { status: 400, headers: NO_STORE });
+    }
+    const location = typeof body.location === 'string' ? body.location.trim() : '';
+    if (location) {
+      const documentId = getMapDocumentId(mapId);
+      if (documentId === null || !documentHasLocation(documentId, location)) {
+        return NextResponse.json(
+          { ok: false, error: '该原文位置不属于当前地图的资料。' },
+          { status: 400, headers: NO_STORE },
+        );
+      }
+      setNodeLocation(nodeId, documentId, location);
+    } else {
+      setNodeLocation(nodeId, null, null);
     }
   }
 

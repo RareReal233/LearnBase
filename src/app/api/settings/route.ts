@@ -13,6 +13,11 @@ import {
   readReviewLimits,
   saveReviewLimits,
 } from '@/lib/review/settings';
+import {
+  getPublicSearchSettings,
+  readSearchSettings,
+  saveSearchSettings,
+} from '@/lib/search/settings';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,6 +43,7 @@ export async function GET(request: Request) {
       ok: true,
       settings: getPublicAISettings(),
       mineru: getPublicMineruSettings(),
+      search: getPublicSearchSettings(),
       review: toReviewPayload(),
     },
     { headers: NO_STORE },
@@ -60,10 +66,11 @@ export async function PUT(request: Request) {
   const body = raw as Record<string, unknown>;
   const hasAI = AI_FIELDS.some((field) => field in body);
   const hasMineru = 'mineruEnabled' in body || 'mineruToken' in body;
+  const hasSearch = 'searchEnabled' in body || 'searchApiKey' in body;
   const hasReview =
     'reviewDueLimit' in body || 'reviewNewLimit' in body || 'reviewDailyLimit' in body;
 
-  if (!hasAI && !hasMineru && !hasReview) {
+  if (!hasAI && !hasMineru && !hasSearch && !hasReview) {
     return NextResponse.json({ ok: false, error: '没有需要保存的配置。' }, { status: 400, headers: NO_STORE });
   }
 
@@ -101,6 +108,22 @@ export async function PUT(request: Request) {
     }
 
     saveMineruSettings({ enabled, token });
+  }
+
+  if (hasSearch) {
+    const current = readSearchSettings();
+    const enabled = typeof body.searchEnabled === 'boolean' ? body.searchEnabled : current.enabled;
+    const inputKey = typeof body.searchApiKey === 'string' ? body.searchApiKey.trim() : '';
+    const apiKey = inputKey || current.apiKey;
+
+    if (enabled && !apiKey) {
+      return NextResponse.json(
+        { ok: false, error: '开启联网检索需要填写搜索 API Key。' },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+
+    saveSearchSettings({ enabled, apiKey });
   }
 
   if (hasReview) {
@@ -144,6 +167,7 @@ export async function PUT(request: Request) {
       ok: true,
       settings: getPublicAISettings(),
       mineru: getPublicMineruSettings(),
+      search: getPublicSearchSettings(),
       review: toReviewPayload(),
     },
     { headers: NO_STORE },

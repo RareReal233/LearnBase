@@ -234,6 +234,22 @@ CREATE TABLE IF NOT EXISTS map_node_bindings (
 
 CREATE INDEX IF NOT EXISTS idx_map_node_bindings_node
   ON map_node_bindings (node_id);
+
+-- 地图节点的外部资源（网课/资料），由联网检索产生。
+CREATE TABLE IF NOT EXISTS node_resources (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  node_id    INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE,
+  title      TEXT    NOT NULL,
+  url        TEXT    NOT NULL,
+  kind       TEXT    NOT NULL,
+  created_at TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_node_resources_node
+  ON node_resources (node_id);
+
+CREATE UNIQUE INDEX IF NOT EXISTS idx_node_resources_unique
+  ON node_resources (node_id, url);
 `;
 
 type SqliteDb = Database.Database;

@@ -6,6 +6,7 @@ import { createRateLimiter } from '@/lib/http/rate-limit';
 import { attachNodeLocations, detectSubject, MapPlanError, planMap } from '@/lib/map/ai';
 import { detectCatalog } from '@/lib/map/catalog';
 import { saveGeneratedMap, type GeneratedNode } from '@/lib/map/repository';
+import { isSearchConfigured, searchWeb, SearchError } from '@/lib/search/client';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -19,6 +20,47 @@ const generateLimiter = createRateLimiter({ windowMs: 60_000, max: 10 });
 
 function countNodes(nodes: GeneratedNode[]): number {
   return nodes.reduce((sum, node) => sum + 1 + countNodes(node.children), 0);
+}
+
+/**
+ * 可选联网检索：query 只包含「学科 + 章节标题」等派生文本，绝不包含资料原文。
+ * 失败时返回降级提示，不阻塞建图。
+ */
+async function collectSearchContext(
+  subject: string,
+  hasCatalog: boolean,
+  chapters: string[],
+): Promise<{ context: string; notice: string | null }> {
+  if (!isSearchConfigured()) {
+    return { context: '', notice: '联网检索未开启或未配置 API Key，已仅使用模型知识规划。' };
+  }
+
+  const queries =
+    hasCatalog && chapters.length > 0
+      ? chapters.slice(0, 5).map((chapter) => `${subject} ${chapter}`)
+      : [subject];
+
+  const lines: string[] = [];
+  for (const query of queries) {
+    try {
+      const results = await searchWeb(query, { maxResults: 3 });
+      for (const result of results) {
+        lines.push(`- ${result.title}：${result.snippet}`);
+      }
+    } catch (error) {
+      const message = error instanceof SearchError ? error.message : '未知错误';
+      return {
+        context: lines.join('\n').slice(0, 3000),
+        notice: `联网检索失败（${message}），已仅使用模型知识规划。`,
+      };
+    }
+  }
+
+  const context = lines.join('\n').slice(0, 3000);
+  return {
+    context,
+    notice: context ? null : '联网检索未返回结果，已仅使用模型知识规划。',
+  };
 }
 
 /**
@@ -41,7 +83,13 @@ export async function POST(request: Request) {
   }
 
   const body = (await request.json().catch(() => null)) as
-    | { action?: unknown; documentId?: unknown; subject?: unknown; edition?: unknown }
+    | {
+        action?: unknown;
+        documentId?: unknown;
+        subject?: unknown;
+        edition?: unknown;
+        useSearch?: unknown;
+      }
     | null;
 
   const action = body?.action;
@@ -119,6 +167,11 @@ export async function POST(request: Request) {
   }
   const edition = editionRaw || null;
 
+  const useSearch = body?.useSearch === true;
+  const search = useSearch
+    ? await collectSearchContext(subject, catalog.hasCatalog, catalog.chapters)
+    : { context: '', notice: null };
+
   try {
     const plan = await planMap({
       filename: source.filename,
@@ -127,6 +180,7 @@ export async function POST(request: Request) {
       hasCatalog: catalog.hasCatalog,
       chapters: catalog.chapters,
       passages: source.passages,
+      searchContext: search.context || undefined,
     });
 
     attachNodeLocations(plan.nodes, source.passages, documentId);
@@ -147,6 +201,8 @@ export async function POST(request: Request) {
         hasCatalog: catalog.hasCatalog,
         nodeCount: countNodes(plan.nodes),
         outOfScope: plan.outOfScope,
+        searchUsed: Boolean(search.context),
+        searchNotice: search.notice,
       },
       { headers: NO_STORE },
     );

@@ -48,6 +48,7 @@ function buildPlanPrompt(input: {
   hasCatalog: boolean;
   chapters: string[];
   excerpt: string;
+  searchContext?: string;
 }): string {
   const lines = [
     '你是学习路线规划助手，负责把一份学习资料拆成「章 → 节 → 小节」三段式学习路线。',
@@ -63,6 +64,13 @@ function buildPlanPrompt(input: {
   } else {
     lines.push(
       '资料未识别出目录。请严格按原文内容推断章节范围：原文没有涉及的章不得出现（例如原文只有第 1 章，就不得输出第 2 章及以后）。',
+    );
+  }
+
+  if (input.searchContext) {
+    lines.push(
+      '以下是联网检索到的网课/资料标题与摘要（仅用于判断章节难度与学习顺序，不得据此新增资料范围之外的章）：',
+      input.searchContext,
     );
   }
 
@@ -253,6 +261,7 @@ export async function planMap(input: {
   hasCatalog: boolean;
   chapters: string[];
   passages: CatalogPassageText[];
+  searchContext?: string;
 }): Promise<PlanResult> {
   const config = loadAIConfig();
   const prompt = buildPlanPrompt({
@@ -262,6 +271,7 @@ export async function planMap(input: {
     hasCatalog: input.hasCatalog,
     chapters: input.chapters,
     excerpt: buildExcerpt(input.passages),
+    searchContext: input.searchContext,
   });
 
   const result = await requestCompletion(config, prompt, {

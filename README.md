@@ -130,6 +130,7 @@ npm run dev
 - Key 存储位置：本机 `data/learnbase.db` 的 `settings` 表，使用 **AES-256-GCM** 加密后写入；加密密钥在 `data/.secret-key`（同为 gitignore）。旧版明文 Key 会在首次读取时自动迁移为密文。`.env` 作为无 DB 配置时的回退（明文，由你自行管理）。
 - 接口与页面只返回掩码（如 `sk-***abcd`），任何错误信息与日志都不包含完整 Key。
 - 设置页「复习计划」可配置到期卡与新卡每日上限（`settings.review_due_limit` / `review_new_limit`，默认各 50，范围 1–500；旧 `review_daily_limit` 仅作回退）。
+- 设置页「联网检索」保存 Tavily 搜索 Key（`settings.search_enabled` / `search_api_key`，默认关闭，Key 加密且只返回掩码）；检索 query 只包含科目名与章节标题等派生文本，不发送资料原文。
 - API 路由校验同源来源，拒绝跨站与 DNS rebinding 请求：Host 仅限 `localhost` / `127.0.0.1` / `[::1]`，且 `Origin` 与 Host 不一致时返回 403。
 - 出站地址拦截：拒绝云元数据与链路本地地址（如 `169.254.169.254`、`fe80::/10`、`fd00:ec2::254`），并对域名做 DNS 解析后复核，防止 SSRF；回环与私网地址保留放行，供 Ollama / 局域网模型服务使用。
 - 「测试连接」接口有进程内限流（10 次/分钟），超限返回 429；重启服务后计数清零。
@@ -270,8 +271,11 @@ npm run ai:smoke
 - **横版地图**：章为横向阶段列，节/小节在列内纵向展开；每个节点显示难度 1–5 徽标（本轮来源统一为模型）。
 - **手工自治**：节点支持新增（任意合法层级）、重命名、删除（软删进回收站 `map_node`）、同父级 HTML5 拖拽排序（`ordinal` 落库）；勾选 `done_by_user` 表示已完成。
 - **下一步学什么**：按深度优先找第一个未勾选完成的节点并提示，不强制学习顺序。
-- 接口：`POST /api/map/generate`（detect / plan，同源校验 + 限流 10 次/分钟）、`POST/PATCH/DELETE /api/map/[id]/nodes`（新建、重命名/完成/重排、软删）。
-- 节点会尝试用章节标题匹配原文 passage，匹配到则写入 `document_id` / `location`，对不上留空（下一轮完善）。
+- **联网检索（默认关）**：设置页「联网检索」保存 Tavily Key（加密、只返回掩码）。规划向导第二步可勾选「网上检索」，按科目/章节标题搜索，只取标题与摘要拼入规划提示词；未开启或未配置 Key 时勾选框置灰并说明原因。检索失败会自动降级为仅使用模型知识并在页面提示，不阻塞建图。
+- **外部资源**：地图页可选择层级（章/节/小节，默认章）点击「外部资源」，按章分批检索网课/资料；结果（标题、URL、来源）保存在 `node_resources`，节点显示「资源 N」徽标，弹层可查看链接并删除单条；检索失败不产生记录也不影响地图。
+- **节点跳转原文**：节点已绑定 `document_id/location` 时标题可点击跳转 `/documents/[id]?focus=...`；未绑定的节点在「编辑」弹层中可选择当前资料下任一 location 完成绑定。
+- 接口：`POST /api/map/generate`（detect / plan，同源校验 + 限流 10 次/分钟）、`POST/PATCH/DELETE /api/map/[id]/nodes`（新建、重命名/完成/重排/绑定位置、软删）、`POST/DELETE /api/map/[id]/resources`（外部资源检索与删除）。
+- 节点会尝试用章节标题匹配原文 passage，匹配到则写入 `document_id` / `location`，对不上留空（可在编辑弹层手工绑定）。
 
 ## 目录结构
 
@@ -320,6 +324,7 @@ document_assets(id, document_id, slide, name, file_path, bbox, created_at)
 maps(id, document_id UNIQUE, subject, edition, has_catalog, out_of_scope, created_at, updated_at)
 map_nodes(id, map_id, parent_id, level, ordinal, title, difficulty, difficulty_source, document_id, location, done_by_user, deleted_at, created_at)
 map_node_bindings(id, node_id, item_type, item_id) -- UNIQUE(node_id, item_type, item_id)，Stage 4.2 使用
+node_resources(id, node_id, title, url, kind, created_at) -- 外部资源（kind 存来源域名），UNIQUE(node_id,url)
 ```
 
 ## 其他命令

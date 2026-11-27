@@ -1,8 +1,16 @@
 'use client';
 
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState, type DragEvent } from 'react';
-import type { LearningMap, MapLevel, MapNodeRecord, MapSummary } from '@/lib/map/repository';
+import type {
+  LearningMap,
+  LocationOption,
+  MapLevel,
+  MapNodeRecord,
+  MapSummary,
+} from '@/lib/map/repository';
+import { locationToFocusToken } from '@/lib/source-location';
 
 type DocumentOption = { id: number; filename: string };
 
@@ -10,6 +18,8 @@ type Props = {
   maps: MapSummary[];
   map: LearningMap | null;
   documents: DocumentOption[];
+  searchAvailable: boolean;
+  locations: LocationOption[];
 };
 
 type WizardStep = 'choose' | 'subject';
@@ -49,16 +59,25 @@ function findNextNode(nodes: MapNodeRecord[]): MapNodeRecord | null {
   return visit(childrenOf(null));
 }
 
+function nodeTitleHref(node: MapNodeRecord): string | null {
+  if (!node.documentId || !node.location) return null;
+  const token = locationToFocusToken(node.location);
+  return token
+    ? `/documents/${node.documentId}?focus=${encodeURIComponent(token)}`
+    : `/documents/${node.documentId}`;
+}
+
 function difficultyClass(value: number): string {
   if (value <= 2) return 'border-success-line bg-success-surface text-success';
   if (value === 3) return 'border-warning-line bg-warning-surface text-warning';
   return 'border-danger-line bg-danger-surface text-danger';
 }
 
-export function MapWorkspace({ maps, map, documents }: Props) {
+export function MapWorkspace({ maps, map, documents, searchAvailable, locations }: Props) {
   const router = useRouter();
 
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -71,6 +90,18 @@ export function MapWorkspace({ maps, map, documents }: Props) {
   const [wizardNotice, setWizardNotice] = useState<string | null>(null);
   const [wizardBusy, setWizardBusy] = useState(false);
   const [wizardError, setWizardError] = useState<string | null>(null);
+  const [useSearch, setUseSearch] = useState(false);
+
+  const [resourceLevel, setResourceLevel] = useState<MapLevel>('chapter');
+  const [resourceBusy, setResourceBusy] = useState(false);
+  const [resourceNotice, setResourceNotice] = useState<string | null>(null);
+  const [resourceTarget, setResourceTarget] = useState<MapNodeRecord | null>(null);
+
+  const [editTarget, setEditTarget] = useState<MapNodeRecord | null>(null);
+  const [editTitle, setEditTitle] = useState('');
+  const [editLocation, setEditLocation] = useState('');
+  const [editBusy, setEditBusy] = useState(false);
+  const [editError, setEditError] = useState<string | null>(null);
 
   const [addTarget, setAddTarget] = useState<AddTarget | null>(null);
   const [addTitle, setAddTitle] = useState('');
@@ -96,6 +127,7 @@ export function MapWorkspace({ maps, map, documents }: Props) {
     setWizardChapters([]);
     setWizardNotice(null);
     setWizardError(null);
+    setUseSearch(false);
   }
 
   async function startDetect() {
@@ -169,10 +201,17 @@ export function MapWorkspace({ maps, map, documents }: Props) {
           documentId,
           subject,
           edition: wizardEdition.trim(),
+          useSearch,
         }),
       });
       const data = (await response.json().catch(() => null)) as
-        | { ok?: boolean; mapId?: number; nodeCount?: number; error?: string }
+        | {
+            ok?: boolean;
+            mapId?: number;
+            nodeCount?: number;
+            searchNotice?: string | null;
+            error?: string;
+          }
         | null;
 
       if (!response.ok || !data?.ok || !data.mapId) {
@@ -181,6 +220,7 @@ export function MapWorkspace({ maps, map, documents }: Props) {
       }
 
       setWizardOpen(false);
+      setNotice(data.searchNotice ?? null);
       router.push(`/map?map=${data.mapId}`);
       router.refresh();
     } catch {
@@ -250,11 +290,125 @@ export function MapWorkspace({ maps, map, documents }: Props) {
     }
   }
 
-  async function rename(node: MapNodeRecord) {
-    const title = window.prompt('重命名节点', node.title);
-    if (title === null) return;
-    if (!title.trim()) return;
-    await callNodes('PATCH', { nodeId: node.id, title });
+  function openEdit(node: MapNodeRecord) {
+    setEditTarget(node);
+    setEditTitle(node.title);
+    setEditLocation(node.location ?? '');
+    setEditError(null);
+  }
+
+  async function saveEdit() {
+    if (!editTarget) return;
+    const title = editTitle.trim();
+    if (!title) {
+      setEditError('节点名称不能为空。');
+      return;
+    }
+
+    setEditBusy(true);
+    setEditError(null);
+    try {
+      const response = await callNodes('PATCH', {
+        nodeId: editTarget.id,
+        title,
+        location: editLocation,
+      });
+      if (response) setEditTarget(null);
+    } finally {
+      setEditBusy(false);
+    }
+  }
+
+  /** 按层级分批（默认章级）搜索外部资源；失败只提示，不影响地图。 */
+  async function searchResources() {
+    if (!map) return;
+    if (!searchAvailable) {
+      setResourceNotice('联网检索未开启或未配置 API Key，请先到设置页配置。');
+      return;
+    }
+
+    const targets = nodes.filter((node) => node.level === resourceLevel);
+    if (targets.length === 0) {
+      setResourceNotice('当前层级没有可检索的节点。');
+      return;
+    }
+
+    setResourceBusy(true);
+    setResourceNotice(null);
+    setError(null);
+
+    const groups = new Map<string, number[]>();
+    for (const node of targets) {
+      const key = resourceLevel === 'chapter' ? 'root' : String(node.parentId);
+      const list = groups.get(key) ?? [];
+      list.push(node.id);
+      groups.set(key, list);
+    }
+
+    let added = 0;
+    let failed = 0;
+    let failure: string | null = null;
+
+    try {
+      for (const ids of groups.values()) {
+        for (let index = 0; index < ids.length; index += 20) {
+          const slice = ids.slice(index, index + 20);
+          const response = await fetch(`/api/map/${map.id}/resources`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ level: resourceLevel, nodeIds: slice }),
+          });
+          const data = (await response.json().catch(() => null)) as
+            | { ok?: boolean; added?: number; failed?: number; error?: string }
+            | null;
+          if (!response.ok || !data?.ok) {
+            failure = data?.error ?? `检索失败（HTTP ${response.status}）。`;
+            break;
+          }
+          added += data.added ?? 0;
+          failed += data.failed ?? 0;
+        }
+        if (failure) break;
+      }
+    } catch {
+      failure = '请求失败，请确认本地服务仍在运行。';
+    } finally {
+      setResourceBusy(false);
+    }
+
+    if (failure) {
+      setResourceNotice(failure);
+      return;
+    }
+
+    setResourceNotice(`已新增 ${added} 条外部资源${failed ? `，${failed} 个节点检索失败` : ''}。`);
+    router.refresh();
+  }
+
+  async function removeResource(resourceId: number) {
+    if (!map) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/map/${map.id}/resources`, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ resourceId }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; error?: string }
+        | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `删除失败（HTTP ${response.status}）。`);
+        return;
+      }
+      setResourceTarget(null);
+      router.refresh();
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBusy(false);
+    }
   }
 
   async function remove(node: MapNodeRecord) {
@@ -324,13 +478,25 @@ export function MapWorkspace({ maps, map, documents }: Props) {
                 <span className="cursor-grab text-subtle" title="拖动调整顺序">
                   ⋮⋮
                 </span>
-                <span
-                  className={`min-w-0 flex-1 text-body text-ink ${
-                    child.doneByUser ? 'line-through' : ''
-                  }`}
-                >
-                  {child.title}
-                </span>
+                {nodeTitleHref(child) ? (
+                  <Link
+                    href={nodeTitleHref(child)!}
+                    className={`min-w-0 flex-1 text-body text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink ${
+                      child.doneByUser ? 'line-through' : ''
+                    }`}
+                    title="跳转到原文位置"
+                  >
+                    {child.title}
+                  </Link>
+                ) : (
+                  <span
+                    className={`min-w-0 flex-1 text-body text-ink ${
+                      child.doneByUser ? 'line-through' : ''
+                    }`}
+                  >
+                    {child.title}
+                  </span>
+                )}
                 <span
                   className={`inline-flex h-6 items-center rounded-full border px-2 text-meta ${difficultyClass(
                     child.difficulty,
@@ -343,10 +509,10 @@ export function MapWorkspace({ maps, map, documents }: Props) {
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void rename(child)}
+                    onClick={() => openEdit(child)}
                     className="rounded-control border border-line-strong px-2 py-0.5 text-meta text-muted hover:bg-surface hover:text-ink"
                   >
-                    改名
+                    编辑
                   </button>
                   <button
                     type="button"
@@ -356,6 +522,15 @@ export function MapWorkspace({ maps, map, documents }: Props) {
                   >
                     删除
                   </button>
+                  {child.resources.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setResourceTarget(child)}
+                      className="rounded-control border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent"
+                    >
+                      资源 {child.resources.length}
+                    </button>
+                  ) : null}
                 </div>
               </div>
 
@@ -378,13 +553,25 @@ export function MapWorkspace({ maps, map, documents }: Props) {
                       <span className="cursor-grab text-subtle" title="拖动调整顺序">
                         ⋮⋮
                       </span>
-                      <span
-                        className={`min-w-0 flex-1 text-body text-ink ${
-                          sub.doneByUser ? 'line-through' : ''
-                        }`}
-                      >
-                        {sub.title}
-                      </span>
+                      {nodeTitleHref(sub) ? (
+                        <Link
+                          href={nodeTitleHref(sub)!}
+                          className={`min-w-0 flex-1 text-body text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink ${
+                            sub.doneByUser ? 'line-through' : ''
+                          }`}
+                          title="跳转到原文位置"
+                        >
+                          {sub.title}
+                        </Link>
+                      ) : (
+                        <span
+                          className={`min-w-0 flex-1 text-body text-ink ${
+                            sub.doneByUser ? 'line-through' : ''
+                          }`}
+                        >
+                          {sub.title}
+                        </span>
+                      )}
                       <span
                         className={`inline-flex h-5 items-center rounded-full border px-2 text-meta ${difficultyClass(
                           sub.difficulty,
@@ -395,10 +582,10 @@ export function MapWorkspace({ maps, map, documents }: Props) {
                       <button
                         type="button"
                         disabled={busy}
-                        onClick={() => void rename(sub)}
+                        onClick={() => openEdit(sub)}
                         className="rounded-control border border-line-strong px-2 py-0.5 text-meta text-muted hover:bg-canvas hover:text-ink"
                       >
-                        改名
+                        编辑
                       </button>
                       <button
                         type="button"
@@ -408,6 +595,15 @@ export function MapWorkspace({ maps, map, documents }: Props) {
                       >
                         删除
                       </button>
+                      {sub.resources.length > 0 ? (
+                        <button
+                          type="button"
+                          onClick={() => setResourceTarget(sub)}
+                          className="rounded-control border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent"
+                        >
+                          资源 {sub.resources.length}
+                        </button>
+                      ) : null}
                     </li>
                   ))}
                 </ul>
@@ -473,7 +669,48 @@ export function MapWorkspace({ maps, map, documents }: Props) {
             {error}
           </p>
         ) : null}
+        {notice ? (
+          <p className="rounded-control border border-warning-line bg-warning-surface px-3 py-2 text-body text-warning">
+            {notice}
+          </p>
+        ) : null}
       </div>
+
+      {map ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-control border border-line bg-surface px-3 py-2">
+          <label htmlFor="resource-level" className="text-meta app-subtle">
+            外部资源层级
+          </label>
+          <select
+            id="resource-level"
+            value={resourceLevel}
+            onChange={(event) => setResourceLevel(event.target.value as MapLevel)}
+            className="h-8 rounded-control border border-line-strong bg-surface px-2 text-meta text-ink"
+          >
+            <option value="chapter">章</option>
+            <option value="section">节</option>
+            <option value="subsection">小节</option>
+          </select>
+          <button
+            type="button"
+            disabled={resourceBusy || !searchAvailable}
+            title={searchAvailable ? '按所选层级搜索网课/资料' : '联网检索未开启或未配置 API Key'}
+            onClick={() => void searchResources()}
+            className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {resourceBusy ? '检索中…' : '外部资源'}
+          </button>
+          {!searchAvailable ? (
+            <span className="text-meta app-subtle">
+              联网检索未开启或未配置 Key，
+              <Link href="/settings" className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">
+                去设置
+              </Link>
+            </span>
+          ) : null}
+          {resourceNotice ? <span className="text-meta app-muted">{resourceNotice}</span> : null}
+        </div>
+      ) : null}
 
       {!map ? (
         <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
@@ -530,13 +767,25 @@ export function MapWorkspace({ maps, map, documents }: Props) {
                   <span className="cursor-grab text-subtle" title="拖动调整顺序">
                     ⋮⋮
                   </span>
-                  <h3
-                    className={`min-w-0 flex-1 text-body font-semibold text-ink ${
-                      chapter.doneByUser ? 'line-through' : ''
-                    }`}
-                  >
-                    {chapter.title}
-                  </h3>
+                  {nodeTitleHref(chapter) ? (
+                    <Link
+                      href={nodeTitleHref(chapter)!}
+                      className={`min-w-0 flex-1 text-body font-semibold text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink ${
+                        chapter.doneByUser ? 'line-through' : ''
+                      }`}
+                      title="跳转到原文位置"
+                    >
+                      {chapter.title}
+                    </Link>
+                  ) : (
+                    <h3
+                      className={`min-w-0 flex-1 text-body font-semibold text-ink ${
+                        chapter.doneByUser ? 'line-through' : ''
+                      }`}
+                    >
+                      {chapter.title}
+                    </h3>
+                  )}
                   <span
                     className={`inline-flex h-6 items-center rounded-full border px-2 text-meta ${difficultyClass(
                       chapter.difficulty,
@@ -547,14 +796,14 @@ export function MapWorkspace({ maps, map, documents }: Props) {
                   </span>
                 </div>
 
-                <div className="mt-1 flex items-center gap-1">
+                <div className="mt-1 flex flex-wrap items-center gap-1">
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void rename(chapter)}
+                    onClick={() => openEdit(chapter)}
                     className="rounded-control border border-line-strong px-2 py-0.5 text-meta text-muted hover:bg-canvas hover:text-ink"
                   >
-                    改名
+                    编辑
                   </button>
                   <button
                     type="button"
@@ -564,6 +813,15 @@ export function MapWorkspace({ maps, map, documents }: Props) {
                   >
                     删除
                   </button>
+                  {chapter.resources.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setResourceTarget(chapter)}
+                      className="rounded-control border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent"
+                    >
+                      资源 {chapter.resources.length}
+                    </button>
+                  ) : null}
                 </div>
 
                 {renderChildren(chapter, 'section')}
@@ -696,6 +954,24 @@ export function MapWorkspace({ maps, map, documents }: Props) {
                     className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
                   />
                 </div>
+                <label className="flex items-start gap-2 rounded-control border border-line bg-canvas px-3 py-2 text-body text-ink">
+                  <input
+                    type="checkbox"
+                    checked={useSearch}
+                    disabled={!searchAvailable}
+                    onChange={(event) => setUseSearch(event.target.checked)}
+                    className="mt-1"
+                  />
+                  <span>
+                    <span className="font-medium">网上检索（可选）</span>
+                    <span className="mt-0.5 block text-meta app-subtle">
+                      {searchAvailable
+                        ? '勾选后按科目/章节标题检索网课与资料摘要，仅发送派生文本；检索失败会自动降级为仅用模型知识。'
+                        : '联网检索未开启或未配置 API Key，请先到设置页开启后使用。'}
+                    </span>
+                  </span>
+                </label>
+
                 {wizardHasCatalog && wizardChapters.length > 0 ? (
                   <details className="rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
                     <summary className="cursor-pointer">已识别章节（{wizardChapters.length}）</summary>
@@ -730,6 +1006,114 @@ export function MapWorkspace({ maps, map, documents }: Props) {
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      ) : null}
+
+      {editTarget ? (
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
+          <div className="w-full max-w-md rounded-card border border-line bg-surface p-5 shadow-card">
+            <h3 className="text-body font-semibold text-ink">编辑节点</h3>
+            <div className="mt-3 space-y-3">
+              <div>
+                <label htmlFor="edit-title" className="block text-body font-medium text-ink">
+                  名称
+                </label>
+                <input
+                  id="edit-title"
+                  value={editTitle}
+                  onChange={(event) => setEditTitle(event.target.value)}
+                  className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
+                />
+              </div>
+              <div>
+                <label htmlFor="edit-location" className="block text-body font-medium text-ink">
+                  原文位置
+                </label>
+                <select
+                  id="edit-location"
+                  value={editLocation}
+                  onChange={(event) => setEditLocation(event.target.value)}
+                  className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
+                >
+                  <option value="">未绑定（不跳转）</option>
+                  {locations.map((option) => (
+                    <option key={option.location} value={option.location}>
+                      {option.location}
+                      {option.preview ? ` · ${option.preview}` : ''}
+                    </option>
+                  ))}
+                </select>
+                <p className="mt-1 text-meta app-subtle">
+                  绑定后点击节点标题会跳转到该资料的阅读页并定位；只能选择当前资料下的位置。
+                </p>
+              </div>
+              {editError ? <p className="text-meta text-danger">{editError}</p> : null}
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={editBusy}
+                onClick={() => setEditTarget(null)}
+                className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={editBusy}
+                onClick={() => void saveEdit()}
+                className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+              >
+                {editBusy ? '保存中…' : '保存'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {resourceTarget ? (
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
+          <div className="w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-card">
+            <h3 className="text-body font-semibold text-ink">外部资源</h3>
+            <p className="mt-1 break-all text-meta app-subtle">{resourceTarget.title}</p>
+            <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto">
+              {resourceTarget.resources.map((resource) => (
+                <li
+                  key={resource.id}
+                  className="flex items-start gap-2 rounded-control border border-line bg-canvas px-3 py-2"
+                >
+                  <div className="min-w-0 flex-1">
+                    <a
+                      href={resource.url}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="break-all text-body text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+                    >
+                      {resource.title}
+                    </a>
+                    <p className="mt-1 text-meta app-subtle">来源：{resource.kind}</p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void removeResource(resource.id)}
+                    className="rounded-control border border-danger-line px-2 py-0.5 text-meta text-danger hover:bg-danger-surface disabled:opacity-60"
+                  >
+                    删除
+                  </button>
+                </li>
+              ))}
+            </ul>
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setResourceTarget(null)}
+                className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+              >
+                关闭
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

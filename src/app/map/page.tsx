@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { listDocuments } from '@/lib/documents';
-import { getLearningMap, listMaps } from '@/lib/map/repository';
+import { getLearningMap, listDocumentLocations, listMaps } from '@/lib/map/repository';
+import { getPublicSearchSettings } from '@/lib/search/settings';
 import { MapWorkspace } from './map-workspace';
 
 export const dynamic = 'force-dynamic';
@@ -24,6 +25,8 @@ export default async function MapPage({
     id: document.id,
     filename: document.filename,
   }));
+  const search = getPublicSearchSettings();
+  const locations = map ? listDocumentLocations(map.documentId) : [];
 
   return (
     <main className="app-page">
@@ -34,7 +37,13 @@ export default async function MapPage({
         </p>
       </header>
 
-      <MapWorkspace maps={maps} map={map} documents={documents} />
+      <MapWorkspace
+        maps={maps}
+        map={map}
+        documents={documents}
+        searchAvailable={search.enabled && search.hasApiKey}
+        locations={locations}
+      />
     </main>
   );
 }
