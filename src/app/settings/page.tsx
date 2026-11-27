@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { getPublicAISettings } from '@/lib/ai/provider';
 import { PROVIDER_PRESETS } from '@/lib/ai/providers';
 import { getPublicMineruSettings } from '@/lib/mineru/settings';
+import { listPreRestoreSnapshots } from '@/lib/export/restore';
 import { readReviewLimits } from '@/lib/review/settings';
 import { MineruSettingsForm } from '@/components/mineru-settings-form';
 import { BackupRestoreForm } from '@/components/backup-restore-form';
@@ -19,6 +20,7 @@ export default function SettingsPage() {
   const initial = getPublicAISettings();
   const mineru = getPublicMineruSettings();
   const reviewLimits = readReviewLimits();
+  const snapshotCount = listPreRestoreSnapshots().length;
 
   return (
     <main className="app-page">
@@ -66,7 +68,7 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      <BackupRestoreForm />
+      <BackupRestoreForm initialSnapshotCount={snapshotCount} />
 
       <section className="app-card app-card-pad mt-6" aria-labelledby="security-heading">
         <h2 id="security-heading" className="app-subheading">

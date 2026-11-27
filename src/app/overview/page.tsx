@@ -34,7 +34,7 @@ export default async function OverviewPage({
   const { range } = await searchParams;
   const rangeDays = range === '30' ? 30 : 7;
   const overview = getOverview(new Date(), rangeDays);
-  const { content, review, forecast, streak, trend, reviewLogs } = overview;
+  const { content, review, forecast, streak, trend, reviewLogs, reviewLogDocuments } = overview;
   const maxForecast = Math.max(1, ...forecast.map((day) => day.total));
   const maxTrend = Math.max(1, ...trend.map((day) => Math.max(day.attempts, day.reviewed)));
   const maxLog = Math.max(1, ...reviewLogs.days.map((day) => day.total));
@@ -237,12 +237,32 @@ export default async function OverviewPage({
                 {option.label}
               </Link>
             ))}
-            <a
-              href="/api/export/review-logs"
-              className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+            <form
+              method="get"
+              action="/api/export/review-logs"
+              className="flex flex-wrap items-center gap-2"
             >
-              导出 CSV
-            </a>
+              <input type="hidden" name="days" value={String(rangeDays)} />
+              <select
+                name="documentId"
+                defaultValue=""
+                aria-label="按资料导出评分日志"
+                className="h-8 rounded-control border border-line-strong bg-surface px-2 text-meta text-ink"
+              >
+                <option value="">全部资料</option>
+                {reviewLogDocuments.map((document) => (
+                  <option key={document.id} value={document.id}>
+                    {document.filename}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="submit"
+                className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+              >
+                导出 CSV
+              </button>
+            </form>
             <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
               共 {reviewLogs.total} 次评分 · 保持率{' '}
               {reviewLogs.retention === null ? '—' : `${reviewLogs.retention}%`}

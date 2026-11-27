@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDb } from '@/lib/db';
 import { assertSameOrigin } from '@/lib/http/guard';
+import { addLocalDays, startOfLocalDay } from '@/lib/review/time';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -38,6 +39,27 @@ export async function GET(request: Request) {
     );
   }
 
+  const url = new URL(request.url);
+  const daysParam = url.searchParams.get('days');
+  const documentIdParam = url.searchParams.get('documentId');
+  const conditions: string[] = [];
+  const params: unknown[] = [];
+
+  if (daysParam === '7' || daysParam === '30') {
+    const days = Number(daysParam);
+    const start = addLocalDays(startOfLocalDay(new Date()), -(days - 1));
+    conditions.push('l.reviewed_at >= ?');
+    params.push(start.toISOString());
+  }
+  if (documentIdParam) {
+    const documentId = Number(documentIdParam);
+    if (Number.isInteger(documentId) && documentId > 0) {
+      conditions.push("l.item_type = 'question' AND q.document_id = ?");
+      params.push(documentId);
+    }
+  }
+
+  const where = conditions.length > 0 ? `WHERE ${conditions.join(' AND ')}` : '';
   const rows = getDb()
     .prepare(
       `SELECT l.reviewed_at AS reviewedAt,
@@ -58,9 +80,10 @@ export async function GET(request: Request) {
          FROM review_logs l
          LEFT JOIN questions q ON l.item_type = 'question' AND q.id = l.item_id
          LEFT JOIN flashcards f ON l.item_type = 'flashcard' AND f.id = l.item_id
+         ${where}
         ORDER BY l.reviewed_at DESC, l.id DESC`,
     )
-    .all() as LogRow[];
+    .all(...params) as LogRow[];
 
   const header = [
     'reviewed_at',

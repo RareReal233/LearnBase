@@ -22,9 +22,19 @@ export type BackupPreview = {
   merge?: MergeSummary;
 };
 
+export type MergeDocumentPlan = {
+  filename: string;
+  action: 'add' | 'merge' | 'skip';
+  knowledgePointsAdded: number;
+  questionsAdded: number;
+  flashcardsAdded: number;
+};
+
 export type MergeSummary = {
   documentsAdded: number;
+  documentsMatched: number;
   documentsSkipped: number;
+  documents: MergeDocumentPlan[];
   knowledgePointsAdded: number;
   questionsAdded: number;
   flashcardsAdded: number;
@@ -565,135 +575,368 @@ function buildCounts(backup: ValidatedBackup): BackupCounts {
   };
 }
 
+type MergeEntry = { existingId?: number; skip?: boolean };
+
 type MergePlan = {
   summary: MergeSummary;
-  documentIds: Set<number>;
-  knowledgeIds: Set<number>;
-  questionIds: Set<number>;
-  wrongIds: Set<number>;
-  flashcardIds: Set<number>;
+  documentEntries: Map<number, { action: 'add' | 'merge' | 'skip'; existingId?: number }>;
+  knowledgeEntries: Map<number, MergeEntry>;
+  questionEntries: Map<number, MergeEntry>;
+  wrongEntries: Map<number, MergeEntry>;
+  flashcardEntries: Map<number, MergeEntry>;
   reviewStateIds: Set<number>;
   reviewLogIds: Set<number>;
 };
 
 /**
- * 合并计划：只追加「当前库中不存在的资料」（按 filename + size 判定）。
- * 已存在资料整棵子树跳过；记忆闪卡按 front/back/note 去重后追加。
+ * 合并计划：
+ * - 资料按 filename + size 匹配：不存在则整份新增；已存在则复用并补充缺失内容；
+ * - 知识点按 document + title + location、习题按 document + type + stem + location 匹配；
+ * - 记忆闪卡按 front/back/note 去重；复习状态与日志只补缺失或未出现过的记录。
  */
 function buildMergePlan(backup: ValidatedBackup): MergePlan {
   const db = getDb();
-  const existingDocKeys = new Set(
-    (
-      db.prepare('SELECT filename, size FROM documents').all() as Array<{
-        filename: string;
-        size: number;
-      }>
-    ).map((row) => `${row.filename}\u0000${row.size}`),
+  const existingDocs = db
+    .prepare('SELECT id, filename, size FROM documents')
+    .all() as Array<{ id: number; filename: string; size: number }>;
+  const existingDocKeys = new Map(
+    existingDocs.map((row) => [`${row.filename}\u0000${row.size}`, row.id]),
   );
 
-  const documentIds = new Set<number>();
+  const documentEntries: MergePlan['documentEntries'] = new Map();
+  const detailByOldDoc = new Map<number, MergeDocumentPlan>();
   const seenDocKeys = new Set<string>();
+  let documentsAdded = 0;
+  let documentsMatched = 0;
+  let documentsSkipped = 0;
+
   for (const document of backup.documents) {
     const key = `${document.filename}\u0000${document.size}`;
-    if (existingDocKeys.has(key) || seenDocKeys.has(key)) continue;
+    if (seenDocKeys.has(key)) {
+      documentEntries.set(document.id, { action: 'skip' });
+      detailByOldDoc.set(document.id, {
+        filename: document.filename,
+        action: 'skip',
+        knowledgePointsAdded: 0,
+        questionsAdded: 0,
+        flashcardsAdded: 0,
+      });
+      documentsSkipped += 1;
+      continue;
+    }
     seenDocKeys.add(key);
-    documentIds.add(document.id);
+    const existingId = existingDocKeys.get(key);
+    if (existingId) {
+      documentEntries.set(document.id, { action: 'merge', existingId });
+      documentsMatched += 1;
+      detailByOldDoc.set(document.id, {
+        filename: document.filename,
+        action: 'merge',
+        knowledgePointsAdded: 0,
+        questionsAdded: 0,
+        flashcardsAdded: 0,
+      });
+    } else {
+      documentEntries.set(document.id, { action: 'add' });
+      documentsAdded += 1;
+      detailByOldDoc.set(document.id, {
+        filename: document.filename,
+        action: 'add',
+        knowledgePointsAdded: 0,
+        questionsAdded: 0,
+        flashcardsAdded: 0,
+      });
+    }
   }
 
-  const knowledgeIds = new Set(
-    backup.knowledgePoints
-      .filter((row) => documentIds.has(row.documentId))
-      .map((row) => row.id),
+  // 已有数据的自然键索引（仅用于复用资料的补充合并）。
+  const existingKp = new Map<string, number>();
+  for (const row of db
+    .prepare('SELECT id, document_id AS documentId, title, location FROM knowledge_points')
+    .all() as Array<{ id: number; documentId: number; title: string; location: string }>) {
+    existingKp.set(`${row.documentId}\u0000${row.title}\u0000${row.location}`, row.id);
+  }
+  const existingQuestion = new Map<string, number>();
+  for (const row of db
+    .prepare('SELECT id, document_id AS documentId, type, stem, location FROM questions')
+    .all() as Array<{
+    id: number;
+    documentId: number;
+    type: string;
+    stem: string;
+    location: string;
+  }>) {
+    existingQuestion.set(
+      `${row.documentId}\u0000${row.type}\u0000${row.stem}\u0000${row.location}`,
+      row.id,
+    );
+  }
+  const existingWrongByQuestion = new Map<number, number>();
+  for (const row of db
+    .prepare('SELECT id, question_id AS questionId FROM wrong_answers')
+    .all() as Array<{ id: number; questionId: number }>) {
+    existingWrongByQuestion.set(row.questionId, row.id);
+  }
+  const existingFlashcardBySource = new Map<string, number>();
+  for (const row of db
+    .prepare(
+      'SELECT id, source_kind AS sourceKind, source_id AS sourceId FROM flashcards WHERE source_id IS NOT NULL',
+    )
+    .all() as Array<{ id: number; sourceKind: string; sourceId: number }>) {
+    existingFlashcardBySource.set(`${row.sourceKind}:${row.sourceId}`, row.id);
+  }
+  const existingMemory = new Set<string>();
+  for (const row of db
+    .prepare("SELECT front, back, COALESCE(note, '') AS note FROM flashcards WHERE type = 'memory'")
+    .all() as Array<{ front: string; back: string; note: string }>) {
+    existingMemory.add(`${row.front}\u0000${row.back}\u0000${row.note}`);
+  }
+  const existingStateKeys = new Set(
+    (
+      db.prepare('SELECT item_type AS itemType, item_id AS itemId FROM review_state').all() as Array<{
+        itemType: string;
+        itemId: number;
+      }>
+    ).map((row) => `${row.itemType}:${row.itemId}`),
   );
-  const questionIds = new Set(
-    backup.questions.filter((row) => documentIds.has(row.documentId)).map((row) => row.id),
-  );
-  const wrongIds = new Set(
-    backup.wrongAnswers
-      .filter((row) => questionIds.has(row.questionId))
-      .map((row) => row.id),
-  );
-
-  const existingMemory = new Set(
+  const existingLogKeys = new Set(
     (
       db
-        .prepare("SELECT front, back, COALESCE(note, '') AS note FROM flashcards WHERE type = 'memory'")
-        .all() as Array<{ front: string; back: string; note: string }>
-    ).map((row) => `${row.front}\u0000${row.back}\u0000${row.note}`),
+        .prepare(
+          'SELECT item_type AS itemType, item_id AS itemId, reviewed_at AS reviewedAt, grade FROM review_logs',
+        )
+        .all() as Array<{ itemType: string; itemId: number; reviewedAt: string; grade: number }>
+    ).map((row) => `${row.itemType}:${row.itemId}:${row.reviewedAt}:${row.grade}`),
   );
 
-  const flashcardIds = new Set<number>();
+  const bumpDetail = (
+    oldDocId: number,
+    field: 'knowledgePointsAdded' | 'questionsAdded' | 'flashcardsAdded',
+  ) => {
+    const detail = detailByOldDoc.get(oldDocId);
+    if (detail) detail[field] += 1;
+  };
+
+  const knowledgeEntries: MergePlan['knowledgeEntries'] = new Map();
+  const kpDoc = new Map<number, number>();
+  for (const kp of backup.knowledgePoints) {
+    const docEntry = documentEntries.get(kp.documentId);
+    if (!docEntry || docEntry.action === 'skip') continue;
+    kpDoc.set(kp.id, kp.documentId);
+    let existingId: number | undefined;
+    if (docEntry.action === 'merge' && docEntry.existingId) {
+      existingId = existingKp.get(
+        `${docEntry.existingId}\u0000${kp.title}\u0000${kp.location}`,
+      );
+    }
+    knowledgeEntries.set(kp.id, existingId ? { existingId } : {});
+    if (!existingId) bumpDetail(kp.documentId, 'knowledgePointsAdded');
+  }
+
+  const questionEntries: MergePlan['questionEntries'] = new Map();
+  const questionDoc = new Map<number, number>();
+  for (const question of backup.questions) {
+    const docEntry = documentEntries.get(question.documentId);
+    if (!docEntry || docEntry.action === 'skip') continue;
+    questionDoc.set(question.id, question.documentId);
+    let existingId: number | undefined;
+    if (docEntry.action === 'merge' && docEntry.existingId) {
+      existingId = existingQuestion.get(
+        `${docEntry.existingId}\u0000${question.type}\u0000${question.stem}\u0000${question.location}`,
+      );
+    }
+    questionEntries.set(question.id, existingId ? { existingId } : {});
+    if (!existingId) bumpDetail(question.documentId, 'questionsAdded');
+  }
+
+  const wrongEntries: MergePlan['wrongEntries'] = new Map();
+  for (const wrong of backup.wrongAnswers) {
+    const questionEntry = questionEntries.get(wrong.questionId);
+    if (!questionEntry) continue;
+    const existingId = questionEntry.existingId
+      ? existingWrongByQuestion.get(questionEntry.existingId)
+      : undefined;
+    wrongEntries.set(wrong.id, existingId ? { existingId } : {});
+  }
+
+  const flashcardEntries: MergePlan['flashcardEntries'] = new Map();
   const memorySeen = new Set<string>();
   let memorySkipped = 0;
+  let flashcardsAdded = 0;
   for (const card of backup.flashcards) {
+    let existingId: number | undefined;
+    let ownerDocId: number | undefined;
+
     if (card.sourceKind === 'knowledge_point' && card.sourceId !== null) {
-      if (knowledgeIds.has(card.sourceId)) flashcardIds.add(card.id);
-      continue;
-    }
-    if (card.sourceKind === 'wrong_answer' && card.sourceId !== null) {
-      if (wrongIds.has(card.sourceId)) flashcardIds.add(card.id);
-      continue;
-    }
-    if (card.type === 'memory') {
+      const kpEntry = knowledgeEntries.get(card.sourceId);
+      if (!kpEntry) continue;
+      ownerDocId = kpDoc.get(card.sourceId);
+      if (kpEntry.existingId) {
+        existingId = existingFlashcardBySource.get(`knowledge_point:${kpEntry.existingId}`);
+      }
+    } else if (card.sourceKind === 'wrong_answer' && card.sourceId !== null) {
+      const wrongEntry = wrongEntries.get(card.sourceId);
+      if (!wrongEntry) continue;
+      const wrong = backup.wrongAnswers.find((row) => row.id === card.sourceId);
+      ownerDocId = wrong ? questionDoc.get(wrong.questionId) : undefined;
+      if (wrongEntry.existingId) {
+        existingId = existingFlashcardBySource.get(`wrong_answer:${wrongEntry.existingId}`);
+      }
+    } else if (card.type === 'memory') {
       const key = `${card.front}\u0000${card.back}\u0000${card.note ?? ''}`;
       if (existingMemory.has(key) || memorySeen.has(key)) {
         memorySkipped += 1;
+        flashcardEntries.set(card.id, { skip: true });
         continue;
       }
       memorySeen.add(key);
-      flashcardIds.add(card.id);
+    }
+
+    flashcardEntries.set(card.id, existingId ? { existingId } : {});
+    if (!existingId) {
+      flashcardsAdded += 1;
+      if (ownerDocId !== undefined) bumpDetail(ownerDocId, 'flashcardsAdded');
     }
   }
 
   const wrongToQuestion = new Map(backup.wrongAnswers.map((row) => [row.id, row.questionId]));
-  const stateIncluded = (itemType: string, itemId: number): boolean => {
-    if (itemType === 'flashcard') return flashcardIds.has(itemId);
-    if (itemType === 'question') return questionIds.has(itemId);
+  const resolveEntry = (itemType: string, itemId: number): MergeEntry | null => {
+    if (itemType === 'flashcard') return flashcardEntries.get(itemId) ?? null;
+    if (itemType === 'question') return questionEntries.get(itemId) ?? null;
     if (itemType === 'wrong_question') {
       const questionId = wrongToQuestion.get(itemId);
-      return questionId !== undefined && questionIds.has(questionId);
+      return questionId === undefined ? null : (questionEntries.get(questionId) ?? null);
     }
-    return false;
+    return null;
   };
-  const reviewStateIds = new Set(
-    backup.reviewState.filter((row) => stateIncluded(row.itemType, row.itemId)).map((row) => row.id),
-  );
-  const reviewLogIds = new Set(
-    backup.reviewLogs
-      .filter((row) => stateIncluded(row.itemType, row.itemId))
-      .map((row) => row.id),
-  );
+  const normalizedItem = (
+    itemType: string,
+    itemId: number,
+  ): { type: string; id: number } | null => {
+    if (itemType === 'wrong_question') {
+      const questionId = wrongToQuestion.get(itemId);
+      return questionId === undefined ? null : { type: 'question', id: questionId };
+    }
+    if (itemType === 'flashcard' || itemType === 'question') return { type: itemType, id: itemId };
+    return null;
+  };
+
+  const reviewStateIds = new Set<number>();
+  for (const state of backup.reviewState) {
+    const entry = resolveEntry(state.itemType, state.itemId);
+    const normalized = normalizedItem(state.itemType, state.itemId);
+    if (!entry || entry.skip || !normalized) continue;
+    if (entry.existingId && existingStateKeys.has(`${normalized.type}:${entry.existingId}`)) continue;
+    reviewStateIds.add(state.id);
+  }
+
+  const reviewLogIds = new Set<number>();
+  for (const log of backup.reviewLogs) {
+    const entry = resolveEntry(log.itemType, log.itemId);
+    const normalized = normalizedItem(log.itemType, log.itemId);
+    if (!entry || entry.skip || !normalized) continue;
+    if (entry.existingId) {
+      const signature = `${normalized.type}:${entry.existingId}:${log.reviewedAt}:${log.grade}`;
+      if (existingLogKeys.has(signature)) continue;
+      existingLogKeys.add(signature);
+    }
+    reviewLogIds.add(log.id);
+  }
+
+  const attemptsAdded = backup.attempts.filter((row) => {
+    const entry = questionEntries.get(row.questionId);
+    return Boolean(entry && !entry.existingId);
+  }).length;
 
   return {
     summary: {
-      documentsAdded: documentIds.size,
-      documentsSkipped: backup.documents.length - documentIds.size,
-      knowledgePointsAdded: knowledgeIds.size,
-      questionsAdded: questionIds.size,
-      flashcardsAdded: flashcardIds.size,
+      documentsAdded,
+      documentsMatched,
+      documentsSkipped,
+      documents: backup.documents.map(
+        (document) =>
+          detailByOldDoc.get(document.id) ?? {
+            filename: document.filename,
+            action: 'skip',
+            knowledgePointsAdded: 0,
+            questionsAdded: 0,
+            flashcardsAdded: 0,
+          },
+      ),
+      knowledgePointsAdded: [...knowledgeEntries.values()].filter((entry) => !entry.existingId)
+        .length,
+      questionsAdded: [...questionEntries.values()].filter((entry) => !entry.existingId).length,
+      flashcardsAdded,
       memoryFlashcardsSkipped: memorySkipped,
-      attemptsAdded: backup.attempts.filter((row) => questionIds.has(row.questionId)).length,
-      wrongAnswersAdded: wrongIds.size,
+      attemptsAdded,
+      wrongAnswersAdded: [...wrongEntries.values()].filter((entry) => !entry.existingId).length,
       reviewStatesAdded: reviewStateIds.size,
       reviewLogsAdded: reviewLogIds.size,
     },
-    documentIds,
-    knowledgeIds,
-    questionIds,
-    wrongIds,
-    flashcardIds,
+    documentEntries,
+    knowledgeEntries,
+    questionEntries,
+    wrongEntries,
+    flashcardEntries,
     reviewStateIds,
     reviewLogIds,
   };
 }
 
+const SNAPSHOT_PREFIX = 'pre-restore-';
+const SNAPSHOT_KEEP = 10;
+
+function snapshotsDir(): string {
+  return path.join(process.cwd(), 'data', 'backups');
+}
+
+export type PreRestoreSnapshot = {
+  name: string;
+  size: number;
+  updatedAt: string;
+};
+
+/** 列出恢复前快照（新→旧）。 */
+export function listPreRestoreSnapshots(): PreRestoreSnapshot[] {
+  const dir = snapshotsDir();
+  if (!fs.existsSync(dir)) return [];
+  return fs
+    .readdirSync(dir)
+    .filter((name) => name.startsWith(SNAPSHOT_PREFIX) && name.endsWith('.json'))
+    .sort()
+    .reverse()
+    .map((name) => {
+      const stat = fs.statSync(path.join(dir, name));
+      return { name, size: stat.size, updatedAt: stat.mtime.toISOString() };
+    });
+}
+
+/** 清理旧快照，仅保留最近 keep 份。 */
+export function cleanupPreRestoreSnapshots(keep: number = SNAPSHOT_KEEP): {
+  removed: number;
+  remaining: number;
+} {
+  const safeKeep = Math.min(Math.max(1, keep), 50);
+  const files = listPreRestoreSnapshots();
+  const remove = files.slice(safeKeep);
+  for (const file of remove) {
+    try {
+      fs.unlinkSync(path.join(snapshotsDir(), file.name));
+    } catch {
+      // 单个文件删除失败不影响其余清理。
+    }
+  }
+  return { removed: remove.length, remaining: files.length - remove.length };
+}
+
 function snapshotBeforeRestore(): string | null {
   try {
-    const dir = path.join(process.cwd(), 'data', 'backups');
+    const dir = snapshotsDir();
     fs.mkdirSync(dir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const file = path.join(dir, `pre-restore-${stamp}.json`);
     fs.writeFileSync(file, JSON.stringify(buildLearningBackup(), null, 2), 'utf8');
+    cleanupPreRestoreSnapshots(SNAPSHOT_KEEP);
     return path.relative(process.cwd(), file);
   } catch {
     return null;
@@ -712,9 +955,15 @@ export function previewBackup(
   const merge = mode === 'merge' ? buildMergePlan(backup).summary : undefined;
 
   if (mode === 'merge') {
-    warnings.push('合并只追加当前库中不存在的资料，不修改或删除已有数据；已存在的同文件名+大小资料会整份跳过。');
-    if (merge && merge.documentsAdded === 0) {
-      warnings.push('备份中没有可追加的新资料（记忆闪卡仍会按去重规则合并）。');
+    warnings.push('合并只追加新内容，不修改或删除已有数据；同名同大小资料会复用并按自然键补充缺失项。');
+    if (
+      merge &&
+      merge.documentsAdded === 0 &&
+      merge.knowledgePointsAdded === 0 &&
+      merge.questionsAdded === 0 &&
+      merge.flashcardsAdded === 0
+    ) {
+      warnings.push('备份中没有可追加的新内容。');
     }
   } else if (totalCount(existing) > 0) {
     warnings.push('恢复会覆盖并清空当前学习数据（保留本机 API Key 与 MinerU Token）。');
@@ -995,7 +1244,12 @@ export function mergeBackup(raw: unknown): {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const row of backup.documents) {
-      if (!plan.documentIds.has(row.id)) continue;
+      const entry = plan.documentEntries.get(row.id);
+      if (!entry || entry.action === 'skip') continue;
+      if (entry.action === 'merge' && entry.existingId) {
+        documentMap.set(row.id, entry.existingId);
+        continue;
+      }
       const info = insertDocument.run(
         row.filename,
         row.mime,
@@ -1008,10 +1262,14 @@ export function mergeBackup(raw: unknown): {
       documentMap.set(row.id, Number(info.lastInsertRowid));
     }
 
+    const isAddedDocument = (oldDocumentId: number): boolean =>
+      plan.documentEntries.get(oldDocumentId)?.action === 'add';
+
     const insertPassage = db.prepare(
       `INSERT INTO raw_passages (document_id, ordinal, content, location) VALUES (?, ?, ?, ?)`,
     );
     for (const row of backup.rawPassages) {
+      if (!isAddedDocument(row.documentId)) continue;
       const documentId = documentMap.get(row.documentId);
       if (!documentId) continue;
       insertPassage.run(documentId, row.ordinal, row.content, row.location);
@@ -1025,7 +1283,12 @@ export function mergeBackup(raw: unknown): {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const row of backup.knowledgePoints) {
-      if (!plan.knowledgeIds.has(row.id)) continue;
+      const entry = plan.knowledgeEntries.get(row.id);
+      if (!entry) continue;
+      if (entry.existingId) {
+        knowledgeMap.set(row.id, entry.existingId);
+        continue;
+      }
       const documentId = documentMap.get(row.documentId);
       if (!documentId) continue;
       const info = insertKnowledge.run(
@@ -1048,7 +1311,12 @@ export function mergeBackup(raw: unknown): {
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const row of backup.questions) {
-      if (!plan.questionIds.has(row.id)) continue;
+      const entry = plan.questionEntries.get(row.id);
+      if (!entry) continue;
+      if (entry.existingId) {
+        questionMap.set(row.id, entry.existingId);
+        continue;
+      }
       const documentId = documentMap.get(row.documentId);
       if (!documentId) continue;
       const info = insertQuestion.run(
@@ -1073,6 +1341,7 @@ export function mergeBackup(raw: unknown): {
        VALUES (?, ?, ?, ?, ?, ?)`,
     );
     for (const row of backup.documentAssets) {
+      if (!isAddedDocument(row.documentId)) continue;
       const documentId = documentMap.get(row.documentId);
       if (!documentId) continue;
       insertAsset.run(documentId, row.slide, row.name, row.filePath, row.bbox, row.createdAt);
@@ -1084,6 +1353,8 @@ export function mergeBackup(raw: unknown): {
        VALUES (?, ?, ?, ?, ?, ?)`,
     );
     for (const row of backup.attempts) {
+      const entry = plan.questionEntries.get(row.questionId);
+      if (!entry || entry.existingId) continue;
       const questionId = questionMap.get(row.questionId);
       const documentId = documentMap.get(row.documentId);
       if (!questionId || !documentId) continue;
@@ -1104,7 +1375,12 @@ export function mergeBackup(raw: unknown): {
        VALUES (?, ?, ?, ?, ?, ?)`,
     );
     for (const row of backup.wrongAnswers) {
-      if (!plan.wrongIds.has(row.id)) continue;
+      const entry = plan.wrongEntries.get(row.id);
+      if (!entry) continue;
+      if (entry.existingId) {
+        wrongMap.set(row.id, entry.existingId);
+        continue;
+      }
       const questionId = questionMap.get(row.questionId);
       const documentId = documentMap.get(row.documentId);
       if (!questionId || !documentId) continue;
@@ -1125,7 +1401,12 @@ export function mergeBackup(raw: unknown): {
        VALUES (?, ?, ?, ?, ?, ?, ?)`,
     );
     for (const row of backup.flashcards) {
-      if (!plan.flashcardIds.has(row.id)) continue;
+      const entry = plan.flashcardEntries.get(row.id);
+      if (!entry || entry.skip) continue;
+      if (entry.existingId) {
+        flashcardMap.set(row.id, entry.existingId);
+        continue;
+      }
       let sourceId: number | null = null;
       if (row.sourceKind === 'knowledge_point' && row.sourceId !== null) {
         sourceId = knowledgeMap.get(row.sourceId) ?? null;
@@ -1187,6 +1468,14 @@ export function mergeBackup(raw: unknown): {
           ? questionMap.get(row.itemId)
           : flashcardMap.get(row.itemId);
       if (!itemId) continue;
+      // 合并可能重复执行，按「条目 + 时间 + 评分」去重，避免日志翻倍。
+      const duplicate = db
+        .prepare(
+          `SELECT 1 AS x FROM review_logs
+            WHERE item_type = ? AND item_id = ? AND reviewed_at = ? AND grade = ?`,
+        )
+        .get(row.itemType, itemId, row.reviewedAt, row.grade);
+      if (duplicate) continue;
       insertReviewLog.run(
         row.itemType,
         itemId,

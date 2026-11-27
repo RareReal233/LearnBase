@@ -49,6 +49,8 @@ export type Overview = {
     remembered: number;
     retention: number | null;
   };
+  /** 出现过评分记录的题目所属资料，供 CSV 按资料导出。 */
+  reviewLogDocuments: Array<{ id: number; filename: string }>;
   streak: {
     current: number;
     activeToday: boolean;
@@ -262,6 +264,16 @@ export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overvi
       },
     };
   });
+  const reviewLogDocuments = db
+    .prepare(
+      `SELECT DISTINCT d.id, d.filename
+         FROM review_logs l
+         JOIN questions q ON l.item_type = 'question' AND q.id = l.item_id
+         JOIN documents d ON d.id = q.document_id
+        ORDER BY d.filename`,
+    )
+    .all() as Array<{ id: number; filename: string }>;
+
   const logTotal = logRows.length;
   const logRemembered = logRows.filter((row) => row.grade >= 3).length;
 
@@ -292,6 +304,7 @@ export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overvi
       remembered: logRemembered,
       retention: logTotal === 0 ? null : Math.round((logRemembered / logTotal) * 100),
     },
+    reviewLogDocuments,
     streak: {
       current: streakCurrent,
       activeToday,

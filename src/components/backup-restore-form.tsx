@@ -22,6 +22,10 @@ const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
 type RestoreMode = 'replace' | 'merge';
 
+type Props = {
+  initialSnapshotCount: number;
+};
+
 type RestoreResponse = {
   ok?: boolean;
   counts?: BackupCounts;
@@ -46,9 +50,11 @@ function CountsTable({ counts, title }: { counts: BackupCounts; title: string })
   );
 }
 
-export function BackupRestoreForm() {
+export function BackupRestoreForm({ initialSnapshotCount }: Props) {
   const router = useRouter();
   const [mode, setMode] = useState<RestoreMode>('replace');
+  const [snapshotCount, setSnapshotCount] = useState(initialSnapshotCount);
+  const [cleaning, setCleaning] = useState(false);
   const [fileName, setFileName] = useState('');
   const [backup, setBackup] = useState<unknown>(null);
   const [preview, setPreview] = useState<BackupPreview | null>(null);
@@ -121,6 +127,36 @@ export function BackupRestoreForm() {
     if (backup) void requestPreview(backup, nextMode);
   }
 
+  async function handleCleanupSnapshots() {
+    setCleaning(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const response = await fetch('/api/import/snapshots', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ keep: 10 }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; removed?: number; remaining?: number; error?: string }
+        | null;
+
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `清理失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      setSnapshotCount(data.remaining ?? 0);
+      setNotice(`已清理 ${data.removed ?? 0} 份旧快照，保留最近 ${data.remaining ?? 0} 份。`);
+      router.refresh();
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setCleaning(false);
+    }
+  }
+
   async function handleRestore() {
     if (!backup || !preview || !confirmed) return;
 
@@ -145,7 +181,7 @@ export function BackupRestoreForm() {
         const summary = data.summary;
         setNotice(
           summary
-            ? `合并完成：新增资料 ${summary.documentsAdded} 份，跳过已存在 ${summary.documentsSkipped} 份；新增习题 ${summary.questionsAdded}、闪卡 ${summary.flashcardsAdded}、复习日志 ${summary.reviewLogsAdded}。`
+            ? `合并完成：新增资料 ${summary.documentsAdded} 份，复用已有 ${summary.documentsMatched} 份，跳过重复 ${summary.documentsSkipped} 份；新增习题 ${summary.questionsAdded}、闪卡 ${summary.flashcardsAdded}、复习日志 ${summary.reviewLogsAdded}。`
             : '合并完成。',
         );
       } else {
@@ -207,8 +243,19 @@ export function BackupRestoreForm() {
       <p className="mt-2 text-meta app-subtle">
         {mode === 'replace'
           ? '覆盖恢复会清空当前学习数据，并在恢复前自动写入一份快照到 data/backups/。'
-          : '合并追加只导入当前库中不存在的资料（按文件名+大小判定），已有资料整份跳过。'}
+          : '合并追加会复用同名同大小资料，并按标题/题干等自然键补充其中缺失的知识点、习题与闪卡。'}
       </p>
+      <div className="mt-2 flex flex-wrap items-center gap-2 text-meta app-subtle">
+        <span>恢复前快照：{snapshotCount} 份（自动仅保留最近 10 份）</span>
+        <button
+          type="button"
+          onClick={() => void handleCleanupSnapshots()}
+          disabled={cleaning || snapshotCount === 0}
+          className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {cleaning ? '清理中…' : '清理旧快照'}
+        </button>
+      </div>
 
       <div className="mt-4">
         <label htmlFor="backup-file" className="block text-body font-medium text-ink">
@@ -250,12 +297,40 @@ export function BackupRestoreForm() {
             <div className="rounded-control border border-brand bg-brand/5 px-3 py-2 text-body text-ink">
               <p className="font-medium">合并计划</p>
               <p className="mt-1 text-meta app-muted">
-                新增资料 {preview.merge.documentsAdded} 份 · 跳过已存在 {preview.merge.documentsSkipped} 份；
-                知识点 {preview.merge.knowledgePointsAdded} · 习题 {preview.merge.questionsAdded} · 闪卡{' '}
+                新增资料 {preview.merge.documentsAdded} 份 · 复用已有 {preview.merge.documentsMatched} 份 ·
+                跳过重复 {preview.merge.documentsSkipped} 份；知识点{' '}
+                {preview.merge.knowledgePointsAdded} · 习题 {preview.merge.questionsAdded} · 闪卡{' '}
                 {preview.merge.flashcardsAdded}（记忆闪卡跳过 {preview.merge.memoryFlashcardsSkipped}）·
                 作答 {preview.merge.attemptsAdded} · 错题 {preview.merge.wrongAnswersAdded} · 复习日志{' '}
                 {preview.merge.reviewLogsAdded}
               </p>
+              {preview.merge.documents.length > 0 ? (
+                <ul className="mt-2 max-h-48 space-y-1 overflow-auto text-meta app-muted">
+                  {preview.merge.documents.slice(0, 30).map((document, index) => (
+                    <li
+                      key={`${document.filename}-${index}`}
+                      className="flex items-center justify-between gap-3"
+                    >
+                      <span className="truncate" title={document.filename}>
+                        {document.filename}
+                      </span>
+                      <span className="shrink-0">
+                        {document.action === 'add'
+                          ? '新增'
+                          : document.action === 'merge'
+                            ? '复用'
+                            : '跳过'}
+                        {document.action === 'skip'
+                          ? ''
+                          : ` · 知识点 ${document.knowledgePointsAdded} · 题 ${document.questionsAdded} · 卡片 ${document.flashcardsAdded}`}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+              {preview.merge.documents.length > 30 ? (
+                <p className="mt-1 text-meta app-subtle">仅显示前 30 份资料。</p>
+              ) : null}
             </div>
           ) : null}
 
