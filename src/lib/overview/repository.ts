@@ -32,25 +32,7 @@ export type Overview = {
     correctAttempts: number;
     accuracy: number | null;
   };
-  review: {
-    reviewedFlashcards: number;
-    reviewedQuestions: number;
-    reviewedWrongQuestions: number;
-    reviewedTotal: number;
-    remainingFlashcards: number;
-    remainingQuestions: number;
-    remainingWrongQuestions: number;
-    remainingTotal: number;
-    dueTotal: number;
-    newTotal: number;
-    pendingNewTotal: number;
-    tomorrowFlashcards: number;
-    tomorrowQuestions: number;
-    tomorrowWrongQuestions: number;
-    tomorrowTotal: number;
-    limit: number;
-    limitReached: boolean;
-  };
+  review: ReturnType<typeof getReviewToday>['stats'];
   forecast: OverviewDay[];
   streak: {
     current: number;

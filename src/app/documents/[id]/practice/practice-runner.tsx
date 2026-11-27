@@ -25,14 +25,24 @@ type PracticeQuestion = {
   kpTitle: string;
 };
 
+type PracticeOrder = 'random' | 'original';
+
 type Props = {
   documentId?: number;
   questions: PracticeQuestion[];
-  /** 传入后启用错题重练会话：随机/原顺序、localStorage 断点续练。 */
+  /** 传入后启用练习会话：顺序选择、localStorage 断点续练、跳过已作答题。 */
   sessionKey?: string;
   enableShuffle?: boolean;
+  /** 进入页面即自动开始（用于文档刷题），刷新后直接恢复到断点。 */
+  autoStart?: boolean;
+  defaultOrder?: PracticeOrder;
   backHref?: string;
   backLabel?: string;
+  sessionTitle?: string;
+  sessionDescription?: string;
+  originalOrderLabel?: string;
+  completedPrimaryHref?: string;
+  completedPrimaryLabel?: string;
 };
 
 type AttemptResult = {
@@ -49,8 +59,6 @@ type AttemptResponse = AttemptResult & {
   error?: string;
   alreadyProcessed?: boolean;
 };
-
-type PracticeOrder = 'random' | 'original';
 
 type SessionSnapshot = {
   ids: number[];
@@ -77,8 +85,15 @@ export function PracticeRunner({
   questions,
   sessionKey,
   enableShuffle = true,
+  autoStart = false,
+  defaultOrder = 'random',
   backHref,
   backLabel,
+  sessionTitle = '错题重练',
+  sessionDescription,
+  originalOrderLabel = '按错题顺序',
+  completedPrimaryHref = '/wrong-answers',
+  completedPrimaryLabel = '查看错题本',
 }: Props) {
   const [index, setIndex] = useState(0);
   const [single, setSingle] = useState<number | null>(null);
@@ -115,7 +130,41 @@ export function PracticeRunner({
       }
 
       const raw = window.localStorage.getItem(sessionKey);
-      if (!raw) return;
+      if (!raw) {
+        // 文档刷题进入即开始：写入初始快照，刷新后从断点恢复。
+        if (autoStart) {
+          const base =
+            defaultOrder === 'random' && enableShuffle
+              ? shuffleQuestions(questions)
+              : [...questions];
+          setOrderedQuestions(base);
+          setOrder(defaultOrder);
+          setIndex(0);
+          setAnswered(0);
+          setCorrectCount(0);
+          setAnsweredIds([]);
+          setFinished(false);
+          setStage('active');
+          try {
+            window.localStorage.setItem(
+              sessionKey,
+              JSON.stringify({
+                ids: base.map((item) => item.id),
+                index: 0,
+                answered: 0,
+                correct: 0,
+                finished: false,
+                order: defaultOrder,
+                answeredIds: [],
+                updatedAt: new Date().toISOString(),
+              } satisfies SessionSnapshot),
+            );
+          } catch {
+            // 忽略写入失败，本次练习仍可继续。
+          }
+        }
+        return;
+      }
 
       const snapshot = JSON.parse(raw) as SessionSnapshot;
       if (!snapshot || !Array.isArray(snapshot.ids)) return;
@@ -149,13 +198,13 @@ export function PracticeRunner({
       setCorrectCount(Number.isFinite(snapshot.correct) ? snapshot.correct : 0);
       setAnsweredIds(loadedAnsweredIds);
       setFinished(isFinished);
-      setStage(isFinished ? 'finished' : 'resumable');
+      setStage(isFinished ? 'finished' : autoStart ? 'active' : 'resumable');
     } catch {
       // 快照损坏时按无会话处理。
     } finally {
       setSessionReady(true);
     }
-  }, [sessionKey, questions]);
+  }, [sessionKey, questions, autoStart, defaultOrder, enableShuffle]);
 
   function persistSession(next: {
     ids: number[];
@@ -394,10 +443,11 @@ export function PracticeRunner({
       return (
         <section className="rounded-card border border-slate-200 bg-surface p-6 shadow-card" aria-labelledby="wrong-practice-heading">
           <h2 id="wrong-practice-heading" className="text-lg font-semibold">
-            错题重练
+            {sessionTitle}
           </h2>
           <p className="mt-2 text-body app-muted">
-            共 {questions.length} 道错题；练习进度会自动保存，可随时中断后继续。
+            {sessionDescription ??
+              `共 ${questions.length} 道错题；练习进度会自动保存，可随时中断后继续。`}
           </p>
 
           {stage === 'resumable' ? (
@@ -428,33 +478,35 @@ export function PracticeRunner({
             </>
           ) : (
             <>
-              <div className="mt-4 flex flex-wrap items-center gap-2">
-                <span className="text-meta app-subtle">顺序</span>
-                <button
-                  type="button"
-                  aria-pressed={order === 'random'}
-                  onClick={() => setOrder('random')}
-                  className={`inline-flex h-8 items-center rounded-control border px-3 text-meta ${
-                    order === 'random'
-                      ? 'border-brand bg-brand text-brand-contrast'
-                      : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
-                  }`}
-                >
-                  随机顺序
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={order === 'original'}
-                  onClick={() => setOrder('original')}
-                  className={`inline-flex h-8 items-center rounded-control border px-3 text-meta ${
-                    order === 'original'
-                      ? 'border-brand bg-brand text-brand-contrast'
-                      : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
-                  }`}
-                >
-                  按错题顺序
-                </button>
-              </div>
+              {enableShuffle ? (
+                <div className="mt-4 flex flex-wrap items-center gap-2">
+                  <span className="text-meta app-subtle">顺序</span>
+                  <button
+                    type="button"
+                    aria-pressed={order === 'random'}
+                    onClick={() => setOrder('random')}
+                    className={`inline-flex h-8 items-center rounded-control border px-3 text-meta ${
+                      order === 'random'
+                        ? 'border-brand bg-brand text-brand-contrast'
+                        : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+                    }`}
+                  >
+                    随机顺序
+                  </button>
+                  <button
+                    type="button"
+                    aria-pressed={order === 'original'}
+                    onClick={() => setOrder('original')}
+                    className={`inline-flex h-8 items-center rounded-control border px-3 text-meta ${
+                      order === 'original'
+                        ? 'border-brand bg-brand text-brand-contrast'
+                        : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+                    }`}
+                  >
+                    {originalOrderLabel}
+                  </button>
+                </div>
+              ) : null}
               <div className="mt-4">
                 <button
                   type="button"
@@ -495,10 +547,10 @@ export function PracticeRunner({
         </p>
         <div className="mt-5 flex flex-wrap justify-center gap-3">
           <Link
-            href="/wrong-answers"
+            href={completedPrimaryHref}
             className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white hover:bg-slate-700"
           >
-            查看错题本
+            {completedPrimaryLabel}
           </Link>
           {sessionKey ? (
             <button

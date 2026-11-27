@@ -183,7 +183,7 @@ export function ReviewSession({ initial }: Props) {
             </p>
           </div>
           <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
-            每日上限 {stats.limit} 项
+            每日上限 到期 {stats.dueLimit} · 新卡 {stats.newLimit}
           </span>
         </div>
 
@@ -268,7 +268,7 @@ export function ReviewSession({ initial }: Props) {
               <button
                 type="button"
                 onClick={handleStart}
-                disabled={!ready || today.queue.length === 0 || stats.limitReached}
+                disabled={!ready || today.queue.length === 0}
                 className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:cursor-not-allowed disabled:opacity-60"
               >
                 开始复习
@@ -280,7 +280,11 @@ export function ReviewSession({ initial }: Props) {
 
       {stats.limitReached ? (
         <p className="mt-3 rounded-control border border-warning-line bg-warning-surface px-3 py-2 text-body text-warning">
-          已达到今日复习上限（{stats.limit} 项），今日队列暂停出题；可到设置页调整每日复习上限。
+          {stats.dueLimitReached && stats.newLimitReached
+            ? `今日到期卡与新卡均已达上限（到期 ${stats.dueLimit} · 新卡 ${stats.newLimit}），队列暂停出题；可到设置页调整。`
+            : stats.dueLimitReached
+              ? `今日到期卡已达上限（${stats.dueLimit}），仅继续推送新卡；可到设置页调整。`
+              : `今日新卡已达上限（${stats.newLimit}），仅继续推送到期卡；可到设置页调整。`}
         </p>
       ) : null}
 

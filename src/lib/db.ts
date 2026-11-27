@@ -125,6 +125,30 @@ CREATE TABLE IF NOT EXISTS review_state (
 CREATE INDEX IF NOT EXISTS idx_review_state_due ON review_state (due_at);
 CREATE INDEX IF NOT EXISTS idx_review_state_reviewed ON review_state (last_reviewed_at);
 
+-- 逐次评分流水：为后续 FSRS 参数评估保留完整复习日志。
+CREATE TABLE IF NOT EXISTS review_logs (
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  item_type       TEXT    NOT NULL,
+  item_id         INTEGER NOT NULL,
+  grade           INTEGER NOT NULL,
+  was_new         INTEGER NOT NULL DEFAULT 0,
+  ease_before     REAL    NOT NULL,
+  interval_before REAL    NOT NULL,
+  reps_before     INTEGER NOT NULL,
+  lapses_before   INTEGER NOT NULL,
+  ease_after      REAL    NOT NULL,
+  interval_after  REAL    NOT NULL,
+  reps_after      INTEGER NOT NULL,
+  lapses_after    INTEGER NOT NULL,
+  due_after       TEXT    NOT NULL,
+  reviewed_at     TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_review_logs_item
+  ON review_logs (item_type, item_id, reviewed_at);
+CREATE INDEX IF NOT EXISTS idx_review_logs_reviewed
+  ON review_logs (reviewed_at);
+
 CREATE TABLE IF NOT EXISTS ai_tasks (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   document_id   INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,

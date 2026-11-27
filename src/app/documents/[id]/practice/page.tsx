@@ -42,7 +42,21 @@ export default async function PracticePage({ params }: { params: Promise<{ id: s
       </header>
 
       <div className="mt-6">
-        <PracticeRunner documentId={documentId} questions={questions} />
+        <PracticeRunner
+          documentId={documentId}
+          questions={questions}
+          sessionKey={`learnbase:practice:document:${documentId}`}
+          enableShuffle={false}
+          autoStart
+          defaultOrder="original"
+          originalOrderLabel="按原顺序"
+          sessionTitle="刷题练习"
+          sessionDescription={`共 ${questions.length} 道题；进度自动保存，刷新或退出后可从断点继续，已作答题不会重复计数。`}
+          completedPrimaryHref={`/documents/${documentId}`}
+          completedPrimaryLabel="返回文档"
+          backHref={`/documents/${documentId}`}
+          backLabel="返回文档"
+        />
       </div>
     </main>
   );

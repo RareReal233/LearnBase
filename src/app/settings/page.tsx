@@ -3,7 +3,7 @@ import Link from 'next/link';
 import { getPublicAISettings } from '@/lib/ai/provider';
 import { PROVIDER_PRESETS } from '@/lib/ai/providers';
 import { getPublicMineruSettings } from '@/lib/mineru/settings';
-import { readReviewDailyLimit } from '@/lib/review/settings';
+import { readReviewLimits } from '@/lib/review/settings';
 import { MineruSettingsForm } from '@/components/mineru-settings-form';
 import { BackupRestoreForm } from '@/components/backup-restore-form';
 import { ReviewSettingsForm } from '@/components/review-settings-form';
@@ -18,7 +18,7 @@ export const metadata: Metadata = {
 export default function SettingsPage() {
   const initial = getPublicAISettings();
   const mineru = getPublicMineruSettings();
-  const reviewLimit = readReviewDailyLimit();
+  const reviewLimits = readReviewLimits();
 
   return (
     <main className="app-page">
@@ -43,7 +43,7 @@ export default function SettingsPage() {
 
       <MineruSettingsForm initial={mineru} />
 
-      <ReviewSettingsForm initialLimit={reviewLimit} />
+      <ReviewSettingsForm initialDueLimit={reviewLimits.due} initialNewLimit={reviewLimits.new} />
 
       <section className="app-card app-card-pad mt-6" aria-labelledby="export-heading">
         <div className="flex flex-wrap items-start justify-between gap-3">

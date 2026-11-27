@@ -2,7 +2,7 @@ import { getDb } from '../db';
 import type { QuestionAnswer, QuestionType } from '../questions/types';
 import { compareReviewQueue } from './session';
 import { applySm2, type ReviewGrade } from './sm2';
-import { readReviewDailyLimit } from './settings';
+import { readReviewLimits } from './settings';
 import { addLocalDays, startOfLocalDay } from './time';
 
 export type ReviewItemType = 'flashcard' | 'question';
@@ -95,7 +95,13 @@ export type ReviewToday = {
     tomorrowQuestions: number;
     tomorrowWrongQuestions: number;
     tomorrowTotal: number;
-    limit: number;
+    /** 今日已复习的到期卡 / 新卡（按评分流水 was_new 归类）。 */
+    reviewedDue: number;
+    reviewedNew: number;
+    dueLimit: number;
+    newLimit: number;
+    dueLimitReached: boolean;
+    newLimitReached: boolean;
     limitReached: boolean;
   };
 };
@@ -289,6 +295,11 @@ type CountRow = {
   c: number;
 };
 
+type LogCountRow = {
+  wasNew: number;
+  c: number;
+};
+
 type ReviewStateRow = {
   id: number;
   ease: number;
@@ -437,6 +448,16 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
     .prepare('SELECT COUNT(1) AS c FROM review_state WHERE reps = 0 AND due_at >= ? AND due_at < ?')
     .get(startTomorrowIso, startDayAfterIso) as { c: number };
 
+  // 今日评分流水按「评分前是否新卡」拆分为到期卡/新卡配额消耗。
+  const logRows = db
+    .prepare(
+      `SELECT was_new AS wasNew, COUNT(*) AS c
+         FROM review_logs
+        WHERE reviewed_at >= ? AND reviewed_at < ?
+        GROUP BY was_new`,
+    )
+    .all(startTodayIso, startTomorrowIso) as LogCountRow[];
+
   const queueItems: ReviewQueueItem[] = [
     ...flashRows.map(
       (row): ReviewFlashcardItem => ({
@@ -491,13 +512,30 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
   const dueTotal = queueItems.filter((item) => item.reps > 0).length;
   const newTotal = queueItems.filter((item) => item.reps === 0).length;
 
-  const limit = readReviewDailyLimit();
-  const remainingSlots = Math.max(0, limit - reviewedTotal);
-  const limitReached = remainingSlots === 0 && queueItems.length > 0;
+  // 旧库升级当天可能只有部分评分流水：未记录到流水的今日复习按到期卡计入，避免超额出题。
+  const loggedNew = logRows.find((row) => row.wasNew === 1)?.c ?? 0;
+  const loggedDue = logRows.find((row) => row.wasNew === 0)?.c ?? 0;
+  const unloggedReviewed = Math.max(0, reviewedTotal - loggedNew - loggedDue);
+  const reviewedNew = loggedNew;
+  const reviewedDue = loggedDue + unloggedReviewed;
+
+  const limits = readReviewLimits();
+  const dueSlots = Math.max(0, limits.due - reviewedDue);
+  const newSlots = Math.max(0, limits.new - reviewedNew);
+  const dueItems = queueItems.filter((item) => item.reps > 0);
+  const newItems = queueItems.filter((item) => item.reps === 0);
+  // 先到期卡（掌握度低优先）、后新卡（创建时间升序），分别按配额截断。
+  const scheduledQueue = [
+    ...dueItems.slice(0, dueSlots),
+    ...newItems.slice(0, newSlots),
+  ];
+  const dueLimitReached = dueItems.length > dueSlots;
+  const newLimitReached = newItems.length > newSlots;
+  const limitReached = dueLimitReached || newLimitReached;
 
   return {
     generatedAt: now.toISOString(),
-    queue: queueItems.slice(0, remainingSlots),
+    queue: scheduledQueue,
     browse: {
       question: questionBrowseRows.map((row) =>
         toBrowseItem('question', row, startTodayIso, startTomorrowIso, startDayAfterIso),
@@ -524,7 +562,12 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
       tomorrowQuestions,
       tomorrowWrongQuestions,
       tomorrowTotal: tomorrowFlashcards + tomorrowQuestions,
-      limit,
+      reviewedDue,
+      reviewedNew,
+      dueLimit: limits.due,
+      newLimit: limits.new,
+      dueLimitReached,
+      newLimitReached,
       limitReached,
     },
   };
@@ -584,21 +627,48 @@ export function gradeReview(input: {
     }
   }
 
-  db.prepare(
-    `UPDATE review_state
-        SET ease = ?, interval_days = ?, reps = ?, lapses = ?, due_at = ?,
-            last_reviewed_at = ?, last_grade_key = ?
-      WHERE id = ?`,
-  ).run(
-    next.ease,
-    next.intervalDays,
-    next.reps,
-    next.lapses,
-    next.dueAt,
-    next.lastReviewedAt,
-    idempotencyKey,
-    state.id,
-  );
+  const commit = db.transaction(() => {
+    db.prepare(
+      `UPDATE review_state
+          SET ease = ?, interval_days = ?, reps = ?, lapses = ?, due_at = ?,
+              last_reviewed_at = ?, last_grade_key = ?
+        WHERE id = ?`,
+    ).run(
+      next.ease,
+      next.intervalDays,
+      next.reps,
+      next.lapses,
+      next.dueAt,
+      next.lastReviewedAt,
+      idempotencyKey,
+      state.id,
+    );
+
+    // 逐次评分流水：保留评分前后状态，供后续 FSRS 参数评估与分项配额统计。
+    db.prepare(
+      `INSERT INTO review_logs
+         (item_type, item_id, grade, was_new,
+          ease_before, interval_before, reps_before, lapses_before,
+          ease_after, interval_after, reps_after, lapses_after, due_after, reviewed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      input.itemType,
+      input.itemId,
+      input.grade,
+      state.reps === 0 ? 1 : 0,
+      state.ease,
+      state.interval_days,
+      state.reps,
+      state.lapses,
+      next.ease,
+      next.intervalDays,
+      next.reps,
+      next.lapses,
+      next.dueAt,
+      next.lastReviewedAt,
+    );
+  });
+  commit();
 
   return { today: getReviewToday(now), alreadyProcessed: false };
 }

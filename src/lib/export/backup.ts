@@ -72,7 +72,8 @@ export function buildLearningBackup(now: Date = new Date()) {
   const settings = db
     .prepare(
       `SELECT key, value FROM settings
-        WHERE key IN ('provider', 'base_url', 'model', 'updated_at', 'mineru_enabled', 'review_daily_limit')
+        WHERE key IN ('provider', 'base_url', 'model', 'updated_at', 'mineru_enabled',
+                      'review_daily_limit', 'review_due_limit', 'review_new_limit')
         ORDER BY key`,
     )
     .all();

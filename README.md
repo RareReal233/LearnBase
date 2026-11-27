@@ -40,7 +40,7 @@ npm run dev
   - `/search`：全库搜索（原文 / 知识点 / 题目；搜索历史胶囊、按资料分组分批展开）
   - `/questions`：题库（默认「习题」tab，并列切换「刷题」；全部/已收藏筛选、统一生成表单、文档/题型筛选、分组折叠与审核）
   - `/wrong-answers`：错题本（固定按资料分组、题型二级标签、组内排序、收藏、移出错题本）
-  - `/review`：复习（今日到期闪卡与错题、翻面/作答、四档评分、SM-2 调度与每日上限）
+  - `/review`：复习（今日到期闪卡与题目、翻面/作答、四档评分、SM-2 调度与到期/新卡分项上限）
   - `/knowledge`：全库知识点（顶部统一抽取表单、按资料分组、分组重命名/折叠、关键词搜索与审核发布）
   - `/flashcards`：闪卡（知识 / 错题 / 记忆三类，按资料分组折叠，支持编辑、删除、手写与 AI 代写）
   - `/quiz`：旧路由，重定向到 `/questions?tab=quiz`
@@ -129,7 +129,7 @@ npm run dev
 - 配置读取顺序：**SQLite（`settings` 表）→ `.env` → 报错**；界面保存的配置优先生效。
 - Key 存储位置：本机 `data/learnbase.db` 的 `settings` 表，使用 **AES-256-GCM** 加密后写入；加密密钥在 `data/.secret-key`（同为 gitignore）。旧版明文 Key 会在首次读取时自动迁移为密文。`.env` 作为无 DB 配置时的回退（明文，由你自行管理）。
 - 接口与页面只返回掩码（如 `sk-***abcd`），任何错误信息与日志都不包含完整 Key。
-- 设置页「复习计划」可配置每日复习上限（`settings.review_daily_limit`，默认 50，范围 1–500）。
+- 设置页「复习计划」可配置到期卡与新卡每日上限（`settings.review_due_limit` / `review_new_limit`，默认各 50，范围 1–500；旧 `review_daily_limit` 仅作回退）。
 - API 路由校验同源来源，拒绝跨站与 DNS rebinding 请求：Host 仅限 `localhost` / `127.0.0.1` / `[::1]`，且 `Origin` 与 Host 不一致时返回 403。
 - 出站地址拦截：拒绝云元数据与链路本地地址（如 `169.254.169.254`、`fe80::/10`、`fd00:ec2::254`），并对域名做 DNS 解析后复核，防止 SSRF；回环与私网地址保留放行，供 Ollama / 局域网模型服务使用。
 - 「测试连接」接口有进程内限流（10 次/分钟），超限返回 429；重启服务后计数清零。
@@ -181,7 +181,7 @@ npm run ai:smoke
 ## 刷题与错题本
 
 - `/questions?tab=quiz`：刷题聚合（原 `/quiz`，旧地址自动重定向），展示每份文档的题目数、已答/待刷与正确率。
-- `/documents/[id]/practice`：只取已发布习题，逐题作答并即时反馈；单选/多选/判断/填空自动判分，简答/计算需对照参考答案自评。
+- `/documents/[id]/practice`：只取已发布习题，逐题作答并即时反馈；单选/多选/判断/填空自动判分，简答/计算需对照参考答案自评。进入即开始，进度按文档写入 localStorage（`answeredIds`），刷新或退出后从断点继续且不会重复计已作答题。
 - 每次作答写入 `attempts`；答错时同步累加 `wrong_answers`（同一题累加错误次数，不产生重复行）。
 - `/wrong-answers`：错题本列表，展示题干、选项、你的答案、正确答案、解析、错误次数、最近答错时间与原文位置。
 - 错题本固定按资料分组（复用 `documents.group_alias`）并支持折叠；题型为二级横排标签（全部/单选/多选/判断/填空/问答/计算，动态补充库中实际题型），可与组内「最近错的 / 错得最多」排序叠加。
@@ -220,19 +220,20 @@ npm run ai:smoke
 - **会话模式**：点「开始复习」后一次只推送一张；无顺序选择控件，全局按掌握度低优先排序（`lapses` 多 → `ease` 低 → `interval_days` 短 → 固定队列顺序），新卡（`reps=0`）全部排在到期卡之后并按创建时间升序。会话队列是今日到期项的快照，评分落库成功后立即推进调度并推送下一张。
 - **断点续接**：会话队列与当前位置存 localStorage（键含日期，跨日自动失效）；中途退出或关闭页面后再次点「开始复习」从断点继续，已评分项不会重复推送。
 - **今日总结**：全部完成后显示今日已复习 N 卡 / M 题、忘记次数与明日预计 K 张/题卡。
-- **今日待复习（只读）**：按「题目 / 闪卡」两组展示今日到期与今日已评分的项，分组默认收起、可逐组展开；每张卡显示摘要与四态标签：`到期`（今日未评分且已有掌握度）、`新卡`（今日未评分且 `reps=0`）、`已复习`（今日已评分且新到期日晚于明天）、`明天到期`（今日已评分且新到期日为明天）。会话评分后标签即时更新，浏览区不提供作答入口，但可点「查看原文」跳回来源文档（按位置定位）。
+- **今日待复习（只读）**：按「题目 / 闪卡」两组展示今日到期与今日已评分的项，分组默认收起、可逐组展开；支持按题干或来源筛选，每组默认展示 20 项并可「显示更多」。每张卡显示摘要与四态标签：`到期`（今日未评分且已有掌握度）、`新卡`（今日未评分且 `reps=0`）、`已复习`（今日已评分且新到期日晚于明天）、`明天到期`（今日已评分且新到期日为明天）。会话评分后标签即时更新，浏览区不提供作答入口，但可点「查看原文」跳回来源文档（按位置定位）。
 - **今日队列**：`due_at` 早于明天 00:00 的项进入队列；闪卡先显示正面、点击「翻面看答案」后显示背面与备注；错题先显示题干，可先写下自己的作答再「对照答案」，随后显示正确答案与解析。
 - **四档评分**：忘记 = 2（reps 重置、lapses +1，次日重来）、模糊 = 3、记得 = 4、简单 = 5。`ease` 按 SM-2 公式更新（下限 1.3）；成功复习的间隔依次为 1 天、6 天，之后按 `interval × ease` 推进。错题连续两次成功（reps ≥ 2）时间隔至少 7 天，达到掌握阈值后不再进入错题复习队列。
 - **进度统计**：顶部固定展示「今日已复习 N 卡/题 · 还剩 M 卡/题需要复习」、「今日队列：N 张到期 · M 张新卡」与「明日预计复习 K 张/题卡」，题目与闪卡分开计数（错题为题目子集），并配有进度条。
-- **每日上限**：设置页「复习计划」可配置每日复习上限（默认 50，范围 1–500）；达到上限后今日队列暂停出题并提示。
+- **每日上限**：设置页「复习计划」将上限拆为「到期卡 / 新卡」两项（默认各 50，范围 1–500，配置键 `review_due_limit` / `review_new_limit`）；今日已复习按评分流水 `was_new` 分项计数，任一类配额用尽后只暂停该类别，另一类别继续出题并提示。
+- **评分流水**：每次评分在同一事务写入 `review_logs`（评分前后 ease/interval/reps/lapses、`grade`、`was_new`、`reviewed_at`），为后续 FSRS 参数评估与分项配额统计提供数据；幂等重放不重复写日志。该表暂未纳入 JSON 备份。
 - **状态生命周期**：新建闪卡即时建立复习状态并当日到期；题目首次作答（无论对错）即建立 `question` 复习状态并次日到期，答错同时进入错题本；首答题归属「待明日新卡」，不计入今日「新卡」数。移出错题本只删错题标记，保留复习调度；删除闪卡时同步删除对应 `review_state`。
 - **幂等与防重**：评分请求携带 `idempotencyKey`，同一 `review_state` 重放返回 `alreadyProcessed=true` 且不再推进调度（键存 `review_state.last_grade_key`）；作答请求同键重放不重复写 `attempts`（`attempts.idempotency_key` + 唯一部分索引）；会话从 localStorage 恢复时以服务端 `reviewedKeys` / `remainingKeys` 剔除已评分项；客户端仅在落库成功后推进。
 
 ### FSRS 迁移评估（暂不迁移）
 
-- 当前 `review_state` 只有 `ease / interval_days / reps / lapses / due_at / last_reviewed_at / last_grade_key`，可近似映射 FSRS 的 stability/difficulty，但没有逐次评分流水；FSRS 的参数优化依赖完整复习日志，历史缺失是主要阻碍。
+- 当前 `review_state` 只有 `ease / interval_days / reps / lapses / due_at / last_reviewed_at / last_grade_key`，可近似映射 FSRS 的 stability/difficulty；Stage 2.11 已新增 `review_logs` 逐次评分流水，参数优化所需的数据基础已具备。
 - 直接替换为 `ts-fsrs` 需要新增依赖，并把现有状态冷启动近似迁移，首轮间隔可能跳变，收益不确定。
-- 结论：保留 SM-2 基线。后续若迁移，先新增 `review_logs`（item_type/item_id/rating/reviewed_at）记录每次评分，让 SM-2 与 FSRS 并行运行一段时间对比保持率与每日工作量，再决定切换；现有字段继续作为展示与回退依据。
+- 结论：暂保留 SM-2 基线。后续若迁移，先引入 FSRS 实现并与 SM-2 并行运行一段时间，用 `review_logs` 对比保持率与每日工作量，再决定切换；现有字段继续作为展示与回退依据。
 
 ## 学习概览
 
@@ -284,6 +285,7 @@ attempts(id, question_id, document_id, answer, is_correct, graded_by, idempotenc
 wrong_answers(id, question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at)
 flashcards(id, type, source_kind, source_id, front, back, note, created_at)
 review_state(id, item_type, item_id, ease, interval_days, reps, lapses, due_at, last_reviewed_at, last_grade_key)
+review_logs(id, item_type, item_id, grade, was_new, ease_before, interval_before, reps_before, lapses_before, ease_after, interval_after, reps_after, lapses_after, due_after, reviewed_at)
 ai_tasks(id, document_id, kind, total_batches, next_batch, status, inserted, skipped, error, created_at, updated_at)
 document_assets(id, document_id, slide, name, file_path, bbox, created_at)
 ```

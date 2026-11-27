@@ -49,7 +49,7 @@ export default function OverviewPage() {
             今日复习
           </h2>
           <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
-            每日上限 {review.limit} 项
+            每日上限 到期 {review.dueLimit} · 新卡 {review.newLimit}
           </span>
         </div>
 
@@ -57,7 +57,7 @@ export default function OverviewPage() {
           <StatCard
             label="今日已复习"
             value={review.reviewedTotal}
-            hint={`闪卡 ${review.reviewedFlashcards} · 题 ${review.reviewedQuestions}（错题 ${review.reviewedWrongQuestions}）`}
+            hint={`闪卡 ${review.reviewedFlashcards} · 题 ${review.reviewedQuestions}（错题 ${review.reviewedWrongQuestions}）；到期 ${review.reviewedDue} · 新卡 ${review.reviewedNew}`}
           />
           <StatCard
             label="今日还剩"

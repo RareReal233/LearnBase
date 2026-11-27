@@ -9,9 +9,9 @@ import {
   saveMineruSettings,
 } from '@/lib/mineru/settings';
 import {
-  parseReviewDailyLimit,
-  readReviewDailyLimit,
-  saveReviewDailyLimit,
+  parseReviewLimit,
+  readReviewLimits,
+  saveReviewLimits,
 } from '@/lib/review/settings';
 
 export const runtime = 'nodejs';
@@ -20,6 +20,11 @@ export const dynamic = 'force-dynamic';
 const NO_STORE = { 'cache-control': 'no-store' } as const;
 
 const AI_FIELDS = ['provider', 'baseUrl', 'model', 'apiKey'];
+
+function toReviewPayload() {
+  const limits = readReviewLimits();
+  return { dueLimit: limits.due, newLimit: limits.new };
+}
 
 /** 返回当前配置：AI Key 与 MinerU Token 均只返回掩码。 */
 export async function GET(request: Request) {
@@ -33,7 +38,7 @@ export async function GET(request: Request) {
       ok: true,
       settings: getPublicAISettings(),
       mineru: getPublicMineruSettings(),
-      review: { dailyLimit: readReviewDailyLimit() },
+      review: toReviewPayload(),
     },
     { headers: NO_STORE },
   );
@@ -55,7 +60,8 @@ export async function PUT(request: Request) {
   const body = raw as Record<string, unknown>;
   const hasAI = AI_FIELDS.some((field) => field in body);
   const hasMineru = 'mineruEnabled' in body || 'mineruToken' in body;
-  const hasReview = 'reviewDailyLimit' in body;
+  const hasReview =
+    'reviewDueLimit' in body || 'reviewNewLimit' in body || 'reviewDailyLimit' in body;
 
   if (!hasAI && !hasMineru && !hasReview) {
     return NextResponse.json({ ok: false, error: '没有需要保存的配置。' }, { status: 400, headers: NO_STORE });
@@ -98,11 +104,39 @@ export async function PUT(request: Request) {
   }
 
   if (hasReview) {
-    const parsed = parseReviewDailyLimit(body.reviewDailyLimit);
-    if (!parsed.ok) {
-      return NextResponse.json({ ok: false, error: parsed.error }, { status: 400, headers: NO_STORE });
+    const current = readReviewLimits();
+
+    // 兼容旧客户端的单一上限：未提供分项时，同一数值同时用于到期卡与新卡。
+    const legacyParsed =
+      'reviewDailyLimit' in body ? parseReviewLimit(body.reviewDailyLimit, '每日复习上限') : null;
+    if (legacyParsed && !legacyParsed.ok) {
+      return NextResponse.json({ ok: false, error: legacyParsed.error }, { status: 400, headers: NO_STORE });
     }
-    saveReviewDailyLimit(parsed.value);
+
+    const dueParsed =
+      'reviewDueLimit' in body
+        ? parseReviewLimit(body.reviewDueLimit, '到期卡每日上限')
+        : legacyParsed && legacyParsed.ok
+          ? legacyParsed
+          : null;
+    if (dueParsed && !dueParsed.ok) {
+      return NextResponse.json({ ok: false, error: dueParsed.error }, { status: 400, headers: NO_STORE });
+    }
+
+    const newParsed =
+      'reviewNewLimit' in body
+        ? parseReviewLimit(body.reviewNewLimit, '新卡每日上限')
+        : legacyParsed && legacyParsed.ok
+          ? legacyParsed
+          : null;
+    if (newParsed && !newParsed.ok) {
+      return NextResponse.json({ ok: false, error: newParsed.error }, { status: 400, headers: NO_STORE });
+    }
+
+    saveReviewLimits({
+      due: dueParsed?.ok ? dueParsed.value : current.due,
+      new: newParsed?.ok ? newParsed.value : current.new,
+    });
   }
 
   return NextResponse.json(
@@ -110,7 +144,7 @@ export async function PUT(request: Request) {
       ok: true,
       settings: getPublicAISettings(),
       mineru: getPublicMineruSettings(),
-      review: { dailyLimit: readReviewDailyLimit() },
+      review: toReviewPayload(),
     },
     { headers: NO_STORE },
   );

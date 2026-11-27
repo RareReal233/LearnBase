@@ -1,5 +1,9 @@
 import { getDb } from '../db';
-import { REVIEW_LIMIT_KEY } from '../review/settings';
+import {
+  LEGACY_REVIEW_LIMIT_KEY,
+  REVIEW_DUE_LIMIT_KEY,
+  REVIEW_NEW_LIMIT_KEY,
+} from '../review/settings';
 import type { BackupCounts } from './types';
 
 export type BackupPreview = {
@@ -514,6 +518,7 @@ export function restoreBackup(raw: unknown): { counts: BackupCounts; preview: Ba
 
   const run = db.transaction(() => {
     db.exec(`
+      DELETE FROM review_logs;
       DELETE FROM review_state;
       DELETE FROM attempts;
       DELETE FROM wrong_answers;
@@ -683,16 +688,19 @@ export function restoreBackup(raw: unknown): { counts: BackupCounts; preview: Ba
       );
     }
 
-    const limitSetting = backup.settings.find((row) => row.key === REVIEW_LIMIT_KEY);
-    if (limitSetting) {
-      const limit = Number.parseInt(limitSetting.value, 10);
-      if (Number.isInteger(limit) && limit > 0) {
-        db.prepare(
-          `INSERT INTO settings (key, value) VALUES (?, ?)
-             ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
-        ).run(REVIEW_LIMIT_KEY, String(limit));
-      }
-    }
+    // 恢复复习上限：优先分项键；旧备份只有单一上限时，同时应用到到期卡与新卡。
+    const settingsByKey = new Map(backup.settings.map((row) => [row.key, row.value]));
+    const legacyLimit = settingsByKey.get(LEGACY_REVIEW_LIMIT_KEY);
+    const restoreLimit = (key: string, raw: string | undefined) => {
+      const parsed = Number.parseInt(raw ?? '', 10);
+      if (!Number.isInteger(parsed) || parsed <= 0) return;
+      db.prepare(
+        `INSERT INTO settings (key, value) VALUES (?, ?)
+           ON CONFLICT(key) DO UPDATE SET value = excluded.value`,
+      ).run(key, String(parsed));
+    };
+    restoreLimit(REVIEW_DUE_LIMIT_KEY, settingsByKey.get(REVIEW_DUE_LIMIT_KEY) ?? legacyLimit);
+    restoreLimit(REVIEW_NEW_LIMIT_KEY, settingsByKey.get(REVIEW_NEW_LIMIT_KEY) ?? legacyLimit);
   });
 
   run();

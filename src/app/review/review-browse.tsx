@@ -9,6 +9,8 @@ type Props = {
   browse: ReviewBrowse;
 };
 
+const PAGE_SIZE = 20;
+
 const STATUS_META: Record<
   ReviewBrowseStatus,
   { label: string; className: string }
@@ -34,11 +36,23 @@ function sourceHref(item: ReviewBrowseItem): string | null {
 
 export function ReviewBrowsePanel({ browse }: Props) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  const [keyword, setKeyword] = useState('');
+  const [shown, setShown] = useState<Record<string, number>>({});
 
   const groups: Array<{ key: string; title: string; hint: string; items: ReviewBrowseItem[] }> = [
     { key: 'question', title: '题目', hint: '错题与首答入队题目', items: browse.question },
     { key: 'flashcard', title: '闪卡', hint: '知识 / 错题 / 记忆闪卡', items: browse.flashcard },
   ];
+
+  const normalizedKeyword = keyword.trim().toLowerCase();
+  const filteredGroups = groups.map((group) => ({
+    ...group,
+    filtered: normalizedKeyword
+      ? group.items.filter((item) =>
+          `${item.summary} ${item.source ?? ''}`.toLowerCase().includes(normalizedKeyword),
+        )
+      : group.items,
+  }));
 
   return (
     <section className="mt-6" aria-labelledby="review-browse-heading">
@@ -47,16 +61,46 @@ export function ReviewBrowsePanel({ browse }: Props) {
           <h2 id="review-browse-heading" className="app-subheading">
             今日待复习
           </h2>
-          <p className="mt-1 text-meta app-subtle">只读浏览区：查看今日到期与已评分项，不在此作答。</p>
+          <p className="mt-1 text-meta app-subtle">
+            只读浏览区：查看今日到期与已评分项，不在此作答；可按题干或来源筛选。
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="search"
+            value={keyword}
+            onChange={(event) => {
+              setKeyword(event.target.value);
+              setShown({});
+            }}
+            placeholder="筛选题干或来源"
+            aria-label="筛选今日待复习"
+            className="h-9 w-56 rounded-control border border-line-strong bg-surface px-3 text-body text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          />
+          {keyword ? (
+            <button
+              type="button"
+              onClick={() => {
+                setKeyword('');
+                setShown({});
+              }}
+              className="inline-flex h-9 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+            >
+              清除
+            </button>
+          ) : null}
         </div>
       </div>
 
-      {groups.map((group) => {
-        const isExpanded = Boolean(expanded[group.key]);
+      {filteredGroups.map((group) => {
+        const isExpanded = normalizedKeyword.length > 0 || Boolean(expanded[group.key]);
         const due = countStatus(group.items, 'due');
         const reviewed = countStatus(group.items, 'reviewed');
         const tomorrow = countStatus(group.items, 'tomorrow');
         const fresh = countStatus(group.items, 'new');
+        const visibleCount = shown[group.key] ?? PAGE_SIZE;
+        const visibleItems = group.filtered.slice(0, visibleCount);
+        const remaining = group.filtered.length - visibleItems.length;
 
         return (
           <div key={group.key} className="mt-3 rounded-card border border-line bg-surface p-4">
@@ -77,6 +121,7 @@ export function ReviewBrowsePanel({ browse }: Props) {
                 <span className="text-meta app-subtle">（{group.hint}）</span>
                 <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
                   共 {group.items.length} 项
+                  {normalizedKeyword ? ` · 匹配 ${group.filtered.length}` : ''}
                 </span>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-meta">
@@ -96,13 +141,14 @@ export function ReviewBrowsePanel({ browse }: Props) {
             </div>
 
             {isExpanded ? (
-              group.items.length === 0 ? (
+              group.filtered.length === 0 ? (
                 <p className="mt-3 rounded-control border border-dashed border-line-strong px-3 py-4 text-center text-body app-subtle">
-                  今日暂无{group.title}。
+                  {normalizedKeyword ? '没有匹配的条目。' : `今日暂无${group.title}。`}
                 </p>
               ) : (
-                <ul className="mt-3 grid gap-2 md:grid-cols-2">
-                  {group.items.map((item) => {
+                <>
+                  <ul className="mt-3 grid gap-2 md:grid-cols-2">
+                    {visibleItems.map((item) => {
                     const meta = STATUS_META[item.status];
                     const href = sourceHref(item);
 
@@ -142,7 +188,24 @@ export function ReviewBrowsePanel({ browse }: Props) {
                       </li>
                     );
                   })}
-                </ul>
+                  </ul>
+                  {remaining > 0 ? (
+                    <div className="mt-3 text-center">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setShown((current) => ({
+                            ...current,
+                            [group.key]: (current[group.key] ?? PAGE_SIZE) + PAGE_SIZE,
+                          }))
+                        }
+                        className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-4 text-meta text-muted hover:bg-canvas hover:text-ink"
+                      >
+                        显示更多（剩余 {remaining} 项）
+                      </button>
+                    </div>
+                  ) : null}
+                </>
               )
             ) : null}
           </div>
