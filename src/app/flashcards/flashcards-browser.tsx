@@ -41,6 +41,8 @@ export function FlashcardsBrowser({ cards }: Props) {
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedTags, setSelectedTags] = useState<ItemTag[]>([]);
+  const [selectedCardIds, setSelectedCardIds] = useState<number[]>([]);
+  const [batchBusy, setBatchBusy] = useState(false);
   const { tagsByItem, setItemTags } = useItemTags(
     'flashcard',
     cards.map((card) => card.id),
@@ -157,6 +159,33 @@ export function FlashcardsBrowser({ cards }: Props) {
     }
   }
 
+  async function removeSelected() {
+    if (selectedCardIds.length === 0) return;
+    if (!window.confirm(`删除选中的 ${selectedCardIds.length} 张闪卡？`)) return;
+
+    setBatchBusy(true);
+    setError(null);
+
+    try {
+      for (const id of selectedCardIds) {
+        const response = await fetch(`/api/flashcards/${id}`, { method: 'DELETE' });
+        const data = (await response.json().catch(() => null)) as
+          | { ok?: boolean; error?: string }
+          | null;
+        if (!response.ok || !data?.ok) {
+          setError(data?.error ?? `删除失败（HTTP ${response.status}）。`);
+          return;
+        }
+      }
+      setSelectedCardIds([]);
+      router.refresh();
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBatchBusy(false);
+    }
+  }
+
   async function saveManual() {
     setManualBusy(true);
     setError(null);
@@ -263,7 +292,10 @@ export function FlashcardsBrowser({ cards }: Props) {
               type="button"
               role="tab"
               aria-selected={tab === item.key}
-              onClick={() => setTab(item.key)}
+              onClick={() => {
+                setTab(item.key);
+                setSelectedCardIds([]);
+              }}
               className={tabClass(tab === item.key)}
             >
               {item.label}
@@ -272,7 +304,7 @@ export function FlashcardsBrowser({ cards }: Props) {
           );
         })}
       </div>
-      <div className="mt-3">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <TagFilterBar
           selected={selectedTags}
           onToggle={(tag) =>
@@ -282,6 +314,26 @@ export function FlashcardsBrowser({ cards }: Props) {
           }
           onClear={() => setSelectedTags([])}
         />
+        {selectedCardIds.length > 0 ? (
+          <div className="flex items-center gap-2">
+            <span className="text-meta app-subtle">已选 {selectedCardIds.length} 张</span>
+            <button
+              type="button"
+              onClick={() => setSelectedCardIds([])}
+              className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+            >
+              清除选择
+            </button>
+            <button
+              type="button"
+              disabled={batchBusy}
+              onClick={() => void removeSelected()}
+              className="inline-flex h-8 items-center rounded-control border border-danger-line px-3 text-meta text-danger hover:bg-danger-surface disabled:opacity-60"
+            >
+              {batchBusy ? '删除中…' : '删除选中'}
+            </button>
+          </div>
+        ) : null}
       </div>
 
       {tab === 'memory' ? (
@@ -559,6 +611,21 @@ export function FlashcardsBrowser({ cards }: Props) {
                             />
                           </div>
                           <div className="mt-3 flex flex-wrap gap-2">
+                            <label className="inline-flex h-8 items-center gap-1 rounded-control border border-line-strong px-3 text-meta text-muted">
+                              <input
+                                type="checkbox"
+                                checked={selectedCardIds.includes(card.id)}
+                                onChange={() =>
+                                  setSelectedCardIds((current) =>
+                                    current.includes(card.id)
+                                      ? current.filter((value) => value !== card.id)
+                                      : [...current, card.id],
+                                  )
+                                }
+                                aria-label="选择这张闪卡"
+                              />
+                              选择
+                            </label>
                             <button
                               type="button"
                               onClick={() => startEdit(card)}

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { getOverview } from '@/lib/overview/repository';
+import { getTagStats } from '@/lib/tags/stats';
 
 export const dynamic = 'force-dynamic';
 
@@ -35,6 +36,11 @@ export default async function OverviewPage({
   const rangeDays = range === '30' ? 30 : 7;
   const overview = getOverview(new Date(), rangeDays);
   const { content, review, forecast, streak, trend, reviewLogs, reviewLogDocuments } = overview;
+  const tagStats = getTagStats(new Date(overview.generatedAt));
+  const taggedTotal = tagStats.reduce(
+    (sum, stat) => sum + stat.knowledgePoints + stat.questions + stat.flashcards,
+    0,
+  );
   const maxForecast = Math.max(1, ...forecast.map((day) => day.total));
   const maxTrend = Math.max(1, ...trend.map((day) => Math.max(day.attempts, day.reviewed)));
   const maxLog = Math.max(1, ...reviewLogs.days.map((day) => day.total));
@@ -161,6 +167,53 @@ export default async function OverviewPage({
             value={review.limitReached ? '已满' : '进行中'}
             hint="SM-2 调度 · 每日上限"
           />
+        </div>
+      </section>
+
+      <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-tags-heading">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 id="overview-tags-heading" className="app-subheading">
+              认知标签分布
+            </h2>
+            <p className="mt-1 text-meta app-subtle">
+              按「记忆 / 理解 / 应用」统计绑定条目；已掌握指复习次数 ≥ 2 且间隔 ≥ 7 天。
+            </p>
+          </div>
+          <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+            已标记 {taggedTotal} 条
+          </span>
+        </div>
+
+        <div className="mt-3 overflow-x-auto">
+          <table className="w-full min-w-[520px] text-left text-body">
+            <thead className="border-b border-line bg-canvas text-meta tracking-wide app-subtle uppercase">
+              <tr>
+                <th scope="col" className="px-3 py-2 font-medium">标签</th>
+                <th scope="col" className="px-3 py-2 font-medium">知识点</th>
+                <th scope="col" className="px-3 py-2 font-medium">题目</th>
+                <th scope="col" className="px-3 py-2 font-medium">闪卡</th>
+                <th scope="col" className="px-3 py-2 font-medium">已掌握</th>
+                <th scope="col" className="px-3 py-2 font-medium">今日到期</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-line">
+              {tagStats.map((stat) => (
+                <tr key={stat.tag}>
+                  <td className="px-3 py-2">
+                    <span className="inline-flex h-6 items-center rounded-full border border-accent-line bg-accent-surface px-2 text-meta text-accent">
+                      {stat.tag}
+                    </span>
+                  </td>
+                  <td className="px-3 py-2 app-muted">{stat.knowledgePoints}</td>
+                  <td className="px-3 py-2 app-muted">{stat.questions}</td>
+                  <td className="px-3 py-2 app-muted">{stat.flashcards}</td>
+                  <td className="px-3 py-2 app-muted">{stat.mastered}</td>
+                  <td className="px-3 py-2 app-muted">{stat.dueToday}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </section>
 

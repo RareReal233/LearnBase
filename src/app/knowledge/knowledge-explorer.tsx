@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { KnowledgePanel } from '@/app/documents/[id]/knowledge-panel';
+import { AiTagButton } from '@/components/ai-tag-button';
 import { TagFilterBar, matchesTags, useItemTags } from '@/components/tag-controls';
 import { BATCH_SIZE } from '@/lib/extract/types';
 import type { ItemTag } from '@/lib/tags/constants';
@@ -116,6 +117,17 @@ export function KnowledgeExplorer({
   }, [documents, points, documentFilter, keyword, tagsByItem, selectedTags]);
 
   const visibleCount = groups.reduce((sum, group) => sum + group.items.length, 0);
+
+  const untaggedVisible = useMemo(
+    () =>
+      groups
+        .flatMap((group) => group.items)
+        .filter((point) => (tagsByItem[point.id] ?? []).length === 0)
+        .slice(0, 20)
+        .map((point) => ({ id: point.id, label: point.title })),
+    [groups, tagsByItem],
+  );
+
   const selectedDocument = documents.find((document) => String(document.id) === generatorDoc);
 
   function toggleCollapsed(documentId: number) {
@@ -425,9 +437,17 @@ export function KnowledgeExplorer({
             onClear={() => setSelectedTags([])}
           />
         </div>
-        <p className="mt-3 text-meta app-subtle">
-          共 {points.length} 条知识点，当前显示 {visibleCount} 条
-        </p>
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+          <p className="text-meta app-subtle">
+            共 {points.length} 条知识点，当前显示 {visibleCount} 条
+          </p>
+          <AiTagButton
+            itemType="knowledge_point"
+            candidates={untaggedVisible}
+            tagsByItem={tagsByItem}
+            onApplied={(id, tags) => setItemTags(id, tags)}
+          />
+        </div>
       </div>
 
       {error ? (

@@ -1,0 +1,191 @@
+'use client';
+
+import { useState } from 'react';
+import { ITEM_TAGS, type ItemTag, type TagItemType } from '@/lib/tags/constants';
+
+type Candidate = { id: number; label: string };
+type Suggestion = { id: number; tags: ItemTag[] };
+
+type Props = {
+  itemType: TagItemType;
+  /** 当前筛选结果中尚未打标签的条目（最多 20 条）。 */
+  candidates: Candidate[];
+  tagsByItem: Record<number, ItemTag[]>;
+  onApplied: (id: number, tags: ItemTag[]) => void;
+};
+
+function mergeTags(existing: ItemTag[], suggested: ItemTag[]): ItemTag[] {
+  const set = new Set([...existing, ...suggested]);
+  return ITEM_TAGS.filter((tag) => set.has(tag));
+}
+
+/** 显式触发的 AI 标签建议：预览确认后合并写入，不覆盖已有标签。 */
+export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Props) {
+  const [open, setOpen] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [applyBusy, setApplyBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [suggestions, setSuggestions] = useState<Suggestion[]>([]);
+  const [selected, setSelected] = useState<number[]>([]);
+
+  const labelById = new Map(candidates.map((item) => [item.id, item.label]));
+
+  async function openDialog() {
+    setOpen(true);
+    setBusy(true);
+    setError(null);
+    setSuggestions([]);
+    setSelected([]);
+
+    try {
+      const response = await fetch('/api/tags/suggest', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ itemType, ids: candidates.map((item) => item.id) }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; suggestions?: Suggestion[]; error?: string }
+        | null;
+      if (!response.ok || !data?.ok || !data.suggestions) {
+        setError(data?.error ?? `生成建议失败（HTTP ${response.status}）。`);
+        return;
+      }
+      setSuggestions(data.suggestions);
+      setSelected(data.suggestions.map((item) => item.id));
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function toggle(id: number) {
+    setSelected((current) =>
+      current.includes(id) ? current.filter((value) => value !== id) : [...current, id],
+    );
+  }
+
+  async function apply() {
+    const picked = suggestions.filter((item) => selected.includes(item.id));
+    if (picked.length === 0) {
+      setOpen(false);
+      return;
+    }
+
+    setApplyBusy(true);
+    setError(null);
+
+    try {
+      for (const item of picked) {
+        const tags = mergeTags(tagsByItem[item.id] ?? [], item.tags);
+        const response = await fetch('/api/tags', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ itemType, itemId: item.id, tags }),
+        });
+        const data = (await response.json().catch(() => null)) as
+          | { ok?: boolean; tags?: ItemTag[]; error?: string }
+          | null;
+        if (!response.ok || !data?.ok) {
+          setError(data?.error ?? `保存失败（HTTP ${response.status}）。`);
+          return;
+        }
+        onApplied(item.id, data.tags ?? tags);
+      }
+      setOpen(false);
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setApplyBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <button
+        type="button"
+        disabled={candidates.length === 0}
+        onClick={() => void openDialog()}
+        title={
+          candidates.length === 0
+            ? '当前筛选结果均已打标签'
+            : `将把 ${candidates.length} 条未打标签的内容发送到模型服务商`
+        }
+        className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5 disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        AI 建议标签（{candidates.length}）
+      </button>
+
+      {open ? (
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
+          <div className="w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-card">
+            <h3 className="text-body font-semibold text-ink">AI 标签建议</h3>
+            <p className="mt-1 text-meta app-subtle">
+              条目的标题/题干与内容摘要将发送到你配置的模型服务商；建议不会自动写入，勾选后点击「应用」。
+            </p>
+
+            {busy ? <p className="mt-4 text-body app-muted">正在生成建议…</p> : null}
+            {error ? <p className="mt-3 text-meta text-danger">{error}</p> : null}
+
+            {!busy && suggestions.length > 0 ? (
+              <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto">
+                {suggestions.map((item) => (
+                  <li
+                    key={item.id}
+                    className="flex items-start gap-2 rounded-control border border-line bg-canvas px-3 py-2"
+                  >
+                    <input
+                      type="checkbox"
+                      checked={selected.includes(item.id)}
+                      onChange={() => toggle(item.id)}
+                      className="mt-1"
+                      aria-label={`应用第 ${item.id} 条`}
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="line-clamp-2 text-body text-ink">
+                        {labelById.get(item.id) ?? `条目 ${item.id}`}
+                      </p>
+                      <div className="mt-1 flex flex-wrap gap-1">
+                        {item.tags.map((tag) => (
+                          <span
+                            key={tag}
+                            className="inline-flex h-6 items-center rounded-full border border-accent-line bg-accent-surface px-2 text-meta text-accent"
+                          >
+                            {tag}
+                          </span>
+                        ))}
+                      </div>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            ) : null}
+
+            {!busy && !error && suggestions.length === 0 ? (
+              <p className="mt-4 text-body app-subtle">AI 未返回可用的标签建议。</p>
+            ) : null}
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={applyBusy}
+                onClick={() => setOpen(false)}
+                className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={busy || applyBusy || suggestions.length === 0}
+                onClick={() => void apply()}
+                className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+              >
+                {applyBusy ? '应用中…' : `应用选中（${selected.length}）`}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}

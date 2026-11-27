@@ -47,6 +47,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.13 | 备份合并追加、恢复前自动快照、评分日志 CSV 导出、概览 7/30 天切换 | 已完成 |
 | Stage 2.14 | 合并自然键补充已有资料、快照保留与清理、CSV 时间/资料过滤、合并逐资料明细 | 已完成 |
 | Stage 3.0 | 删除与回收站（软删、分类恢复、清空二次确认）+ 认知标签（记忆/理解/应用，多选叠加筛选） | 已完成 |
+| Stage 3.1 | 标签与回收站增强：AI 标签建议（显式触发预览）、回收站搜索与多选批量恢复、闪卡批量删除、概览标签分布 | 已完成 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3-export。
 
@@ -60,6 +61,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - 删除与回收站（Stage 3.0 起）：删除一律软删（相关表加 `deleted_at`，NULL 为未删），进回收站按类型分类，仅清空回收站时物理删除（含磁盘原文件与 slides 资产）；删除文档可选「仅删文档」或「一并删除关联内容」，恢复文档时后者成批恢复；被删项的复习调度暂停（不进今日队列），恢复后重新生效。
 - 认知标签（Stage 3.0 起）：记忆/理解/应用三类型（常量数组，可扩展），绑定关系存 `item_tags(item_type, item_id, tag)`，知识点/题目/闪卡卡面展示、支持多选叠加筛选（同时含所有选中标签）。
 - Stage 3.0 实现：软删列与迁移在 `src/lib/db.ts`（`migrateSoftDeleteColumns`）；回收站读写与级联恢复在 `src/lib/trash/repository.ts`（级联删除用同一时间戳，恢复文档按时间戳成批恢复；清空回收站物理删除记录、依赖数据与 `data/files/<id>`）；接口 `src/app/api/trash/`、`src/app/api/documents/[id]`（GET 计数 / DELETE 两种模式）；页面 `/trash` 与 `src/components/delete-document-button.tsx`、`src/components/tag-controls.tsx`。标签常量和读写分别在 `src/lib/tags/constants.ts`、`repository.ts`，接口 `/api/tags`（GET 支持 `ids` 批量）。复习仓库/概览/搜索/刷题/备份统一通过 SQL 过滤「本项已删或来源文档已删」，`review_state` 不删除，恢复后自动重新生效。
+- Stage 3.1 实现：AI 标签建议在 `src/lib/tags/ai.ts` + `POST /api/tags/suggest`（用户显式触发、限流 20 次/分钟、单次 ≤20 条，只发送标题/题干与 200 字摘要，只返回建议不写库；前端 `src/components/ai-tag-button.tsx` 预览勾选后与已有标签合并写入）；回收站页支持关键词搜索、分组全选/多选批量恢复；闪卡页支持多选批量删除；概览的标签分布与掌握度在 `src/lib/tags/stats.ts`（已掌握 = reps ≥ 2 且 interval ≥ 7 天）。
 - 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
 - 关键文件：
   - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。
@@ -84,7 +86,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - Key 与用户文档内容只允许发往用户在 `/settings` 配置的 Base URL；不接任何遥测；服务端日志不记录请求体。
 - 用户文档出站通道仅限两条：① 用户配置的模型服务商；② MinerU 云端解析（须用户在设置页显式开启并填写 Token，上传前 UI 明确提示文件将上传至 MinerU）。MinerU Token 与 API Key 同等保密：掩码返回、回显前 redact、不入日志。
 - 所有写路由必须经 `src/lib/http/guard.ts` 同源校验，不得绕过或削弱；错误响应沿用 `{ ok: false, error }` + `no-store`。
-- 连通性/测试请求固定发送合成文本 `ping`；知识点抽取、知识闪卡生成、记忆闪卡 AI 代写是仅有的可发送用户文档/输入内容的通道，且必须由用户在页面上显式触发。错题闪卡本地拼装，不调用 AI。
+- 连通性/测试请求固定发送合成文本 `ping`；知识点抽取、知识闪卡生成、记忆闪卡 AI 代写、认知标签建议（Stage 3.1 起）是仅有的可发送用户文档/输入内容的通道，且必须由用户在页面上显式触发。标签建议只发送标题/题干与 200 字摘要，需在弹层预览确认后才写库。错题闪卡本地拼装，不调用 AI。
 - `.gitignore` 覆盖 `.env*`（`!.env.example`）与 `data/`；任何验收里 `git status` 不得出现这两者下的文件。
 - 示例/种子数据一律为合成内容并注释声明。
 - 已知遗留（不主动修）：出站 DNS 校验 TOCTOU（单机场景接受）；Key 明文存储；限流为进程内内存；私网段放行以兼容本地模型服务。

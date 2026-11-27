@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
+import { AiTagButton } from '@/components/ai-tag-button';
 import { LatexText } from '@/components/latex-text';
 import { TagEditor, TagFilterBar, matchesTags, useItemTags } from '@/components/tag-controls';
 import { BATCH_SIZE } from '@/lib/extract/types';
@@ -108,6 +109,18 @@ export function QuestionsBrowser({
   );
 
   const favoriteCount = questions.filter((question) => isFavorited(question)).length;
+
+  const untaggedVisible = useMemo(
+    () =>
+      filtered
+        .filter((question) => (tagsByItem[question.id] ?? []).length === 0)
+        .slice(0, 20)
+        .map((question) => ({
+          id: question.id,
+          label: question.stem.length > 60 ? `${question.stem.slice(0, 60)}…` : question.stem,
+        })),
+    [filtered, tagsByItem],
+  );
 
   const visibleSelected = useMemo(
     () => filtered.filter((question) => selected.includes(question.id)).map((question) => question.id),
@@ -484,7 +497,7 @@ export function QuestionsBrowser({
                 ))}
               </select>
             </div>
-            <div className="sm:col-span-2">
+            <div className="sm:col-span-2 flex flex-wrap items-center justify-between gap-2">
               <TagFilterBar
                 selected={selectedTags}
                 onToggle={(tag) =>
@@ -495,6 +508,12 @@ export function QuestionsBrowser({
                   )
                 }
                 onClear={() => setSelectedTags([])}
+              />
+              <AiTagButton
+                itemType="question"
+                candidates={untaggedVisible}
+                tagsByItem={tagsByItem}
+                onApplied={(id, tags) => setItemTags(id, tags)}
               />
             </div>
           </div>
