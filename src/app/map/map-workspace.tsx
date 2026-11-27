@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useMemo, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useState, type DragEvent } from 'react';
 import type {
   LearningMap,
   LocationOption,
@@ -36,27 +36,96 @@ const LEVEL_LABELS: Record<MapLevel, string> = {
   subsection: '小节',
 };
 
+const ITEM_TYPE_LABELS = {
+  knowledge: '知识点',
+  question: '题目',
+  flashcard: '闪卡',
+} as const;
+
 const DIFFICULTY_OPTIONS = [1, 2, 3, 4, 5];
 
 function sortByOrdinal(nodes: MapNodeRecord[]): MapNodeRecord[] {
   return [...nodes].sort((a, b) => a.ordinal - b.ordinal || a.id - b.id);
 }
 
-/** 深度优先找出第一个未勾选完成的节点。 */
-function findNextNode(nodes: MapNodeRecord[]): MapNodeRecord | null {
+/** 阅读进度：localStorage 当前页相对节点页码区间的比例；无阅读记录按 0 计。 */
+function readingPercent(node: MapNodeRecord, readerUnit: number | null): number | null {
+  const { readingStart, readingEnd } = node.progress;
+  if (readingStart === null || readingEnd === null) return null;
+  const unit = readerUnit ?? 0;
+  if (unit < readingStart) return 0;
+  const span = Math.max(1, readingEnd - readingStart + 1);
+  return Math.round(((Math.min(unit, readingEnd) - readingStart + 1) / span) * 100);
+}
+
+function overallPercent(node: MapNodeRecord, readerUnit: number | null): number | null {
+  const values = [
+    readingPercent(node, readerUnit),
+    node.progress.review,
+    node.progress.practice,
+  ].filter((value): value is number => value !== null);
+  if (values.length === 0) return null;
+  return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
+}
+
+function MiniProgress({ node, readerUnit }: { node: MapNodeRecord; readerUnit: number | null }) {
+  const reading = readingPercent(node, readerUnit);
+  const overall = overallPercent(node, readerUnit);
+  const rows: Array<{ label: string; value: number | null; color: string }> = [
+    { label: '阅读', value: reading, color: 'bg-brand' },
+    { label: '复习', value: node.progress.review, color: 'bg-accent' },
+    { label: '习题', value: node.progress.practice, color: 'bg-warning' },
+  ];
+
+  return (
+    <div className="mt-1 space-y-0.5">
+      <div className="flex items-center justify-between text-meta">
+        <span className="app-subtle">总体</span>
+        <span className="text-ink">{overall === null ? '—' : `${overall}%`}</span>
+      </div>
+      {rows.map((row) => (
+        <div key={row.label} className="flex items-center gap-1 text-meta">
+          <span className="w-6 shrink-0 app-subtle">{row.label}</span>
+          <div className="h-1 flex-1 overflow-hidden rounded-full bg-canvas">
+            <div className={`h-full ${row.color}`} style={{ width: `${row.value ?? 0}%` }} />
+          </div>
+          <span className="w-8 text-right app-subtle">
+            {row.value === null ? '—' : `${row.value}%`}
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * 下一步建议口径：按章顺序找第一个未自判完成、且尚未全部完成的章，
+ * 在该章下按顺序取第一个未完成且总体进度 < 100% 的节/小节；没有子节点时取该章本身。
+ */
+function findNextNode(nodes: MapNodeRecord[], readerUnit: number | null): MapNodeRecord | null {
   const childrenOf = (parentId: number | null) =>
     sortByOrdinal(nodes.filter((node) => node.parentId === parentId));
 
-  const visit = (list: MapNodeRecord[]): MapNodeRecord | null => {
-    for (const node of list) {
-      if (!node.doneByUser) return node;
-      const child = visit(childrenOf(node.id));
-      if (child) return child;
+  const collectDescendants = (parentId: number): MapNodeRecord[] => {
+    const result: MapNodeRecord[] = [];
+    for (const child of childrenOf(parentId)) {
+      result.push(child, ...collectDescendants(child.id));
     }
-    return null;
+    return result;
   };
 
-  return visit(childrenOf(null));
+  for (const chapter of childrenOf(null)) {
+    if (chapter.doneByUser) continue;
+    const descendants = collectDescendants(chapter.id);
+    const candidate =
+      descendants.find(
+        (node) => !node.doneByUser && (overallPercent(node, readerUnit) ?? 0) < 100,
+      ) ?? descendants.find((node) => !node.doneByUser);
+    if (candidate) return candidate;
+    if ((overallPercent(chapter, readerUnit) ?? 0) < 100) return chapter;
+  }
+
+  return null;
 }
 
 function nodeTitleHref(node: MapNodeRecord): string | null {
@@ -111,11 +180,46 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
 
   const [drag, setDrag] = useState<{ id: number; parentId: number | null } | null>(null);
 
+  const [readerUnit, setReaderUnit] = useState<number | null>(null);
+
+  const [bindTarget, setBindTarget] = useState<MapNodeRecord | null>(null);
+  const [bindLoading, setBindLoading] = useState(false);
+  const [bindSuggestions, setBindSuggestions] = useState<
+    Array<{
+      nodeId: number;
+      nodeTitle: string;
+      itemType: 'knowledge' | 'question' | 'flashcard';
+      itemId: number;
+      itemTitle: string;
+      reason: string;
+    }>
+  >([]);
+  const [bindSelected, setBindSelected] = useState<string[]>([]);
+  const [bindError, setBindError] = useState<string | null>(null);
+  const [bindApplyBusy, setBindApplyBusy] = useState(false);
+
+  const [bindingTarget, setBindingTarget] = useState<MapNodeRecord | null>(null);
+
   const nodes = map?.nodes ?? [];
   const chapters = useMemo(() => sortByOrdinal(nodes.filter((node) => node.level === 'chapter')), [nodes]);
-  const nextNode = useMemo(() => findNextNode(nodes), [nodes]);
+  const nextNode = useMemo(() => findNextNode(nodes, readerUnit), [nodes, readerUnit]);
 
   const mapIds = useMemo(() => new Set(maps.map((item) => item.documentId)), [maps]);
+
+  // 阅读进度来自阅读页写入的 localStorage（按文档记录当前页/slide）。
+  useEffect(() => {
+    if (!map) {
+      setReaderUnit(null);
+      return;
+    }
+    try {
+      const raw = window.localStorage.getItem(`learnbase.reader.page.${map.documentId}`);
+      const value = raw ? Number(raw) : NaN;
+      setReaderUnit(Number.isInteger(value) && value > 0 ? value : null);
+    } catch {
+      setReaderUnit(null);
+    }
+  }, [map?.documentId, map?.updatedAt]);
 
   function openWizard() {
     setWizardOpen(true);
@@ -454,6 +558,97 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
     await callNodes('PATCH', { parentId: target.parentId, orderedIds: ordered });
   }
 
+  function suggestionKey(suggestion: {
+    nodeId: number;
+    itemType: string;
+    itemId: number;
+  }): string {
+    return `${suggestion.nodeId}:${suggestion.itemType}:${suggestion.itemId}`;
+  }
+
+  async function openBind(chapter: MapNodeRecord) {
+    if (!map) return;
+    setBindTarget(chapter);
+    setBindLoading(true);
+    setBindError(null);
+    setBindSuggestions([]);
+    setBindSelected([]);
+
+    try {
+      const response = await fetch(`/api/map/${map.id}/bindings/suggest`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ chapterId: chapter.id }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | {
+            ok?: boolean;
+            suggestions?: Array<{
+              nodeId: number;
+              nodeTitle: string;
+              itemType: 'knowledge' | 'question' | 'flashcard';
+              itemId: number;
+              itemTitle: string;
+              reason: string;
+            }>;
+            error?: string;
+          }
+        | null;
+
+      if (!response.ok || !data?.ok) {
+        setBindError(data?.error ?? `生成建议失败（HTTP ${response.status}）。`);
+        return;
+      }
+      const suggestions = data.suggestions ?? [];
+      setBindSuggestions(suggestions);
+      setBindSelected(suggestions.map((item) => suggestionKey(item)));
+    } catch {
+      setBindError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBindLoading(false);
+    }
+  }
+
+  async function confirmBindings() {
+    if (!map || !bindTarget) return;
+    const picked = bindSuggestions.filter((item) => bindSelected.includes(suggestionKey(item)));
+    if (picked.length === 0) {
+      setBindTarget(null);
+      return;
+    }
+
+    setBindApplyBusy(true);
+    setBindError(null);
+    try {
+      const response = await fetch(`/api/map/${map.id}/bindings`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          chapterId: bindTarget.id,
+          bindings: picked.map((item) => ({
+            nodeId: item.nodeId,
+            itemType: item.itemType,
+            itemId: item.itemId,
+          })),
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; added?: number; error?: string }
+        | null;
+      if (!response.ok || !data?.ok) {
+        setBindError(data?.error ?? `写入失败（HTTP ${response.status}）。`);
+        return;
+      }
+      setBindTarget(null);
+      setNotice(`已写入 ${data.added ?? 0} 条绑定。`);
+      router.refresh();
+    } catch {
+      setBindError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBindApplyBusy(false);
+    }
+  }
+
   function renderChildren(parent: MapNodeRecord, level: MapLevel) {
     const children = sortByOrdinal(nodes.filter((node) => node.parentId === parent.id));
 
@@ -534,6 +729,17 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
                 </div>
               </div>
 
+              <MiniProgress node={child} readerUnit={readerUnit} />
+              {child.progress.bindingCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setBindingTarget(child)}
+                  className="mt-1 rounded-control border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent"
+                >
+                  绑定 {child.progress.bindingCount}
+                </button>
+              ) : null}
+
               {grandchildren.length > 0 ? (
                 <ul className="mt-2 space-y-1 border-l border-line pl-3">
                   {grandchildren.map((sub) => (
@@ -604,6 +810,18 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
                           资源 {sub.resources.length}
                         </button>
                       ) : null}
+                      <div className="w-full">
+                        <MiniProgress node={sub} readerUnit={readerUnit} />
+                        {sub.progress.bindingCount > 0 ? (
+                          <button
+                            type="button"
+                            onClick={() => setBindingTarget(sub)}
+                            className="mt-1 rounded-control border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent"
+                          >
+                            绑定 {sub.progress.bindingCount}
+                          </button>
+                        ) : null}
+                      </div>
                     </li>
                   ))}
                 </ul>
@@ -796,7 +1014,26 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
                   </span>
                 </div>
 
+                <MiniProgress node={chapter} readerUnit={readerUnit} />
+
                 <div className="mt-1 flex flex-wrap items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void openBind(chapter)}
+                    className="rounded-control border border-brand px-2 py-0.5 text-meta text-brand hover:bg-brand/5 disabled:opacity-60"
+                  >
+                    AI 绑定
+                  </button>
+                  {chapter.progress.bindingCount > 0 ? (
+                    <button
+                      type="button"
+                      onClick={() => setBindingTarget(chapter)}
+                      className="rounded-control border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent"
+                    >
+                      绑定 {chapter.progress.bindingCount}
+                    </button>
+                  ) : null}
                   <button
                     type="button"
                     disabled={busy}
@@ -1006,6 +1243,108 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
                 </div>
               </div>
             )}
+          </div>
+        </div>
+      ) : null}
+
+      {bindTarget ? (
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
+          <div className="w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-card">
+            <h3 className="text-body font-semibold text-ink">AI 绑定建议</h3>
+            <p className="mt-1 text-meta app-subtle">
+              当前章：{bindTarget.title}。仅处理这一章：建议只绑定到本章下的小节，勾选后确认写入。
+            </p>
+
+            {bindLoading ? <p className="mt-4 text-body app-muted">正在生成建议…</p> : null}
+            {bindError ? <p className="mt-3 text-meta text-danger">{bindError}</p> : null}
+            {!bindLoading && !bindError && bindSuggestions.length === 0 ? (
+              <p className="mt-4 text-body app-subtle">AI 未给出可用的绑定建议。</p>
+            ) : null}
+
+            {bindSuggestions.length > 0 ? (
+              <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto">
+                {bindSuggestions.map((suggestion) => {
+                  const key = suggestionKey(suggestion);
+                  return (
+                    <li
+                      key={key}
+                      className="flex items-start gap-2 rounded-control border border-line bg-canvas px-3 py-2"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={bindSelected.includes(key)}
+                        onChange={() =>
+                          setBindSelected((current) =>
+                            current.includes(key)
+                              ? current.filter((value) => value !== key)
+                              : [...current, key],
+                          )
+                        }
+                        className="mt-1"
+                        aria-label={`绑定 ${suggestion.itemTitle}`}
+                      />
+                      <div className="min-w-0 flex-1">
+                        <p className="text-body text-ink">{suggestion.itemTitle}</p>
+                        <p className="mt-1 text-meta app-subtle">
+                          {ITEM_TYPE_LABELS[suggestion.itemType]} → {suggestion.nodeTitle}
+                          {suggestion.reason ? ` · ${suggestion.reason}` : ''}
+                        </p>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : null}
+
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={bindApplyBusy}
+                onClick={() => setBindTarget(null)}
+                className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={bindLoading || bindApplyBusy || bindSelected.length === 0}
+                onClick={() => void confirmBindings()}
+                className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+              >
+                {bindApplyBusy ? '写入中…' : `确认写入（${bindSelected.length}）`}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {bindingTarget ? (
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
+          <div className="w-full max-w-md rounded-card border border-line bg-surface p-5 shadow-card">
+            <h3 className="text-body font-semibold text-ink">已绑定条目</h3>
+            <p className="mt-1 break-all text-meta app-subtle">{bindingTarget.title}</p>
+            <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto">
+              {bindingTarget.bindings.map((item) => (
+                <li
+                  key={item.id}
+                  className="rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted"
+                >
+                  <span className="text-ink">{ITEM_TYPE_LABELS[item.itemType]}</span>· {item.title}
+                </li>
+              ))}
+            </ul>
+            <p className="mt-2 text-meta app-subtle">
+              复习进度取绑定闪卡/题目的掌握度均值；习题进度取绑定题目的作答正确率。
+            </p>
+            <div className="mt-4 flex justify-end">
+              <button
+                type="button"
+                onClick={() => setBindingTarget(null)}
+                className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+              >
+                关闭
+              </button>
+            </div>
           </div>
         </div>
       ) : null}

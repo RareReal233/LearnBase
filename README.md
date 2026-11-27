@@ -270,11 +270,17 @@ npm run ai:smoke
 - **资料之外**：AI 单独输出按学科常规应有、但本资料未覆盖的后续主题（含一句说明），存 `maps.out_of_scope`，只在地图页单独区域展示，不生成节点。
 - **横版地图**：章为横向阶段列，节/小节在列内纵向展开；每个节点显示难度 1–5 徽标（本轮来源统一为模型）。
 - **手工自治**：节点支持新增（任意合法层级）、重命名、删除（软删进回收站 `map_node`）、同父级 HTML5 拖拽排序（`ordinal` 落库）；勾选 `done_by_user` 表示已完成。
-- **下一步学什么**：按深度优先找第一个未勾选完成的节点并提示，不强制学习顺序。
+- **进度联动**：每个节点显示阅读 / 复习 / 习题三条迷你进度条与总体百分比。
+  - 阅读：节点及后代 location 的页码区间与阅读页 `learnbase.reader.page.<docId>` 当前页比较（当前页 ≥ 起始页即 > 0；清空记录按 0 计；仅 PDF/PPTX 分页阅读器会写入该键）。
+  - 复习：绑定闪卡/题目的掌握度均值，掌握度 = `interval/(interval+7) × (1 - min(lapses,5)/5)`；无绑定显示「—」。
+  - 习题：绑定题目的 `attempts` 正确率；无作答显示「—」。
+  - 总体 = 可得维度均值；章/节聚合其整棵子树。
+- **AI 按章绑定**：在章节点点「AI 绑定」，仅处理当前章、只建议绑定到本章小节；建议仅为草稿，可逐条取消勾选后再确认写入。已删除或已绑定的条目不会出现在草稿中。
+- **下一步学什么**：按章顺序找第一个未自判完成且未全部完成的章，取该章下第一个未完成且总体 < 100% 的节/小节；勾选 `done_by_user` 的节点会被跳过。
 - **联网检索（默认关）**：设置页「联网检索」保存 Tavily Key（加密、只返回掩码）。规划向导第二步可勾选「网上检索」，按科目/章节标题搜索，只取标题与摘要拼入规划提示词；未开启或未配置 Key 时勾选框置灰并说明原因。检索失败会自动降级为仅使用模型知识并在页面提示，不阻塞建图。
 - **外部资源**：地图页可选择层级（章/节/小节，默认章）点击「外部资源」，按章分批检索网课/资料；结果（标题、URL、来源）保存在 `node_resources`，节点显示「资源 N」徽标，弹层可查看链接并删除单条；检索失败不产生记录也不影响地图。
 - **节点跳转原文**：节点已绑定 `document_id/location` 时标题可点击跳转 `/documents/[id]?focus=...`；未绑定的节点在「编辑」弹层中可选择当前资料下任一 location 完成绑定。
-- 接口：`POST /api/map/generate`（detect / plan，同源校验 + 限流 10 次/分钟）、`POST/PATCH/DELETE /api/map/[id]/nodes`（新建、重命名/完成/重排/绑定位置、软删）、`POST/DELETE /api/map/[id]/resources`（外部资源检索与删除）。
+- 接口：`POST /api/map/generate`（detect / plan，同源校验 + 限流 10 次/分钟）、`POST/PATCH/DELETE /api/map/[id]/nodes`（新建、重命名/完成/重排/绑定位置、软删）、`POST/DELETE /api/map/[id]/resources`（外部资源检索与删除）、`POST /api/map/[id]/bindings/suggest`（单章建议，限流 10 次/分钟）与 `POST /api/map/[id]/bindings`（确认写入）。
 - 节点会尝试用章节标题匹配原文 passage，匹配到则写入 `document_id` / `location`，对不上留空（可在编辑弹层手工绑定）。
 
 ## 目录结构
@@ -323,7 +329,7 @@ ai_tasks(id, document_id, kind, total_batches, next_batch, status, inserted, ski
 document_assets(id, document_id, slide, name, file_path, bbox, created_at)
 maps(id, document_id UNIQUE, subject, edition, has_catalog, out_of_scope, created_at, updated_at)
 map_nodes(id, map_id, parent_id, level, ordinal, title, difficulty, difficulty_source, document_id, location, done_by_user, deleted_at, created_at)
-map_node_bindings(id, node_id, item_type, item_id) -- UNIQUE(node_id, item_type, item_id)，Stage 4.2 使用
+map_node_bindings(id, node_id, item_type, item_id) -- UNIQUE(node_id, item_type, item_id)，Stage 4.2 起生效
 node_resources(id, node_id, title, url, kind, created_at) -- 外部资源（kind 存来源域名），UNIQUE(node_id,url)
 ```
 

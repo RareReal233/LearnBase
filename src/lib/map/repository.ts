@@ -1,4 +1,10 @@
 import { getDb } from '../db';
+import {
+  computeNodeProgress,
+  listMapBindings,
+  type BoundItem,
+  type NodeProgress,
+} from './progress';
 
 export type MapLevel = 'chapter' | 'section' | 'subsection';
 export type DifficultySource = 'catalog' | 'search' | 'model';
@@ -25,6 +31,8 @@ export type MapNodeRecord = {
   location: string | null;
   doneByUser: boolean;
   resources: NodeResource[];
+  bindings: BoundItem[];
+  progress: NodeProgress;
 };
 
 export type LearningMap = {
@@ -157,6 +165,34 @@ export function getLearningMap(mapId: number): LearningMap | null {
     resourcesByNode.set(row.nodeId, list);
   }
 
+  const baseNodes = rows.map((row) => ({
+    id: row.id,
+    parentId: row.parentId,
+    level: row.level as MapLevel,
+    ordinal: row.ordinal,
+    title: row.title,
+    difficulty: row.difficulty ?? 3,
+    difficultySource: (row.difficultySource as DifficultySource | null) ?? null,
+    documentId: row.documentId,
+    location: row.location,
+    doneByUser: Boolean(row.doneByUser),
+    resources: resourcesByNode.get(row.id) ?? [],
+  }));
+
+  const bindings = listMapBindings(mapId);
+  const progress = computeNodeProgress(
+    baseNodes.map((node) => ({ id: node.id, parentId: node.parentId, location: node.location })),
+    bindings,
+  );
+
+  const emptyProgress: NodeProgress = {
+    readingStart: null,
+    readingEnd: null,
+    review: null,
+    practice: null,
+    bindingCount: 0,
+  };
+
   return {
     id: map.id,
     documentId: map.documentId,
@@ -166,18 +202,10 @@ export function getLearningMap(mapId: number): LearningMap | null {
     hasCatalog: Boolean(map.hasCatalog),
     outOfScope: parseOutOfScope(map.outOfScope),
     updatedAt: map.updatedAt,
-    nodes: rows.map((row) => ({
-      id: row.id,
-      parentId: row.parentId,
-      level: row.level as MapLevel,
-      ordinal: row.ordinal,
-      title: row.title,
-      difficulty: row.difficulty ?? 3,
-      difficultySource: (row.difficultySource as DifficultySource | null) ?? null,
-      documentId: row.documentId,
-      location: row.location,
-      doneByUser: Boolean(row.doneByUser),
-      resources: resourcesByNode.get(row.id) ?? [],
+    nodes: baseNodes.map((node) => ({
+      ...node,
+      bindings: bindings.get(node.id) ?? [],
+      progress: progress.get(node.id) ?? emptyProgress,
     })),
   };
 }
