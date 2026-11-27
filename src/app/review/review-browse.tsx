@@ -16,6 +16,7 @@ const STATUS_META: Record<
   due: { label: '到期', className: 'border-warning-line bg-warning-surface text-warning' },
   reviewed: { label: '已复习', className: 'border-success-line bg-success-surface text-success' },
   tomorrow: { label: '明天到期', className: 'border-accent-line bg-accent-surface text-accent' },
+  new: { label: '新卡', className: 'border-brand bg-brand/10 text-brand' },
 };
 
 function countStatus(items: ReviewBrowseItem[], status: ReviewBrowseStatus): number {
@@ -35,7 +36,7 @@ export function ReviewBrowsePanel({ browse }: Props) {
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
 
   const groups: Array<{ key: string; title: string; hint: string; items: ReviewBrowseItem[] }> = [
-    { key: 'wrong', title: '错题', hint: '来自错题本', items: browse.wrong },
+    { key: 'question', title: '题目', hint: '错题与首答入队题目', items: browse.question },
     { key: 'flashcard', title: '闪卡', hint: '知识 / 错题 / 记忆闪卡', items: browse.flashcard },
   ];
 
@@ -55,6 +56,7 @@ export function ReviewBrowsePanel({ browse }: Props) {
         const due = countStatus(group.items, 'due');
         const reviewed = countStatus(group.items, 'reviewed');
         const tomorrow = countStatus(group.items, 'tomorrow');
+        const fresh = countStatus(group.items, 'new');
 
         return (
           <div key={group.key} className="mt-3 rounded-card border border-line bg-surface p-4">
@@ -87,6 +89,9 @@ export function ReviewBrowsePanel({ browse }: Props) {
                 <span className="rounded border border-accent-line bg-accent-surface px-2 py-0.5 text-accent">
                   明天到期 {tomorrow}
                 </span>
+                <span className="rounded border border-brand bg-brand/10 px-2 py-0.5 text-brand">
+                  新卡 {fresh}
+                </span>
               </div>
             </div>
 
@@ -108,7 +113,11 @@ export function ReviewBrowsePanel({ browse }: Props) {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-meta app-subtle">
-                            {item.kind === 'wrong_question' ? '错题' : '闪卡'}
+                            {item.kind === 'question'
+                              ? item.wrongCount > 0
+                                ? '错题'
+                                : '题'
+                              : '闪卡'}
                           </span>
                           <span className={`rounded border px-2 py-0.5 text-meta ${meta.className}`}>
                             {meta.label}

@@ -19,13 +19,22 @@ export async function POST(request: Request) {
   }
 
   const body = (await request.json().catch(() => null)) as
-    | { questionId?: unknown; answer?: unknown; selfCorrect?: unknown }
+    | { questionId?: unknown; answer?: unknown; selfCorrect?: unknown; idempotencyKey?: unknown }
     | null;
 
   const questionId = Number(body?.questionId);
   if (!body || !Number.isInteger(questionId) || questionId <= 0) {
     return NextResponse.json({ ok: false, error: '无效的习题 ID。' }, { status: 400, headers: NO_STORE });
   }
+
+  const rawKey = body.idempotencyKey;
+  if (rawKey !== undefined && (typeof rawKey !== 'string' || rawKey.length > 200)) {
+    return NextResponse.json(
+      { ok: false, error: 'idempotencyKey 必须是不超过 200 字的字符串。' },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+  const idempotencyKey = typeof rawKey === 'string' ? rawKey : null;
 
   const question = getPracticeQuestion(questionId);
   if (!question) {
@@ -65,18 +74,20 @@ export async function POST(request: Request) {
     answer: body.answer ?? null,
     correct,
     gradedBy,
+    idempotencyKey,
   });
 
   return NextResponse.json(
     {
       ok: true,
-      correct,
+      correct: attempt.alreadyProcessed ? attempt.correct : correct,
       gradedBy,
       correctAnswer: question.answer,
       explanation: question.explanation,
       location: question.location,
       kpTitle: question.kpTitle,
       wrongAnswerRemoved: attempt.wrongAnswerRemoved,
+      alreadyProcessed: attempt.alreadyProcessed,
     },
     { headers: NO_STORE },
   );

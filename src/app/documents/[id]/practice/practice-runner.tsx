@@ -1,7 +1,7 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { LatexText } from '@/components/latex-text';
 import { WRONG_AUTO_REMOVE_STREAK } from '@/lib/practice/constants';
 import {
@@ -44,7 +44,11 @@ type AttemptResult = {
   wrongAnswerRemoved: boolean;
 };
 
-type AttemptResponse = AttemptResult & { ok?: boolean; error?: string };
+type AttemptResponse = AttemptResult & {
+  ok?: boolean;
+  error?: string;
+  alreadyProcessed?: boolean;
+};
 
 type PracticeOrder = 'random' | 'original';
 
@@ -55,6 +59,7 @@ type SessionSnapshot = {
   correct: number;
   finished: boolean;
   order: PracticeOrder;
+  answeredIds?: number[];
   updatedAt: string;
 };
 
@@ -92,6 +97,8 @@ export function PracticeRunner({
   const [stage, setStage] = useState<'idle' | 'resumable' | 'active' | 'finished'>('idle');
   const [order, setOrder] = useState<PracticeOrder>('random');
   const [history, setHistory] = useState<PracticeHistoryEntry[]>([]);
+  const [answeredIds, setAnsweredIds] = useState<number[]>([]);
+  const attemptRef = useRef<{ questionId: number; key: string } | null>(null);
 
   useEffect(() => {
     if (!sessionKey) return;
@@ -124,13 +131,23 @@ export function PracticeRunner({
       }
 
       const savedIndex = Number.isInteger(snapshot.index) ? snapshot.index : 0;
-      const isFinished = Boolean(snapshot.finished) || savedIndex >= ordered.length;
+      const loadedAnsweredIds = Array.isArray(snapshot.answeredIds)
+        ? snapshot.answeredIds.filter((id): id is number => Number.isInteger(id))
+        : [];
+
+      // 跳过已落库作答的题，避免刷新后重复计作答。
+      let resumeIndex = Math.min(Math.max(savedIndex, 0), ordered.length - 1);
+      while (resumeIndex < ordered.length && loadedAnsweredIds.includes(ordered[resumeIndex].id)) {
+        resumeIndex += 1;
+      }
+      const isFinished = Boolean(snapshot.finished) || resumeIndex >= ordered.length;
 
       setOrderedQuestions(ordered);
       setOrder(snapshot.order === 'original' ? 'original' : 'random');
-      setIndex(Math.min(Math.max(savedIndex, 0), ordered.length - 1));
+      setIndex(isFinished ? Math.max(0, ordered.length - 1) : resumeIndex);
       setAnswered(Number.isFinite(snapshot.answered) ? snapshot.answered : 0);
       setCorrectCount(Number.isFinite(snapshot.correct) ? snapshot.correct : 0);
+      setAnsweredIds(loadedAnsweredIds);
       setFinished(isFinished);
       setStage(isFinished ? 'finished' : 'resumable');
     } catch {
@@ -147,6 +164,7 @@ export function PracticeRunner({
     correct: number;
     finished: boolean;
     order: PracticeOrder;
+    answeredIds: number[];
   }) {
     if (!sessionKey) return;
     try {
@@ -168,6 +186,7 @@ export function PracticeRunner({
     setIndex(0);
     setAnswered(0);
     setCorrectCount(0);
+    setAnsweredIds([]);
     setFinished(false);
     setStage('active');
     resetForNext();
@@ -178,6 +197,7 @@ export function PracticeRunner({
       correct: 0,
       finished: false,
       order: selectedOrder,
+      answeredIds: [],
     });
   }
 
@@ -225,6 +245,7 @@ export function PracticeRunner({
     setResult(null);
     setRevealed(false);
     setError(null);
+    attemptRef.current = null;
   }
 
   function buildAnswer(): unknown {
@@ -238,11 +259,16 @@ export function PracticeRunner({
     setSubmitting(true);
     setError(null);
 
+    if (!attemptRef.current || attemptRef.current.questionId !== question.id) {
+      attemptRef.current = { questionId: question.id, key: crypto.randomUUID() };
+    }
+    const idempotencyKey = attemptRef.current.key;
+
     try {
       const response = await fetch('/api/attempts', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ questionId: question.id, ...payload }),
+        body: JSON.stringify({ questionId: question.id, idempotencyKey, ...payload }),
       });
       const data = (await response.json().catch(() => null)) as AttemptResponse | null;
 
@@ -251,6 +277,7 @@ export function PracticeRunner({
         return;
       }
 
+      attemptRef.current = null;
       setResult({
         correct: data.correct,
         gradedBy: data.gradedBy,
@@ -260,10 +287,17 @@ export function PracticeRunner({
         wrongAnswerRemoved: Boolean(data.wrongAnswerRemoved),
       });
 
-      const nextAnswered = answered + 1;
-      const nextCorrect = correctCount + (data.correct ? 1 : 0);
+      // 同一题只计一次；重放同一幂等键时不会重复累加。
+      const alreadyCounted = answeredIds.includes(question.id);
+      const nextAnswered = alreadyCounted ? answered : answered + 1;
+      const nextCorrect = alreadyCounted
+        ? correctCount
+        : correctCount + (data.correct ? 1 : 0);
+      const nextAnsweredIds = alreadyCounted ? answeredIds : [...answeredIds, question.id];
+
       setAnswered(nextAnswered);
       setCorrectCount(nextCorrect);
+      setAnsweredIds(nextAnsweredIds);
       persistSession({
         ids: orderedQuestions.map((item) => item.id),
         index,
@@ -271,6 +305,7 @@ export function PracticeRunner({
         correct: nextCorrect,
         finished: false,
         order,
+        answeredIds: nextAnsweredIds,
       });
     } catch {
       setError('请求失败，请确认本地服务仍在运行。');
@@ -312,6 +347,7 @@ export function PracticeRunner({
         correct: correctCount,
         finished: true,
         order,
+        answeredIds,
       });
 
       if (sessionKey) {
@@ -340,6 +376,7 @@ export function PracticeRunner({
       correct: correctCount,
       finished: false,
       order,
+      answeredIds,
     });
     resetForNext();
   }

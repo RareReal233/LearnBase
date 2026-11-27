@@ -1,5 +1,6 @@
 import { getDb } from '../db';
 import type { QuestionAnswer, QuestionType } from '../questions/types';
+import { applySm2 } from '../review/sm2';
 import { WRONG_AUTO_REMOVE_STREAK } from './constants';
 
 export type PracticeQuestion = {
@@ -102,24 +103,74 @@ export function getPracticeQuestion(questionId: number): PracticeQuestionDetail 
   return row ? toPractice(row) : null;
 }
 
-/** 记录一次作答；错误时同步累加错题本，连续答对达到阈值时自动移出。 */
+/**
+ * 记录一次作答。
+ * - 首次作答（无论对错）即建立 question 复习状态：答对按初始「记得」、答错按「忘记」；
+ *   两者都保持 reps=0（新卡）且 due=次日，等待下一次复习。
+ * - 错题本只记录答错；「移出错题本」与自动移出都不删除复习调度。
+ * - 传 idempotencyKey 时，同一题同一键只写一次 attempts。
+ */
 export function recordAttempt(input: {
   questionId: number;
   documentId: number;
   answer: unknown;
   correct: boolean;
   gradedBy: 'auto' | 'self';
-}): { wrongAnswerRemoved: boolean } {
+  idempotencyKey?: string | null;
+}): { wrongAnswerRemoved: boolean; alreadyProcessed: boolean; correct: boolean } {
   const db = getDb();
   const now = new Date().toISOString();
   const answerJson = JSON.stringify(input.answer ?? null);
+  const idempotencyKey = input.idempotencyKey?.trim() || null;
   let wrongAnswerRemoved = false;
+  let alreadyProcessed = false;
+  let resultCorrect = input.correct;
 
   const run = db.transaction(() => {
+    if (idempotencyKey) {
+      const existing = db
+        .prepare(
+          'SELECT is_correct AS isCorrect FROM attempts WHERE question_id = ? AND idempotency_key = ?',
+        )
+        .get(input.questionId, idempotencyKey) as { isCorrect: number } | undefined;
+      if (existing) {
+        alreadyProcessed = true;
+        resultCorrect = Boolean(existing.isCorrect);
+        return;
+      }
+    }
+
     db.prepare(
-      `INSERT INTO attempts (question_id, document_id, answer, is_correct, graded_by, created_at)
-       VALUES (?, ?, ?, ?, ?, ?)`,
-    ).run(input.questionId, input.documentId, answerJson, input.correct ? 1 : 0, input.gradedBy, now);
+      `INSERT INTO attempts
+         (question_id, document_id, answer, is_correct, graded_by, idempotency_key, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?)`,
+    ).run(
+      input.questionId,
+      input.documentId,
+      answerJson,
+      input.correct ? 1 : 0,
+      input.gradedBy,
+      idempotencyKey,
+      now,
+    );
+
+    // 首答入队：题目（无论对错）建立 question 复习状态；已有状态不重置进度。
+    const existingState = db
+      .prepare("SELECT id FROM review_state WHERE item_type = 'question' AND item_id = ?")
+      .get(input.questionId);
+    if (!existingState) {
+      // 用 SM-2 计算初始 ease / 间隔，但保持 reps=0，使当天入队的题目标记为「新卡」。
+      const initial = applySm2(
+        { ease: 2.5, intervalDays: 0, reps: 0, lapses: 0 },
+        input.correct ? 4 : 2,
+        new Date(now),
+      );
+      db.prepare(
+        `INSERT INTO review_state
+           (item_type, item_id, ease, interval_days, reps, lapses, due_at, last_reviewed_at)
+         VALUES ('question', ?, ?, ?, 0, ?, ?, NULL)`,
+      ).run(input.questionId, initial.ease, initial.intervalDays, initial.lapses, initial.dueAt);
+    }
 
     if (!input.correct) {
       db.prepare(
@@ -131,17 +182,6 @@ export function recordAttempt(input: {
            last_answer = excluded.last_answer,
            last_wrong_at = excluded.last_wrong_at`,
       ).run(input.questionId, input.documentId, answerJson, now, now);
-
-      // 错题答错即进入复习队列，首次收录时 due_at = 次日；已有状态不重置进度。
-      const wrong = db
-        .prepare('SELECT id FROM wrong_answers WHERE question_id = ?')
-        .get(input.questionId) as { id: number };
-      const tomorrow = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
-      db.prepare(
-        `INSERT INTO review_state (item_type, item_id, due_at)
-         VALUES ('wrong_question', ?, ?)
-         ON CONFLICT(item_type, item_id) DO NOTHING`,
-      ).run(wrong.id, tomorrow);
       return;
     }
 
@@ -162,16 +202,14 @@ export function recordAttempt(input: {
       .get(input.questionId, wrong.lastWrongAt) as { c: number };
 
     if (streak.c >= WRONG_AUTO_REMOVE_STREAK) {
-      db.prepare("DELETE FROM review_state WHERE item_type = 'wrong_question' AND item_id = ?").run(
-        wrong.id,
-      );
+      // 只移除错题标记，保留题目已建立的复习调度。
       db.prepare('DELETE FROM wrong_answers WHERE id = ?').run(wrong.id);
       wrongAnswerRemoved = true;
     }
   });
 
   run();
-  return { wrongAnswerRemoved };
+  return { wrongAnswerRemoved, alreadyProcessed, correct: resultCorrect };
 }
 
 const SELECT_WRONG = `
@@ -265,12 +303,8 @@ export function listWrongPracticeQuestions(): WrongPracticeQuestion[] {
   return rows.map((row) => ({ ...toPractice(row), filename: row.filename }));
 }
 
+/** 移出错题本：只删除错题标记，保留题目复习调度与作答历史。 */
 export function deleteWrongAnswer(id: number): boolean {
-  const db = getDb();
-
-  return db.transaction(() => {
-    db.prepare("DELETE FROM review_state WHERE item_type = 'wrong_question' AND item_id = ?").run(id);
-    const info = db.prepare('DELETE FROM wrong_answers WHERE id = ?').run(id);
-    return info.changes > 0;
-  })();
+  const info = getDb().prepare('DELETE FROM wrong_answers WHERE id = ?').run(id);
+  return info.changes > 0;
 }

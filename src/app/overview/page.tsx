@@ -57,17 +57,17 @@ export default function OverviewPage() {
           <StatCard
             label="今日已复习"
             value={review.reviewedTotal}
-            hint={`闪卡 ${review.reviewedFlashcards} · 错题 ${review.reviewedWrongQuestions}`}
+            hint={`闪卡 ${review.reviewedFlashcards} · 题 ${review.reviewedQuestions}（错题 ${review.reviewedWrongQuestions}）`}
           />
           <StatCard
             label="今日还剩"
             value={review.remainingTotal}
-            hint={`闪卡 ${review.remainingFlashcards} · 错题 ${review.remainingWrongQuestions}`}
+            hint={`闪卡 ${review.remainingFlashcards} · 题 ${review.remainingQuestions}（错题 ${review.remainingWrongQuestions}）`}
           />
           <StatCard
             label="明日预计"
             value={review.tomorrowTotal}
-            hint={`闪卡 ${review.tomorrowFlashcards} · 错题 ${review.tomorrowWrongQuestions}`}
+            hint={`闪卡 ${review.tomorrowFlashcards} · 题 ${review.tomorrowQuestions}（错题 ${review.tomorrowWrongQuestions}）`}
           />
           <StatCard
             label="连续学习"
@@ -218,7 +218,7 @@ export default function OverviewPage() {
             </span>
             <span className="inline-flex items-center gap-1">
               <span className="h-2 w-3 rounded-sm bg-warning" aria-hidden />
-              错题
+              题
             </span>
           </div>
         </div>
@@ -235,12 +235,12 @@ export default function OverviewPage() {
                   />
                   <div
                     className="bg-warning"
-                    style={{ width: `${(day.wrongQuestion / maxForecast) * 100}%` }}
+                    style={{ width: `${(day.question / maxForecast) * 100}%` }}
                   />
                 </div>
               </div>
               <span className="text-meta app-subtle">
-                {day.total} 项（闪卡 {day.flashcard} · 错题 {day.wrongQuestion}）
+                {day.total} 项（闪卡 {day.flashcard} · 题 {day.question}）
               </span>
             </li>
           ))}

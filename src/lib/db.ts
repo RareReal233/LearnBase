@@ -83,13 +83,14 @@ CREATE TABLE IF NOT EXISTS flashcards (
 CREATE INDEX IF NOT EXISTS idx_flashcards_type ON flashcards (type);
 
 CREATE TABLE IF NOT EXISTS attempts (
-  id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
-  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
-  answer      TEXT    NOT NULL,
-  is_correct  INTEGER NOT NULL,
-  graded_by   TEXT    NOT NULL,
-  created_at  TEXT    NOT NULL
+  id              INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_id     INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+  document_id     INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  answer          TEXT    NOT NULL,
+  is_correct      INTEGER NOT NULL,
+  graded_by       TEXT    NOT NULL,
+  idempotency_key TEXT,
+  created_at      TEXT    NOT NULL
 );
 
 CREATE INDEX IF NOT EXISTS idx_attempts_question ON attempts (question_id);
@@ -117,6 +118,7 @@ CREATE TABLE IF NOT EXISTS review_state (
   lapses           INTEGER NOT NULL DEFAULT 0,
   due_at           TEXT    NOT NULL,
   last_reviewed_at TEXT,
+  last_grade_key   TEXT,
   UNIQUE (item_type, item_id)
 );
 
@@ -172,6 +174,8 @@ export function getDb(): SqliteDb {
   migrateDocumentsTable(db);
   migrateDocumentAssetsTable(db);
   migrateQuestionsTable(db);
+  migrateAttemptsTable(db);
+  migrateReviewStateTable(db);
   backfillReviewStates(db);
 
   globalForDb.__learnbaseDb = db;
@@ -212,10 +216,66 @@ function migrateDocumentAssetsTable(db: SqliteDb): void {
   }
 }
 
+/** attempts 旧库补 idempotency_key，并建立同题同键唯一索引。 */
+function migrateAttemptsTable(db: SqliteDb): void {
+  const columns = db.prepare('PRAGMA table_info(attempts)').all() as Array<{ name: string }>;
+  if (columns.length === 0) return;
+  if (!columns.some((column) => column.name === 'idempotency_key')) {
+    db.exec('ALTER TABLE attempts ADD COLUMN idempotency_key TEXT');
+  }
+  db.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_attempts_idempotency
+       ON attempts (question_id, idempotency_key)
+      WHERE idempotency_key IS NOT NULL`,
+  );
+}
+
+/**
+ * review_state 迁移：
+ * - 补 last_grade_key（评分幂等）；
+ * - 题目复习项从 wrong_question（错题本 id）统一为 question（题目 id），
+ *   使「移出错题本」不再影响复习调度。
+ */
+function migrateReviewStateTable(db: SqliteDb): void {
+  const columns = db.prepare('PRAGMA table_info(review_state)').all() as Array<{ name: string }>;
+  if (columns.length === 0) return;
+  if (!columns.some((column) => column.name === 'last_grade_key')) {
+    db.exec('ALTER TABLE review_state ADD COLUMN last_grade_key TEXT');
+  }
+
+  const legacyRows = db
+    .prepare(
+      `SELECT r.id AS reviewId, w.question_id AS questionId
+         FROM review_state r
+         JOIN wrong_answers w ON w.id = r.item_id
+        WHERE r.item_type = 'wrong_question'`,
+    )
+    .all() as Array<{ reviewId: number; questionId: number }>;
+  const findQuestionState = db.prepare(
+    "SELECT id FROM review_state WHERE item_type = 'question' AND item_id = ?",
+  );
+  const updateState = db.prepare(
+    "UPDATE review_state SET item_type = 'question', item_id = ? WHERE id = ?",
+  );
+  const deleteState = db.prepare('DELETE FROM review_state WHERE id = ?');
+
+  for (const row of legacyRows) {
+    if (findQuestionState.get(row.questionId)) {
+      deleteState.run(row.reviewId);
+    } else {
+      updateState.run(row.questionId, row.reviewId);
+    }
+  }
+
+  // 无错题记录可映射的旧状态直接清理，避免遗留 wrong_question。
+  db.exec("DELETE FROM review_state WHERE item_type = 'wrong_question'");
+}
+
 /**
  * review_state 回填与清理：
- * - 旧库中已存在的闪卡与错题在缺失复习状态时补建，due_at 设为当前时间，便于立即进入今日队列；
- * - 删除闪卡/错题后遗留的孤立状态一并清理（避免复习队列出现无效条目）。
+ * - 旧库中已存在的闪卡补建复习状态；
+ * - 错题本中的题目补建 question 状态（兼容旧数据）；
+ * - 删除闪卡/题目后遗留的孤立状态一并清理。
  */
 function backfillReviewStates(db: SqliteDb): void {
   const now = new Date().toISOString();
@@ -232,11 +292,11 @@ function backfillReviewStates(db: SqliteDb): void {
 
   db.prepare(
     `INSERT INTO review_state (item_type, item_id, due_at)
-     SELECT 'wrong_question', w.id, ?
+     SELECT 'question', w.question_id, ?
        FROM wrong_answers w
       WHERE NOT EXISTS (
         SELECT 1 FROM review_state r
-         WHERE r.item_type = 'wrong_question' AND r.item_id = w.id
+         WHERE r.item_type = 'question' AND r.item_id = w.question_id
       )`,
   ).run(now);
 
@@ -247,7 +307,8 @@ function backfillReviewStates(db: SqliteDb): void {
   );
   db.exec(
     `DELETE FROM review_state
-      WHERE item_type = 'wrong_question'
-        AND item_id NOT IN (SELECT id FROM wrong_answers)`,
+      WHERE item_type = 'question'
+        AND item_id NOT IN (SELECT id FROM questions)`,
   );
+  db.exec("DELETE FROM review_state WHERE item_type = 'wrong_question'");
 }

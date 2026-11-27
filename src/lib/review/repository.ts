@@ -1,16 +1,18 @@
 import { getDb } from '../db';
 import type { QuestionAnswer, QuestionType } from '../questions/types';
+import { compareReviewQueue } from './session';
 import { applySm2, type ReviewGrade } from './sm2';
 import { readReviewDailyLimit } from './settings';
 import { addLocalDays, startOfLocalDay } from './time';
 
-export type ReviewItemType = 'flashcard' | 'wrong_question';
+export type ReviewItemType = 'flashcard' | 'question';
 
 export type ReviewFlashcardItem = {
   kind: 'flashcard';
   reviewId: number;
   itemId: number;
   dueAt: string;
+  createdAt: string;
   front: string;
   back: string;
   note: string | null;
@@ -21,11 +23,12 @@ export type ReviewFlashcardItem = {
   lapses: number;
 };
 
-export type ReviewWrongItem = {
-  kind: 'wrong_question';
+export type ReviewQuestionItem = {
+  kind: 'question';
   reviewId: number;
   itemId: number;
   dueAt: string;
+  createdAt: string;
   stem: string;
   questionType: QuestionType;
   options: string[] | null;
@@ -41,9 +44,9 @@ export type ReviewWrongItem = {
   lapses: number;
 };
 
-export type ReviewQueueItem = ReviewFlashcardItem | ReviewWrongItem;
+export type ReviewQueueItem = ReviewFlashcardItem | ReviewQuestionItem;
 
-export type ReviewBrowseStatus = 'due' | 'reviewed' | 'tomorrow';
+export type ReviewBrowseStatus = 'due' | 'reviewed' | 'tomorrow' | 'new';
 
 export type ReviewBrowseItem = {
   kind: ReviewItemType;
@@ -60,10 +63,11 @@ export type ReviewBrowseItem = {
   intervalDays: number;
   reps: number;
   lapses: number;
+  wrongCount: number;
 };
 
 export type ReviewBrowse = {
-  wrong: ReviewBrowseItem[];
+  question: ReviewBrowseItem[];
   flashcard: ReviewBrowseItem[];
 };
 
@@ -71,14 +75,24 @@ export type ReviewToday = {
   generatedAt: string;
   queue: ReviewQueueItem[];
   browse: ReviewBrowse;
+  /** 今日已落库评分的项，键为 `${itemType}:${itemId}`。 */
+  reviewedKeys: string[];
+  /** 今日全部到期项的键（不受每日上限截断），供会话恢复时剔除失效项。 */
+  remainingKeys: string[];
   stats: {
     reviewedFlashcards: number;
+    reviewedQuestions: number;
     reviewedWrongQuestions: number;
     reviewedTotal: number;
     remainingFlashcards: number;
+    remainingQuestions: number;
     remainingWrongQuestions: number;
     remainingTotal: number;
+    dueTotal: number;
+    newTotal: number;
+    pendingNewTotal: number;
     tomorrowFlashcards: number;
+    tomorrowQuestions: number;
     tomorrowWrongQuestions: number;
     tomorrowTotal: number;
     limit: number;
@@ -96,7 +110,7 @@ export class ReviewError extends Error {
   }
 }
 
-const FLASHCARD_DUE_SQL = `
+const FLASHCARD_QUEUE_SQL = `
   SELECT r.id AS reviewId,
          r.item_id AS itemId,
          r.due_at AS dueAt,
@@ -104,6 +118,7 @@ const FLASHCARD_DUE_SQL = `
          r.interval_days AS intervalDays,
          r.reps,
          r.lapses,
+         f.created_at AS createdAt,
          f.front,
          f.back,
          f.note,
@@ -118,36 +133,45 @@ const FLASHCARD_DUE_SQL = `
    WHERE r.item_type = 'flashcard' AND r.due_at < ?
    ORDER BY r.due_at ASC, r.id ASC`;
 
-const WRONG_DUE_SQL = `
+/**
+ * 题目的复习状态统一引用 questions.id。
+ * 错题本只作为标记（LEFT JOIN wrong_answers），移出错题本不会移出复习队列。
+ */
+const QUESTION_QUEUE_SQL = `
   SELECT r.id AS reviewId,
          r.item_id AS itemId,
          r.due_at AS dueAt,
-         r.reps,
          r.ease,
-         r.lapses,
          r.interval_days AS intervalDays,
-         w.wrong_count AS wrongCount,
-         w.last_answer AS lastAnswer,
+         r.reps,
+         r.lapses,
          q.stem,
          q.type AS questionType,
          q.options,
          q.answer,
          q.explanation,
          q.location,
-         d.filename
+         d.filename,
+         COALESCE(w.wrong_count, 0) AS wrongCount,
+         COALESCE(
+           w.last_answer,
+           (SELECT a.answer FROM attempts a
+             WHERE a.question_id = q.id
+             ORDER BY a.created_at DESC, a.id DESC LIMIT 1)
+         ) AS lastAnswer,
+         COALESCE(
+           (SELECT MIN(a.created_at) FROM attempts a WHERE a.question_id = q.id),
+           q.created_at
+         ) AS createdAt
     FROM review_state r
-    JOIN wrong_answers w ON w.id = r.item_id
-    JOIN questions q ON q.id = w.question_id
-    JOIN documents d ON d.id = w.document_id
-   WHERE r.item_type = 'wrong_question'
+    JOIN questions q ON q.id = r.item_id
+    JOIN documents d ON d.id = q.document_id
+    LEFT JOIN wrong_answers w ON w.question_id = q.id
+   WHERE r.item_type = 'question'
      AND r.due_at < ?
-     AND NOT (r.reps >= 2 AND r.interval_days >= 7)
+     AND NOT (w.id IS NOT NULL AND r.reps >= 2 AND r.interval_days >= 7)
    ORDER BY r.due_at ASC, r.id ASC`;
 
-/**
- * 浏览区：今日到期且今日未评分、或今日已评分的项。
- * 已掌握的错题（reps >= 2 且 interval >= 7）不再作为「到期」展示，但今日评分过仍会展示。
- */
 const FLASHCARD_BROWSE_SQL = `
   SELECT r.id AS reviewId,
          r.item_id AS itemId,
@@ -160,7 +184,8 @@ const FLASHCARD_BROWSE_SQL = `
          f.front AS summary,
          COALESCE(k.title, q.stem, '记忆闪卡') AS source,
          COALESCE(k.document_id, w.document_id) AS documentId,
-         COALESCE(k.location, q.location) AS location
+         COALESCE(k.location, q.location) AS location,
+         0 AS wrongCount
     FROM review_state r
     JOIN flashcards f ON f.id = r.item_id
     LEFT JOIN knowledge_points k
@@ -178,7 +203,7 @@ const FLASHCARD_BROWSE_SQL = `
      )
    ORDER BY r.due_at ASC, r.id ASC`;
 
-const WRONG_BROWSE_SQL = `
+const QUESTION_BROWSE_SQL = `
   SELECT r.id AS reviewId,
          r.item_id AS itemId,
          r.due_at AS dueAt,
@@ -189,19 +214,20 @@ const WRONG_BROWSE_SQL = `
          r.lapses,
          q.stem AS summary,
          d.filename AS source,
-         w.document_id AS documentId,
-         q.location AS location
+         q.document_id AS documentId,
+         q.location AS location,
+         COALESCE(w.wrong_count, 0) AS wrongCount
     FROM review_state r
-    JOIN wrong_answers w ON w.id = r.item_id
-    JOIN questions q ON q.id = w.question_id
-    JOIN documents d ON d.id = w.document_id
-   WHERE r.item_type = 'wrong_question'
+    JOIN questions q ON q.id = r.item_id
+    JOIN documents d ON d.id = q.document_id
+    LEFT JOIN wrong_answers w ON w.question_id = q.id
+   WHERE r.item_type = 'question'
      AND (
        (r.last_reviewed_at >= ? AND r.last_reviewed_at < ?)
        OR (
          r.due_at < ?
          AND (r.last_reviewed_at IS NULL OR r.last_reviewed_at < ? OR r.last_reviewed_at >= ?)
-         AND NOT (r.reps >= 2 AND r.interval_days >= 7)
+         AND NOT (w.id IS NOT NULL AND r.reps >= 2 AND r.interval_days >= 7)
        )
      )
    ORDER BY r.due_at ASC, r.id ASC`;
@@ -214,29 +240,31 @@ type FlashcardDueRow = {
   intervalDays: number;
   reps: number;
   lapses: number;
+  createdAt: string;
   front: string;
   back: string;
   note: string | null;
   sourceTitle: string | null;
 };
 
-type WrongDueRow = {
+type QuestionDueRow = {
   reviewId: number;
   itemId: number;
   dueAt: string;
-  reps: number;
   ease: number;
-  lapses: number;
   intervalDays: number;
-  wrongCount: number;
-  lastAnswer: string;
+  reps: number;
+  lapses: number;
+  createdAt: string;
   stem: string;
   questionType: string;
   options: string | null;
   answer: string;
   explanation: string | null;
+  lastAnswer: string | null;
   location: string;
   filename: string;
+  wrongCount: number;
 };
 
 type BrowseRow = {
@@ -252,6 +280,22 @@ type BrowseRow = {
   source: string | null;
   documentId: number | null;
   location: string | null;
+  wrongCount: number;
+};
+
+type CountRow = {
+  itemType: string;
+  isWrong: number;
+  c: number;
+};
+
+type ReviewStateRow = {
+  id: number;
+  ease: number;
+  interval_days: number;
+  reps: number;
+  lapses: number;
+  last_grade_key: string | null;
 };
 
 function safeParse(value: string | null): unknown {
@@ -263,8 +307,8 @@ function safeParse(value: string | null): unknown {
   }
 }
 
-function countByType(rows: Array<{ itemType: string; c: number }>, type: ReviewItemType): number {
-  return rows.find((row) => row.itemType === type)?.c ?? 0;
+function countRow(rows: CountRow[], itemType: string, isWrong = 0): number {
+  return rows.find((row) => row.itemType === itemType && row.isWrong === isWrong)?.c ?? 0;
 }
 
 function toBrowseItem(
@@ -279,12 +323,14 @@ function toBrowseItem(
     row.lastReviewedAt >= startTodayIso &&
     row.lastReviewedAt < startTomorrowIso;
 
-  // 三态：今日已评分且新 due_at 落在明天 → 明天到期；更晚 → 已复习；未评分 → 到期。
-  const status: ReviewBrowseStatus = !reviewedToday
-    ? 'due'
-    : row.dueAt >= startTomorrowIso && row.dueAt < startDayAfterIso
+  // 四态：今日已评分 → 明天到期 / 已复习；未评分且 reps=0 → 新卡；其余 → 到期。
+  const status: ReviewBrowseStatus = reviewedToday
+    ? row.dueAt >= startTomorrowIso && row.dueAt < startDayAfterIso
       ? 'tomorrow'
-      : 'reviewed';
+      : 'reviewed'
+    : row.reps === 0
+      ? 'new'
+      : 'due';
 
   return {
     kind,
@@ -301,13 +347,16 @@ function toBrowseItem(
     intervalDays: row.intervalDays,
     reps: row.reps,
     lapses: row.lapses,
+    wrongCount: row.wrongCount,
   };
 }
 
 /**
  * 今日复习队列与统计。
- * - due_at < 明天 00:00 视为今日到期；
- * - 错题满足 reps >= 2 且 interval_days >= 7 时视为已掌握，不再进入错题复习队列；
+ * - 今日到期：due_at < 明天 00:00；
+ * - 到期卡 = reps > 0；新卡 = reps = 0；
+ * - 会话队列先到期卡（掌握度低优先），再新卡（创建时间升序）；
+ * - 错题掌握阈值仅作用于仍在错题本中的题：reps >= 2 且 interval >= 7 时不再进错题复习队列；
  * - 每日上限按「今日已复习总数」扣减，队列只返回剩余额度内的条目。
  */
 export function getReviewToday(now: Date = new Date()): ReviewToday {
@@ -320,8 +369,10 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
   const startTomorrowIso = startTomorrow.toISOString();
   const startDayAfterIso = startDayAfter.toISOString();
 
-  const flashRows = db.prepare(FLASHCARD_DUE_SQL).all(startTomorrowIso) as FlashcardDueRow[];
-  const wrongRows = db.prepare(WRONG_DUE_SQL).all(startTomorrowIso) as WrongDueRow[];
+  const flashRows = db.prepare(FLASHCARD_QUEUE_SQL).all(startTomorrowIso) as FlashcardDueRow[];
+  const questionRows = db
+    .prepare(QUESTION_QUEUE_SQL)
+    .all(startTomorrowIso) as QuestionDueRow[];
   const flashBrowseRows = db
     .prepare(FLASHCARD_BROWSE_SQL)
     .all(
@@ -331,8 +382,8 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
       startTodayIso,
       startTomorrowIso,
     ) as BrowseRow[];
-  const wrongBrowseRows = db
-    .prepare(WRONG_BROWSE_SQL)
+  const questionBrowseRows = db
+    .prepare(QUESTION_BROWSE_SQL)
     .all(
       startTodayIso,
       startTomorrowIso,
@@ -343,23 +394,48 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
 
   const reviewedRows = db
     .prepare(
-      `SELECT item_type AS itemType, COUNT(*) AS c
-         FROM review_state
-        WHERE last_reviewed_at IS NOT NULL
-          AND last_reviewed_at >= ? AND last_reviewed_at < ?
-        GROUP BY item_type`,
+      `SELECT r.item_type AS itemType,
+              CASE WHEN w.id IS NOT NULL THEN 1 ELSE 0 END AS isWrong,
+              COUNT(*) AS c
+         FROM review_state r
+         LEFT JOIN wrong_answers w
+           ON r.item_type = 'question' AND w.question_id = r.item_id
+        WHERE r.last_reviewed_at IS NOT NULL
+          AND r.last_reviewed_at >= ? AND r.last_reviewed_at < ?
+        GROUP BY r.item_type, isWrong`,
     )
-    .all(startTodayIso, startTomorrowIso) as Array<{ itemType: string; c: number }>;
+    .all(startTodayIso, startTomorrowIso) as CountRow[];
 
   const tomorrowRows = db
     .prepare(
-      `SELECT item_type AS itemType, COUNT(*) AS c
-         FROM review_state
-        WHERE due_at >= ? AND due_at < ?
-          AND NOT (item_type = 'wrong_question' AND reps >= 2 AND interval_days >= 7)
-        GROUP BY item_type`,
+      `SELECT r.item_type AS itemType,
+              CASE WHEN w.id IS NOT NULL THEN 1 ELSE 0 END AS isWrong,
+              COUNT(*) AS c
+         FROM review_state r
+         LEFT JOIN wrong_answers w
+           ON r.item_type = 'question' AND w.question_id = r.item_id
+        WHERE r.due_at >= ? AND r.due_at < ?
+          AND NOT (
+            r.item_type = 'question'
+            AND w.id IS NOT NULL
+            AND r.reps >= 2 AND r.interval_days >= 7
+          )
+        GROUP BY r.item_type, isWrong`,
     )
-    .all(startTomorrowIso, startDayAfterIso) as Array<{ itemType: string; c: number }>;
+    .all(startTomorrowIso, startDayAfterIso) as CountRow[];
+
+  const reviewedKeyRows = db
+    .prepare(
+      `SELECT item_type AS itemType, item_id AS itemId
+         FROM review_state
+        WHERE last_reviewed_at IS NOT NULL
+          AND last_reviewed_at >= ? AND last_reviewed_at < ?`,
+    )
+    .all(startTodayIso, startTomorrowIso) as Array<{ itemType: string; itemId: number }>;
+
+  const pendingNew = db
+    .prepare('SELECT COUNT(1) AS c FROM review_state WHERE reps = 0 AND due_at >= ? AND due_at < ?')
+    .get(startTomorrowIso, startDayAfterIso) as { c: number };
 
   const queueItems: ReviewQueueItem[] = [
     ...flashRows.map(
@@ -368,6 +444,7 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
         reviewId: row.reviewId,
         itemId: row.itemId,
         dueAt: row.dueAt,
+        createdAt: row.createdAt,
         front: row.front,
         back: row.back,
         note: row.note,
@@ -378,12 +455,13 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
         lapses: row.lapses,
       }),
     ),
-    ...wrongRows.map(
-      (row): ReviewWrongItem => ({
-        kind: 'wrong_question',
+    ...questionRows.map(
+      (row): ReviewQuestionItem => ({
+        kind: 'question',
         reviewId: row.reviewId,
         itemId: row.itemId,
         dueAt: row.dueAt,
+        createdAt: row.createdAt,
         stem: row.stem,
         questionType: row.questionType as QuestionType,
         options: safeParse(row.options) as string[] | null,
@@ -399,67 +477,78 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
         lapses: row.lapses,
       }),
     ),
-  ].sort((a, b) => a.dueAt.localeCompare(b.dueAt) || a.reviewId - b.reviewId);
+  ].sort(compareReviewQueue);
 
-  const reviewedFlashcards = countByType(reviewedRows, 'flashcard');
-  const reviewedWrongQuestions = countByType(reviewedRows, 'wrong_question');
-  const reviewedTotal = reviewedFlashcards + reviewedWrongQuestions;
+  const reviewedFlashcards = countRow(reviewedRows, 'flashcard');
+  const reviewedQuestions = countRow(reviewedRows, 'question');
+  const reviewedWrongQuestions = countRow(reviewedRows, 'question', 1);
+  const reviewedTotal = reviewedFlashcards + reviewedQuestions;
+
+  const tomorrowFlashcards = countRow(tomorrowRows, 'flashcard');
+  const tomorrowQuestions = countRow(tomorrowRows, 'question');
+  const tomorrowWrongQuestions = countRow(tomorrowRows, 'question', 1);
+
+  const dueTotal = queueItems.filter((item) => item.reps > 0).length;
+  const newTotal = queueItems.filter((item) => item.reps === 0).length;
 
   const limit = readReviewDailyLimit();
   const remainingSlots = Math.max(0, limit - reviewedTotal);
   const limitReached = remainingSlots === 0 && queueItems.length > 0;
 
-  const tomorrowFlashcards = countByType(tomorrowRows, 'flashcard');
-  const tomorrowWrongQuestions = countByType(tomorrowRows, 'wrong_question');
-
   return {
     generatedAt: now.toISOString(),
     queue: queueItems.slice(0, remainingSlots),
     browse: {
-      wrong: wrongBrowseRows.map((row) =>
-        toBrowseItem('wrong_question', row, startTodayIso, startTomorrowIso, startDayAfterIso),
+      question: questionBrowseRows.map((row) =>
+        toBrowseItem('question', row, startTodayIso, startTomorrowIso, startDayAfterIso),
       ),
       flashcard: flashBrowseRows.map((row) =>
         toBrowseItem('flashcard', row, startTodayIso, startTomorrowIso, startDayAfterIso),
       ),
     },
+    reviewedKeys: reviewedKeyRows.map((row) => `${row.itemType}:${row.itemId}`),
+    remainingKeys: queueItems.map((item) => `${item.kind}:${item.itemId}`),
     stats: {
       reviewedFlashcards,
+      reviewedQuestions,
       reviewedWrongQuestions,
       reviewedTotal,
       remainingFlashcards: flashRows.length,
-      remainingWrongQuestions: wrongRows.length,
+      remainingQuestions: questionRows.length,
+      remainingWrongQuestions: questionRows.filter((row) => row.wrongCount > 0).length,
       remainingTotal: queueItems.length,
+      dueTotal,
+      newTotal,
+      pendingNewTotal: pendingNew.c,
       tomorrowFlashcards,
+      tomorrowQuestions,
       tomorrowWrongQuestions,
-      tomorrowTotal: tomorrowFlashcards + tomorrowWrongQuestions,
+      tomorrowTotal: tomorrowFlashcards + tomorrowQuestions,
       limit,
       limitReached,
     },
   };
 }
 
-type ReviewStateRow = {
-  id: number;
-  ease: number;
-  interval_days: number;
-  reps: number;
-  lapses: number;
-};
-
-/** 评分推进 SM-2，并返回更新后的今日队列与统计。 */
+/**
+ * 评分推进 SM-2。
+ * 传入 idempotencyKey 时，同一 review_state 重复提交同一键只返回已处理结果，
+ * 不重复推进调度、不重复计入今日已复习。
+ */
 export function gradeReview(input: {
   itemType: ReviewItemType;
   itemId: number;
   grade: ReviewGrade;
+  idempotencyKey?: string | null;
   now?: Date;
-}): ReviewToday {
+}): { today: ReviewToday; alreadyProcessed: boolean } {
   const db = getDb();
   const now = input.now ?? new Date();
+  const idempotencyKey = input.idempotencyKey?.trim() || null;
 
   const state = db
     .prepare(
-      `SELECT id, ease, interval_days, reps, lapses
+      `SELECT id, ease, interval_days, reps, lapses, last_grade_key
          FROM review_state
         WHERE item_type = ? AND item_id = ?`,
     )
@@ -467,6 +556,10 @@ export function gradeReview(input: {
 
   if (!state) {
     throw new ReviewError('该复习项不存在或已被移除。', 404);
+  }
+
+  if (idempotencyKey && state.last_grade_key === idempotencyKey) {
+    return { today: getReviewToday(now), alreadyProcessed: true };
   }
 
   const next = applySm2(
@@ -480,16 +573,21 @@ export function gradeReview(input: {
     now,
   );
 
-  // 错题掌握阈值：连续两次成功（reps >= 2）后间隔至少 7 天，配合队列过滤视为已掌握。
-  // 闪卡仍严格按 SM-2 推进。
-  if (input.itemType === 'wrong_question' && next.reps >= 2 && next.intervalDays < 7) {
-    next.intervalDays = 7;
-    next.dueAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+  // 错题掌握阈值只作用于仍在错题本中的题目。
+  if (input.itemType === 'question') {
+    const wrong = db
+      .prepare('SELECT id FROM wrong_answers WHERE question_id = ?')
+      .get(input.itemId);
+    if (wrong && next.reps >= 2 && next.intervalDays < 7) {
+      next.intervalDays = 7;
+      next.dueAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+    }
   }
 
   db.prepare(
     `UPDATE review_state
-        SET ease = ?, interval_days = ?, reps = ?, lapses = ?, due_at = ?, last_reviewed_at = ?
+        SET ease = ?, interval_days = ?, reps = ?, lapses = ?, due_at = ?,
+            last_reviewed_at = ?, last_grade_key = ?
       WHERE id = ?`,
   ).run(
     next.ease,
@@ -498,8 +596,9 @@ export function gradeReview(input: {
     next.lapses,
     next.dueAt,
     next.lastReviewedAt,
+    idempotencyKey,
     state.id,
   );
 
-  return getReviewToday(now);
+  return { today: getReviewToday(now), alreadyProcessed: false };
 }

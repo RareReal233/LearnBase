@@ -21,9 +21,9 @@ export async function POST(request: Request) {
   }
 
   const itemType = body.itemType;
-  if (itemType !== 'flashcard' && itemType !== 'wrong_question') {
+  if (itemType !== 'flashcard' && itemType !== 'question') {
     return NextResponse.json(
-      { ok: false, error: 'itemType 必须是 flashcard 或 wrong_question。' },
+      { ok: false, error: 'itemType 必须是 flashcard 或 question。' },
       { status: 400, headers: NO_STORE },
     );
   }
@@ -40,13 +40,26 @@ export async function POST(request: Request) {
     );
   }
 
+  const rawKey = body.idempotencyKey;
+  if (rawKey !== undefined && (typeof rawKey !== 'string' || rawKey.length > 200)) {
+    return NextResponse.json(
+      { ok: false, error: 'idempotencyKey 必须是不超过 200 字的字符串。' },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+  const idempotencyKey = typeof rawKey === 'string' ? rawKey : null;
+
   try {
-    const today = gradeReview({
+    const result = gradeReview({
       itemType: itemType as ReviewItemType,
       itemId,
       grade: body.grade,
+      idempotencyKey,
     });
-    return NextResponse.json({ ok: true, today }, { headers: NO_STORE });
+    return NextResponse.json(
+      { ok: true, today: result.today, alreadyProcessed: result.alreadyProcessed },
+      { headers: NO_STORE },
+    );
   } catch (error) {
     if (error instanceof ReviewError) {
       return NextResponse.json(

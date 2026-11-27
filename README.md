@@ -188,7 +188,7 @@ npm run ai:smoke
 - 错题本顶部有「错题 / 已收藏」并列标签；已收藏栏只显示收藏且在错题本中的题。题库「习题」tab 有「全部 / 已收藏」筛选，已收藏视图包含所有收藏题（含不在错题本中的题）。
 - 收藏是题目属性（`questions.favorited`），题库与错题本共享同一状态；「移出错题本」只删除 `wrong_answers` 行，题目本身保留，之后答错会自动重新收录。
 - **错题重练**：从 `/wrong-answers` 或题库「刷题」tab 进入 `/wrong-answers/practice`，只练错题本中的题；支持「随机顺序 / 按错题顺序」，进度写入 localStorage，可退出或刷新后继续，已作答题不会重复。页面显示最近 5 次完成记录（时间、题数、答对、正确率）。
-- **自动移出**：同一道题自最近一次答错起连续答对 3 次，会自动移出错题本并删除对应复习状态，作答结果区会提示；移出后仍保留作答历史。
+- **自动移出**：同一道题自最近一次答错起连续答对 3 次，会自动移出错题本（只删错题标记，保留复习调度与作答历史），作答结果区会提示。
 - 错题本移出校验：`npx tsx scripts/check-wrong.ts`（临时合成数据验证计数减少、题目仍在且可刷）。
 - 知识点列表支持全选、批量发布、批量退回、批量删除；习题在 `/questions` 逐条发布/退回/删除。
 - 抽取/生成任务进度写入 `ai_tasks`，页面刷新或中断后可从上次批次继续。
@@ -215,22 +215,22 @@ npm run ai:smoke
 
 ## 复习调度（SM-2 基线）
 
-`/review` 集中处理今天到期的闪卡与错题，页面自上而下为：统计条 →「开始复习」+ 顺序选择 →「今日待复习」只读浏览区。
+`/review` 集中处理今天到期的闪卡与题目，页面自上而下为：统计条 →「开始复习」→「今日待复习」只读浏览区。
 
-- **会话模式**：点「开始复习」后一次只推送一张；顺序可选「先错题 / 先闪卡」，组内按掌握度低优先（`lapses` 多 → `ease` 低 → `interval_days` 短 → 固定队列顺序）。会话队列是今日到期项的快照，评分后立即推进调度并推送下一张。
+- **会话模式**：点「开始复习」后一次只推送一张；无顺序选择控件，全局按掌握度低优先排序（`lapses` 多 → `ease` 低 → `interval_days` 短 → 固定队列顺序），新卡（`reps=0`）全部排在到期卡之后并按创建时间升序。会话队列是今日到期项的快照，评分落库成功后立即推进调度并推送下一张。
 - **断点续接**：会话队列与当前位置存 localStorage（键含日期，跨日自动失效）；中途退出或关闭页面后再次点「开始复习」从断点继续，已评分项不会重复推送。
 - **今日总结**：全部完成后显示今日已复习 N 卡 / M 题、忘记次数与明日预计 K 张/题卡。
-- **今日待复习（只读）**：按「错题 / 闪卡」两组展示今日到期与今日已评分的项，分组默认收起、可逐组展开；每张卡显示摘要与三态标签：`到期`（今日未评分）、`已复习`（今日已评分且新到期日晚于明天）、`明天到期`（今日已评分且新到期日为明天）。会话评分后标签即时更新，浏览区不提供作答入口，但可点「查看原文」跳回来源文档（按位置定位）。
+- **今日待复习（只读）**：按「题目 / 闪卡」两组展示今日到期与今日已评分的项，分组默认收起、可逐组展开；每张卡显示摘要与四态标签：`到期`（今日未评分且已有掌握度）、`新卡`（今日未评分且 `reps=0`）、`已复习`（今日已评分且新到期日晚于明天）、`明天到期`（今日已评分且新到期日为明天）。会话评分后标签即时更新，浏览区不提供作答入口，但可点「查看原文」跳回来源文档（按位置定位）。
 - **今日队列**：`due_at` 早于明天 00:00 的项进入队列；闪卡先显示正面、点击「翻面看答案」后显示背面与备注；错题先显示题干，可先写下自己的作答再「对照答案」，随后显示正确答案与解析。
 - **四档评分**：忘记 = 2（reps 重置、lapses +1，次日重来）、模糊 = 3、记得 = 4、简单 = 5。`ease` 按 SM-2 公式更新（下限 1.3）；成功复习的间隔依次为 1 天、6 天，之后按 `interval × ease` 推进。错题连续两次成功（reps ≥ 2）时间隔至少 7 天，达到掌握阈值后不再进入错题复习队列。
-- **进度统计**：顶部固定展示「今日已复习 N 卡/题 · 还剩 M 卡/题需要复习」与「明日预计复习 K 张/题卡」，闪卡与错题分开计数，并配有进度条。
+- **进度统计**：顶部固定展示「今日已复习 N 卡/题 · 还剩 M 卡/题需要复习」、「今日队列：N 张到期 · M 张新卡」与「明日预计复习 K 张/题卡」，题目与闪卡分开计数（错题为题目子集），并配有进度条。
 - **每日上限**：设置页「复习计划」可配置每日复习上限（默认 50，范围 1–500）；达到上限后今日队列暂停出题并提示。
-- **状态生命周期**：新建闪卡即时建立复习状态并当日到期；错题首次收录时次日到期；移出错题本或删除闪卡时同步删除对应 `review_state`。
-- 评分只更新 `review_state`，不另建流水表；接口 `GET /api/review/today` 与 `POST /api/review/grade` 均做同源校验。
+- **状态生命周期**：新建闪卡即时建立复习状态并当日到期；题目首次作答（无论对错）即建立 `question` 复习状态并次日到期，答错同时进入错题本；首答题归属「待明日新卡」，不计入今日「新卡」数。移出错题本只删错题标记，保留复习调度；删除闪卡时同步删除对应 `review_state`。
+- **幂等与防重**：评分请求携带 `idempotencyKey`，同一 `review_state` 重放返回 `alreadyProcessed=true` 且不再推进调度（键存 `review_state.last_grade_key`）；作答请求同键重放不重复写 `attempts`（`attempts.idempotency_key` + 唯一部分索引）；会话从 localStorage 恢复时以服务端 `reviewedKeys` / `remainingKeys` 剔除已评分项；客户端仅在落库成功后推进。
 
 ### FSRS 迁移评估（暂不迁移）
 
-- 当前 `review_state` 只有 `ease / interval_days / reps / lapses / due_at / last_reviewed_at`，可近似映射 FSRS 的 stability/difficulty，但没有逐次评分流水；FSRS 的参数优化依赖完整复习日志，历史缺失是主要阻碍。
+- 当前 `review_state` 只有 `ease / interval_days / reps / lapses / due_at / last_reviewed_at / last_grade_key`，可近似映射 FSRS 的 stability/difficulty，但没有逐次评分流水；FSRS 的参数优化依赖完整复习日志，历史缺失是主要阻碍。
 - 直接替换为 `ts-fsrs` 需要新增依赖，并把现有状态冷启动近似迁移，首轮间隔可能跳变，收益不确定。
 - 结论：保留 SM-2 基线。后续若迁移，先新增 `review_logs`（item_type/item_id/rating/reviewed_at）记录每次评分，让 SM-2 与 FSRS 并行运行一段时间对比保持率与每日工作量，再决定切换；现有字段继续作为展示与回退依据。
 
@@ -238,10 +238,10 @@ npm run ai:smoke
 
 `/overview` 汇总学习状态，不引入图表库：
 
-- **今日复习**：今日已复习/还剩/明日预计（闪卡与错题分开计数）、连续学习天数与每日上限状态；
+- **今日复习**：今日已复习/还剩/明日预计（闪卡与题目分开计数，错题为题目子集）、连续学习天数与每日上限状态；
 - **内容资产**：资料与原文段落、知识点（发布/草稿）、习题（发布/草稿）、三类闪卡、错题、累计作答与正确率；
 - **最近 7 天趋势**：按日统计作答次数与复习项数（CSS 条形，无图表库）；
-- **未来 7 天到期预测**：按到期日统计闪卡与错题，使用 CSS 条形展示，已掌握错题不计入；
+- **未来 7 天到期预测**：按到期日统计闪卡与题目，使用 CSS 条形展示，已掌握错题不计入；
 - 提供开始复习、错题重练、去刷题、导入资料的快捷入口。
 
 ## 目录结构
@@ -280,10 +280,10 @@ raw_passages(id, document_id, ordinal, content, location)
 settings(key, value)          -- AI 配置：provider/base_url/model/api_key/updated_at
 knowledge_points(id, document_id, ordinal, title, content, location, status, created_at)
 questions(id, document_id, knowledge_point_id, type, stem, options, answer, explanation, location, status, favorited, created_at)
-attempts(id, question_id, document_id, answer, is_correct, graded_by, created_at)
+attempts(id, question_id, document_id, answer, is_correct, graded_by, idempotency_key, created_at)
 wrong_answers(id, question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at)
 flashcards(id, type, source_kind, source_id, front, back, note, created_at)
-review_state(id, item_type, item_id, ease, interval_days, reps, lapses, due_at, last_reviewed_at)
+review_state(id, item_type, item_id, ease, interval_days, reps, lapses, due_at, last_reviewed_at, last_grade_key)
 ai_tasks(id, document_id, kind, total_batches, next_batch, status, inserted, skipped, error, created_at, updated_at)
 document_assets(id, document_id, slide, name, file_path, bbox, created_at)
 ```

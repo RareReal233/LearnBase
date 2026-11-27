@@ -1,10 +1,9 @@
 'use client';
 
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { LatexText } from '@/components/latex-text';
 import { formatAnswer } from '@/lib/questions/types';
 import type { ReviewQueueItem, ReviewToday } from '@/lib/review/repository';
-import type { ReviewSessionOrder } from '@/lib/review/session';
 import type { ReviewGrade } from '@/lib/review/sm2';
 import { useReviewSession } from '@/lib/review/use-review-session';
 import { ReviewBrowsePanel } from './review-browse';
@@ -47,18 +46,13 @@ const GRADE_OPTIONS: GradeOption[] = [
   },
 ];
 
-const ORDER_OPTIONS: Array<{ value: ReviewSessionOrder; label: string; hint: string }> = [
-  { value: 'wrong_first', label: '先错题', hint: '错题优先，再复习闪卡' },
-  { value: 'flashcard_first', label: '先闪卡', hint: '闪卡优先，再复习错题' },
-];
-
 export function ReviewSession({ initial }: Props) {
   const [today, setToday] = useState<ReviewToday>(initial);
-  const [order, setOrder] = useState<ReviewSessionOrder>('wrong_first');
   const [active, setActive] = useState(false);
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const gradeKeyRef = useRef<{ itemKey: string; key: string } | null>(null);
 
   const { ready, snapshot, forgottenToday, start, advance } = useReviewSession(today);
 
@@ -84,7 +78,7 @@ export function ReviewSession({ initial }: Props) {
       return;
     }
 
-    if (start(order)) {
+    if (start()) {
       setActive(true);
       setRevealed(false);
       setError(null);
@@ -108,14 +102,24 @@ export function ReviewSession({ initial }: Props) {
     setBusy(true);
     setError(null);
 
+    const itemKey = `${item.kind}:${item.itemId}`;
+    if (!gradeKeyRef.current || gradeKeyRef.current.itemKey !== itemKey) {
+      gradeKeyRef.current = { itemKey, key: crypto.randomUUID() };
+    }
+
     try {
       const response = await fetch('/api/review/grade', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ itemType: item.kind, itemId: item.itemId, grade }),
+        body: JSON.stringify({
+          itemType: item.kind,
+          itemId: item.itemId,
+          grade,
+          idempotencyKey: gradeKeyRef.current.key,
+        }),
       });
       const data = (await response.json().catch(() => null)) as
-        | { ok?: boolean; today?: ReviewToday; error?: string }
+        | { ok?: boolean; today?: ReviewToday; alreadyProcessed?: boolean; error?: string }
         | null;
 
       if (!response.ok || !data?.ok || !data.today) {
@@ -123,6 +127,7 @@ export function ReviewSession({ initial }: Props) {
         return;
       }
 
+      gradeKeyRef.current = null;
       setToday(data.today);
       advance(grade);
       setRevealed(false);
@@ -131,36 +136,6 @@ export function ReviewSession({ initial }: Props) {
     } finally {
       setBusy(false);
     }
-  }
-
-  function renderOrderPicker() {
-    return (
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-meta app-subtle">顺序</span>
-        {ORDER_OPTIONS.map((option) => {
-          const selected = order === option.value;
-          return (
-            <button
-              key={option.value}
-              type="button"
-              role="radio"
-              aria-checked={selected}
-              onClick={() => setOrder(option.value)}
-              className={`inline-flex h-8 items-center rounded-control border px-3 text-meta transition-colors ${
-                selected
-                  ? 'border-brand bg-brand text-brand-contrast'
-                  : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
-              }`}
-            >
-              {option.label}
-            </button>
-          );
-        })}
-        <span className="text-meta app-subtle">
-          {ORDER_OPTIONS.find((option) => option.value === order)?.hint}
-        </span>
-      </div>
-    );
   }
 
   function renderGrades(item: ReviewQueueItem) {
@@ -194,12 +169,17 @@ export function ReviewSession({ initial }: Props) {
               今日已复习 {stats.reviewedTotal} 卡/题 · 还剩 {stats.remainingTotal} 卡/题需要复习
             </p>
             <p className="mt-1 text-meta app-muted">
-              已复习：闪卡 {stats.reviewedFlashcards} · 错题 {stats.reviewedWrongQuestions}
-              ；剩余：闪卡 {stats.remainingFlashcards} · 错题 {stats.remainingWrongQuestions}
+              今日队列：{stats.dueTotal} 张到期 · {stats.newTotal} 张新卡
+              {stats.pendingNewTotal > 0 ? `（另有 ${stats.pendingNewTotal} 张新卡待明日）` : ''}
             </p>
             <p className="mt-1 text-meta app-muted">
-              明日预计复习 {stats.tomorrowTotal} 张/题卡（闪卡 {stats.tomorrowFlashcards} · 错题{' '}
-              {stats.tomorrowWrongQuestions}）
+              已复习：闪卡 {stats.reviewedFlashcards} · 题 {stats.reviewedQuestions}（其中错题{' '}
+              {stats.reviewedWrongQuestions}）；剩余：闪卡 {stats.remainingFlashcards} · 题{' '}
+              {stats.remainingQuestions}（其中错题 {stats.remainingWrongQuestions}）
+            </p>
+            <p className="mt-1 text-meta app-muted">
+              明日预计复习 {stats.tomorrowTotal} 张/题卡（闪卡 {stats.tomorrowFlashcards} · 题{' '}
+              {stats.tomorrowQuestions}，其中错题 {stats.tomorrowWrongQuestions}）
             </p>
           </div>
           <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
@@ -232,8 +212,7 @@ export function ReviewSession({ initial }: Props) {
                   : `有未完成的会话 · 第 ${sessionIndex + 1} / ${sessionTotal} 项`}
               </p>
               <p className="mt-1 text-meta app-subtle">
-                顺序：{snapshot?.order === 'wrong_first' ? '先错题' : '先闪卡'}
-                ；退出或关闭页面后再次开始会从断点继续。
+                全局掌握度优先，新卡最后；退出或关闭页面后再次开始会从断点继续。
               </p>
             </div>
             {active ? (
@@ -273,13 +252,15 @@ export function ReviewSession({ initial }: Props) {
                 </button>
               ) : null}
             </div>
-            {today.queue.length > 0 ? renderOrderPicker() : null}
           </div>
         ) : (
           <div className="flex flex-col gap-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <p className="text-body font-medium text-ink">今日到期 {today.queue.length} 项</p>
+                <p className="text-body font-medium text-ink">
+                  今日队列 {stats.dueTotal + stats.newTotal} 项（到期 {stats.dueTotal} · 新卡{' '}
+                  {stats.newTotal}）
+                </p>
                 <p className="mt-1 text-meta app-subtle">
                   一次只显示一张，可随时退出并在断点继续。
                 </p>
@@ -293,7 +274,6 @@ export function ReviewSession({ initial }: Props) {
                 开始复习
               </button>
             </div>
-            {renderOrderPicker()}
           </div>
         )}
       </section>
@@ -320,13 +300,19 @@ export function ReviewSession({ initial }: Props) {
                 第 {Math.min(sessionIndex + 1, sessionTotal)} / {sessionTotal} 项
               </span>
               <span className="rounded border border-line bg-canvas px-2 py-0.5 text-meta app-muted">
-                {current.kind === 'flashcard' ? '闪卡' : '错题'}
+                {current.kind === 'flashcard'
+                  ? '闪卡'
+                  : current.wrongCount > 0
+                    ? '错题'
+                    : '题'}
               </span>
             </div>
             <span className="text-meta app-subtle">
               {current.kind === 'flashcard'
                 ? current.sourceTitle ?? '记忆闪卡'
-                : `${current.filename} · ${current.location} · 错 ${current.wrongCount} 次`}
+                : `${current.filename} · ${current.location}${
+                    current.wrongCount > 0 ? ` · 错 ${current.wrongCount} 次` : ' · 首答入队'
+                  }`}
             </span>
           </div>
 
@@ -435,14 +421,16 @@ export function ReviewSession({ initial }: Props) {
           <div className="mt-2 grid gap-2 sm:grid-cols-3">
             <p className="text-body text-ink">
               今日已复习 <span className="font-semibold">{stats.reviewedFlashcards}</span> 卡 /{' '}
-              <span className="font-semibold">{stats.reviewedWrongQuestions}</span> 题
+              <span className="font-semibold">{stats.reviewedQuestions}</span> 题（其中错题{' '}
+              {stats.reviewedWrongQuestions}）
             </p>
             <p className="text-body text-ink">
               忘记 <span className="font-semibold">{forgottenToday}</span> 次
             </p>
             <p className="text-body text-ink">
               明日预计 <span className="font-semibold">{stats.tomorrowTotal}</span> 张/题卡（闪卡{' '}
-              {stats.tomorrowFlashcards} · 错题 {stats.tomorrowWrongQuestions}）
+              {stats.tomorrowFlashcards} · 题 {stats.tomorrowQuestions}，其中错题{' '}
+              {stats.tomorrowWrongQuestions}）
             </p>
           </div>
         </section>

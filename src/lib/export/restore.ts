@@ -393,17 +393,35 @@ function parseBackup(raw: unknown): ValidatedBackup {
   }
 
   const reviewKeys = new Set<string>();
+  const wrongToQuestion = new Map(wrongAnswers.map((row) => [row.id, row.questionId]));
   for (const row of reviewState) {
-    if (row.itemType !== 'flashcard' && row.itemType !== 'wrong_question') {
+    if (
+      row.itemType !== 'flashcard' &&
+      row.itemType !== 'question' &&
+      row.itemType !== 'wrong_question'
+    ) {
       fail(`reviewState 包含未知类型：${row.itemType}。`);
     }
     if (row.itemType === 'flashcard' && !flashcardIds.has(row.itemId)) {
       fail(`reviewState 引用了不存在的闪卡 ${row.itemId}。`);
     }
-    if (row.itemType === 'wrong_question' && !wrongIds.has(row.itemId)) {
-      fail(`reviewState 引用了不存在的错题 ${row.itemId}。`);
+    if (row.itemType === 'question' && !questionIds.has(row.itemId)) {
+      fail(`reviewState 引用了不存在的题目 ${row.itemId}。`);
     }
-    const key = `${row.itemType}:${row.itemId}`;
+    if (row.itemType === 'wrong_question') {
+      if (!wrongIds.has(row.itemId)) {
+        fail(`reviewState 引用了不存在的错题 ${row.itemId}。`);
+      }
+      if (!wrongToQuestion.has(row.itemId)) {
+        fail(`旧版错题复习状态无法映射到题目 ${row.itemId}。`);
+      }
+    }
+
+    // 旧版 wrong_question 在恢复时统一转换为 question（question_id）。
+    const normalizedType = row.itemType === 'wrong_question' ? 'question' : row.itemType;
+    const normalizedId =
+      row.itemType === 'wrong_question' ? wrongToQuestion.get(row.itemId)! : row.itemId;
+    const key = `${normalizedType}:${normalizedId}`;
     if (reviewKeys.has(key)) fail(`reviewState 存在重复项：${key}。`);
     reviewKeys.add(key);
   }
@@ -628,11 +646,17 @@ export function restoreBackup(raw: unknown): { counts: BackupCounts; preview: Ba
          (id, item_type, item_id, ease, interval_days, reps, lapses, due_at, last_reviewed_at)
        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     );
+    const wrongToQuestion = new Map(backup.wrongAnswers.map((row) => [row.id, row.questionId]));
     for (const row of backup.reviewState) {
+      const itemType = row.itemType === 'wrong_question' ? 'question' : row.itemType;
+      const itemId =
+        row.itemType === 'wrong_question'
+          ? wrongToQuestion.get(row.itemId) ?? row.itemId
+          : row.itemId;
       insertReview.run(
         row.id,
-        row.itemType,
-        row.itemId,
+        itemType,
+        itemId,
         row.ease,
         row.intervalDays,
         row.reps,

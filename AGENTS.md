@@ -32,9 +32,10 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.0 | 闪卡体系：三种类型（知识/错题/记忆）、AI 生成、手写与代写、管理页 | 已完成 |
 | Stage 2.1 | 复习调度引擎：SM-2 基线、每日复习队列与进度统计 | 已完成 |
 | Stage 2.2 | 复习页「会话 + 浏览」两层结构：逐卡会话、断点续接、今日总结、只读浏览区 | 已完成 |
-| Stage 2.2 | 复习页重构为「会话+浏览」两层结构（会话续接、今日总结、只读浏览区） | 进行中 |
+| Stage 2.2 | 复习页重构为「会话+浏览」两层结构（会话续接、今日总结、只读浏览区） | 已完成 |
+| Stage 2.3 | 复习调度优化：掌握度全局排序、题目首答入队、新卡/到期卡分离、评分幂等防重复计 | 已完成 |
 | Stage 4 | 间隔复习 + 闪卡（由 Stage 2.0/2.1/2.2 承接） | 已完成 |
-| Stage 2.3 | 闪卡导出（Obsidian Markdown / Anki CSV）与全量 JSON 备份 | 已完成 |
+| Stage 2.3-export | 闪卡导出（Obsidian Markdown / Anki CSV）与全量 JSON 备份 | 已完成 |
 | Stage 2.4 | 错题重练：错题专项练习、随机顺序与断点续练 | 已完成 |
 | Stage 2.5 | 学习概览：今日/累计统计与到期预测 | 已完成 |
 | Stage 2.6 | 全量回归收尾：浏览器回归、构建与文档清理 | 已完成 |
@@ -43,12 +44,13 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.9 | 学习概览连续学习天数与最近 7 天趋势 | 已完成 |
 | Stage 2.10 | SM-2 → FSRS 迁移评估 | 已完成 |
 
-注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3。
+注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3-export。
 
 ## 3. 技术栈与结构
 - Next.js 15（App Router）+ TypeScript 5 + Tailwind 4 + better-sqlite3，Node ≥ 20；默认不引入新依赖，**例外清单：jszip、katex（公式渲染）、pptx-wasm（浏览器内渲染 PPTX 原件，文件不上传）**；不引入 UI 组件库，原生协议用 `fetch` 手写。
 - 阅读进度与搜索历史存 localStorage（按 documentId 记页码；搜索历史去重、上限 20 条），不入数据库。
 - 题目收藏是题目属性（题库为全集、错题本为子集）：收藏状态存题目表，两处卡片共享同一标记。
+- 复习调度（Stage 2.3 起）：题目复习项统一为 `item_type='question'`（引用 `questions.id`），错题本 `wrong_answers` 仅作标记；题目首次被作答（无论对错）即进入复习队列——答错按「忘记」评分（lapses+1）、答对按初始「记得」评分，两者均 `reps=0`、`due=次日`。新卡口径：`reps=0`；首答题当日计入「待明日新卡」，不计入今日「新卡」数。复习队列为掌握度低优先全局排序（lapses 多 → ease 低 → interval 短），新卡排在到期卡之后并按创建时间升序；评分接口用 `last_grade_key` 幂等，作答接口用 `attempts.idempotency_key` 幂等，客户端以落库成功为准标记已提交；移出错题本只删标记、不删复习调度。
 - 侧边栏结构（Stage 1.11 起）：概览（`/overview`）、资料库、题库（默认「习题」tab，并列按钮切「刷题」）、错题本（`/wrong-answers`）、复习（`/review`）、知识库、闪卡、搜索、设置。
 - 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
 - 关键文件：
@@ -58,13 +60,13 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
   - `src/lib/parse/` — PDF / DOCX / 文本解析管道（PPTX 于 Stage 1.5 加入；.ppt 旧格式明确报错不支持；Stage 1.9 决策：PPT 预览放弃排版还原，仅按页展示文字，供出题与知识点整理使用）。
   - `src/app/api/documents/`、`src/app/documents/` — 文档列表与详情。
   - `scripts/ai-smoke.ts`、`scripts/check-kp.ts` — 验证脚本。
-- 已有表：`documents`、`raw_passages`（location 存页码/行号依据）、`settings`、`knowledge_points`（Stage 1：title/content/location/status=draft）、`questions`、`attempts`、`wrong_answers`、`ai_tasks`、`document_assets`、`flashcards`（Stage 2.0：type/source_kind/source_id/front/back/note，`UNIQUE(source_kind, source_id)` 去重）、`review_state`（Stage 2.1：item_type/item_id + ease/interval_days/reps/lapses/due_at/last_reviewed_at）。
+- 已有表：`documents`、`raw_passages`（location 存页码/行号依据）、`settings`、`knowledge_points`（Stage 1：title/content/location/status=draft）、`questions`、`attempts`、`wrong_answers`、`ai_tasks`、`document_assets`、`flashcards`（Stage 2.0：type/source_kind/source_id/front/back/note，`UNIQUE(source_kind, source_id)` 去重）、`review_state`（Stage 2.1：item_type/item_id + ease/interval_days/reps/lapses/due_at/last_reviewed_at；Stage 2.3 增加 `last_grade_key`）。`attempts` 于 Stage 2.3 增加 `idempotency_key`，并建 `(question_id, idempotency_key)` 唯一部分索引。
 - 复习调度：手写 SM-2 于 `src/lib/review/sm2.ts`；每日队列与统计在 `src/lib/review/repository.ts`；每日上限存 `settings.review_daily_limit`（默认 50）。
-- 复习会话：逐卡推送、顺序选择与断点续接在 `src/lib/review/session.ts` + `use-review-session.ts`，会话快照与当日忘记计数存 localStorage（键含日期，跨日失效）；只读浏览区在 `src/app/review/review-browse.tsx`。
+- 复习会话：逐卡推送、全局掌握度排序与断点续接在 `src/lib/review/session.ts` + `use-review-session.ts`（无顺序选择控件；恢复时以服务端 `reviewedKeys` / `remainingKeys` 剔除已评分与失效项），会话快照与当日忘记计数存 localStorage（键含日期，跨日失效）；只读浏览区在 `src/app/review/review-browse.tsx`（四态：到期/已复习/明天到期/新卡）。
 - 闪卡导出：Obsidian Markdown / Anki CSV 生成于 `src/lib/flashcards/export.ts`，JSON 备份在 `src/lib/export/backup.ts`；导出接口 `src/app/api/export/` 均做同源校验，JSON 备份不含 API Key / MinerU Token。
 - 数据恢复：校验与覆盖导入在 `src/lib/export/restore.ts`，接口 `src/app/api/import/backup/route.ts`，设置页表单 `src/components/backup-restore-form.tsx`；只覆盖学习数据，保留本机密钥配置。
 - 错题重练：入口 `/wrong-answers/practice`，复用 `PracticeRunner` 的会话模式（`sessionKey` + localStorage 快照）；只取已发布状态的错题。
-- 错题自动移出：自最近一次答错起连续答对 `WRONG_AUTO_REMOVE_STREAK`（3）次，删除 `wrong_answers` 与对应 `review_state`；常量在 `src/lib/practice/constants.ts`，完成历史在 `src/lib/practice/history.ts`（localStorage，最多 5 条）。
+- 错题自动移出：自最近一次答错起连续答对 `WRONG_AUTO_REMOVE_STREAK`（3）次，只删除 `wrong_answers`，保留 `review_state`（Stage 2.3 起）；常量在 `src/lib/practice/constants.ts`，完成历史在 `src/lib/practice/history.ts`（localStorage，最多 5 条）。
 - 学习概览：`/overview` 的聚合查询在 `src/lib/overview/repository.ts`，复用 `getReviewToday` 的统计与到期数据，不引入图表库。
 - FSRS 评估（Stage 2.10）：暂不迁移。当前没有逐次复习日志，FSRS 无法有效优化参数；后续若迁移，先新增 `review_logs` 并让 SM-2/FSRS 并行对比后再切换。SM-2 仍为唯一调度实现。
 

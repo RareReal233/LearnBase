@@ -7,7 +7,7 @@ export type OverviewDay = {
   date: string;
   label: string;
   flashcard: number;
-  wrongQuestion: number;
+  question: number;
   total: number;
 };
 
@@ -34,12 +34,18 @@ export type Overview = {
   };
   review: {
     reviewedFlashcards: number;
+    reviewedQuestions: number;
     reviewedWrongQuestions: number;
     reviewedTotal: number;
     remainingFlashcards: number;
+    remainingQuestions: number;
     remainingWrongQuestions: number;
     remainingTotal: number;
+    dueTotal: number;
+    newTotal: number;
+    pendingNewTotal: number;
     tomorrowFlashcards: number;
+    tomorrowQuestions: number;
     tomorrowWrongQuestions: number;
     tomorrowTotal: number;
     limit: number;
@@ -98,29 +104,35 @@ export function getOverview(now: Date = new Date()): Overview {
 
   const forecastRows = db
     .prepare(
-      `SELECT item_type AS itemType, due_at AS dueAt
-         FROM review_state
-        WHERE due_at >= ? AND due_at < ?
-          AND NOT (item_type = 'wrong_question' AND reps >= 2 AND interval_days >= 7)`,
+      `SELECT r.item_type AS itemType, r.due_at AS dueAt
+         FROM review_state r
+         LEFT JOIN wrong_answers w
+           ON r.item_type = 'question' AND w.question_id = r.item_id
+        WHERE r.due_at >= ? AND r.due_at < ?
+          AND NOT (
+            r.item_type = 'question'
+            AND w.id IS NOT NULL
+            AND r.reps >= 2 AND r.interval_days >= 7
+          )`,
     )
     .all(startToday.toISOString(), endForecast.toISOString()) as Array<{
     itemType: string;
     dueAt: string;
   }>;
 
-  const forecastMap = new Map<string, { flashcard: number; wrongQuestion: number }>();
+  const forecastMap = new Map<string, { flashcard: number; question: number }>();
   for (const row of forecastRows) {
     const key = localDateKey(new Date(row.dueAt));
-    const entry = forecastMap.get(key) ?? { flashcard: 0, wrongQuestion: 0 };
+    const entry = forecastMap.get(key) ?? { flashcard: 0, question: 0 };
     if (row.itemType === 'flashcard') entry.flashcard += 1;
-    else entry.wrongQuestion += 1;
+    else entry.question += 1;
     forecastMap.set(key, entry);
   }
 
   const forecast: OverviewDay[] = Array.from({ length: 7 }, (_, offset) => {
     const date = addLocalDays(startToday, offset);
     const key = localDateKey(date);
-    const entry = forecastMap.get(key) ?? { flashcard: 0, wrongQuestion: 0 };
+    const entry = forecastMap.get(key) ?? { flashcard: 0, question: 0 };
     const label =
       offset === 0
         ? '今天'
@@ -132,8 +144,8 @@ export function getOverview(now: Date = new Date()): Overview {
       date: key,
       label,
       flashcard: entry.flashcard,
-      wrongQuestion: entry.wrongQuestion,
-      total: entry.flashcard + entry.wrongQuestion,
+      question: entry.question,
+      total: entry.flashcard + entry.question,
     };
   });
 
