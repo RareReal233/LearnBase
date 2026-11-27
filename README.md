@@ -261,6 +261,18 @@ npm run ai:smoke
 - **未来 7 天到期预测**：按到期日统计闪卡与题目，使用 CSS 条形展示，已掌握错题不计入；
 - 提供开始复习、错题重练、去刷题、导入资料的快捷入口。
 
+## 学习地图
+
+`/map` 以「章 → 节 → 小节」三段式路线组织单份资料的学习顺序，纯 CSS/Tailwind 横版布局，不引入新依赖。
+
+- **建图向导**（显式触发）：选择资料 → 识别目录 → 确认学科/版本 → 生成路线。能从前 15 段原文识别出章节标题时标记「已识别目录」，并由 AI 判断学科；识别不到目录时表单询问科目（与版本）。规划只允许出现已识别的章，AI 返回的超范围章节会被丢弃；完全匹配不到时回退为「仅章」安全路线。
+- **资料之外**：AI 单独输出按学科常规应有、但本资料未覆盖的后续主题（含一句说明），存 `maps.out_of_scope`，只在地图页单独区域展示，不生成节点。
+- **横版地图**：章为横向阶段列，节/小节在列内纵向展开；每个节点显示难度 1–5 徽标（本轮来源统一为模型）。
+- **手工自治**：节点支持新增（任意合法层级）、重命名、删除（软删进回收站 `map_node`）、同父级 HTML5 拖拽排序（`ordinal` 落库）；勾选 `done_by_user` 表示已完成。
+- **下一步学什么**：按深度优先找第一个未勾选完成的节点并提示，不强制学习顺序。
+- 接口：`POST /api/map/generate`（detect / plan，同源校验 + 限流 10 次/分钟）、`POST/PATCH/DELETE /api/map/[id]/nodes`（新建、重命名/完成/重排、软删）。
+- 节点会尝试用章节标题匹配原文 passage，匹配到则写入 `document_id` / `location`，对不上留空（下一轮完善）。
+
 ## 目录结构
 
 ```
@@ -305,6 +317,9 @@ review_state(id, item_type, item_id, ease, interval_days, reps, lapses, due_at, 
 review_logs(id, item_type, item_id, grade, was_new, ease_before, interval_before, reps_before, lapses_before, ease_after, interval_after, reps_after, lapses_after, due_after, reviewed_at)
 ai_tasks(id, document_id, kind, total_batches, next_batch, status, inserted, skipped, error, created_at, updated_at)
 document_assets(id, document_id, slide, name, file_path, bbox, created_at)
+maps(id, document_id UNIQUE, subject, edition, has_catalog, out_of_scope, created_at, updated_at)
+map_nodes(id, map_id, parent_id, level, ordinal, title, difficulty, difficulty_source, document_id, location, done_by_user, deleted_at, created_at)
+map_node_bindings(id, node_id, item_type, item_id) -- UNIQUE(node_id, item_type, item_id)，Stage 4.2 使用
 ```
 
 ## 其他命令

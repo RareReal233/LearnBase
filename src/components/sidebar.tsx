@@ -104,6 +104,17 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    href: '/map',
+    label: '学习地图',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <path d="M9 3 3 6v15l6-3 6 3 6-3V3l-6 3-6-3z" />
+        <path d="M9 3v15" />
+        <path d="M15 6v15" />
+      </svg>
+    ),
+  },
+  {
     href: '/search',
     label: '搜索',
     icon: (

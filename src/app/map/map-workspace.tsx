@@ -1,0 +1,800 @@
+'use client';
+
+import { useRouter } from 'next/navigation';
+import { useMemo, useState, type DragEvent } from 'react';
+import type { LearningMap, MapLevel, MapNodeRecord, MapSummary } from '@/lib/map/repository';
+
+type DocumentOption = { id: number; filename: string };
+
+type Props = {
+  maps: MapSummary[];
+  map: LearningMap | null;
+  documents: DocumentOption[];
+};
+
+type WizardStep = 'choose' | 'subject';
+
+type AddTarget = {
+  parentId: number | null;
+  parentTitle: string | null;
+  level: MapLevel;
+};
+
+const LEVEL_LABELS: Record<MapLevel, string> = {
+  chapter: '章',
+  section: '节',
+  subsection: '小节',
+};
+
+const DIFFICULTY_OPTIONS = [1, 2, 3, 4, 5];
+
+function sortByOrdinal(nodes: MapNodeRecord[]): MapNodeRecord[] {
+  return [...nodes].sort((a, b) => a.ordinal - b.ordinal || a.id - b.id);
+}
+
+/** 深度优先找出第一个未勾选完成的节点。 */
+function findNextNode(nodes: MapNodeRecord[]): MapNodeRecord | null {
+  const childrenOf = (parentId: number | null) =>
+    sortByOrdinal(nodes.filter((node) => node.parentId === parentId));
+
+  const visit = (list: MapNodeRecord[]): MapNodeRecord | null => {
+    for (const node of list) {
+      if (!node.doneByUser) return node;
+      const child = visit(childrenOf(node.id));
+      if (child) return child;
+    }
+    return null;
+  };
+
+  return visit(childrenOf(null));
+}
+
+function difficultyClass(value: number): string {
+  if (value <= 2) return 'border-success-line bg-success-surface text-success';
+  if (value === 3) return 'border-warning-line bg-warning-surface text-warning';
+  return 'border-danger-line bg-danger-surface text-danger';
+}
+
+export function MapWorkspace({ maps, map, documents }: Props) {
+  const router = useRouter();
+
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardStep, setWizardStep] = useState<WizardStep>('choose');
+  const [wizardDoc, setWizardDoc] = useState('');
+  const [wizardSubject, setWizardSubject] = useState('');
+  const [wizardEdition, setWizardEdition] = useState('');
+  const [wizardHasCatalog, setWizardHasCatalog] = useState(false);
+  const [wizardChapters, setWizardChapters] = useState<string[]>([]);
+  const [wizardNotice, setWizardNotice] = useState<string | null>(null);
+  const [wizardBusy, setWizardBusy] = useState(false);
+  const [wizardError, setWizardError] = useState<string | null>(null);
+
+  const [addTarget, setAddTarget] = useState<AddTarget | null>(null);
+  const [addTitle, setAddTitle] = useState('');
+  const [addDifficulty, setAddDifficulty] = useState('3');
+  const [addBusy, setAddBusy] = useState(false);
+  const [addError, setAddError] = useState<string | null>(null);
+
+  const [drag, setDrag] = useState<{ id: number; parentId: number | null } | null>(null);
+
+  const nodes = map?.nodes ?? [];
+  const chapters = useMemo(() => sortByOrdinal(nodes.filter((node) => node.level === 'chapter')), [nodes]);
+  const nextNode = useMemo(() => findNextNode(nodes), [nodes]);
+
+  const mapIds = useMemo(() => new Set(maps.map((item) => item.documentId)), [maps]);
+
+  function openWizard() {
+    setWizardOpen(true);
+    setWizardStep('choose');
+    setWizardDoc(map ? String(map.documentId) : documents[0] ? String(documents[0].id) : '');
+    setWizardSubject('');
+    setWizardEdition('');
+    setWizardHasCatalog(false);
+    setWizardChapters([]);
+    setWizardNotice(null);
+    setWizardError(null);
+  }
+
+  async function startDetect() {
+    const documentId = Number(wizardDoc);
+    if (!Number.isInteger(documentId) || documentId <= 0) {
+      setWizardError('请先选择要建图的资料。');
+      return;
+    }
+
+    setWizardBusy(true);
+    setWizardError(null);
+    try {
+      const response = await fetch('/api/map/generate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'detect', documentId }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | {
+            ok?: boolean;
+            hasCatalog?: boolean;
+            subject?: string;
+            edition?: string | null;
+            chapters?: string[];
+            error?: string;
+          }
+        | null;
+
+      if (!response.ok || !data?.ok) {
+        setWizardError(data?.error ?? `识别失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      setWizardHasCatalog(Boolean(data.hasCatalog));
+      setWizardChapters(data.chapters ?? []);
+      setWizardSubject(data.subject ?? '');
+      setWizardEdition(data.edition ?? '');
+      setWizardNotice(
+        data.hasCatalog
+          ? `已识别目录（${(data.chapters ?? []).length} 个章）。请确认学科与版本后开始规划。`
+          : '未从原文中识别出目录，请填写这份资料涉及的科目（与版本）后继续。',
+      );
+      setWizardStep('subject');
+    } catch {
+      setWizardError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setWizardBusy(false);
+    }
+  }
+
+  async function startPlan() {
+    const documentId = Number(wizardDoc);
+    const subject = wizardSubject.trim();
+    if (!Number.isInteger(documentId) || documentId <= 0) {
+      setWizardError('请先选择要建图的资料。');
+      return;
+    }
+    if (!subject) {
+      setWizardError('请填写资料所属学科。');
+      return;
+    }
+
+    setWizardBusy(true);
+    setWizardError(null);
+    try {
+      const response = await fetch('/api/map/generate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'plan',
+          documentId,
+          subject,
+          edition: wizardEdition.trim(),
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; mapId?: number; nodeCount?: number; error?: string }
+        | null;
+
+      if (!response.ok || !data?.ok || !data.mapId) {
+        setWizardError(data?.error ?? `规划失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      setWizardOpen(false);
+      router.push(`/map?map=${data.mapId}`);
+      router.refresh();
+    } catch {
+      setWizardError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setWizardBusy(false);
+    }
+  }
+
+  async function callNodes(
+    method: 'POST' | 'PATCH' | 'DELETE',
+    body: Record<string, unknown>,
+  ): Promise<Record<string, unknown> | null> {
+    if (!map) return null;
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/map/${map.id}/nodes`, {
+        method,
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | (Record<string, unknown> & { ok?: boolean; error?: string })
+        | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `操作失败（HTTP ${response.status}）。`);
+        return null;
+      }
+      router.refresh();
+      return data;
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+      return null;
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openAdd(parent: MapNodeRecord | null, level: MapLevel) {
+    setAddTarget({ parentId: parent?.id ?? null, parentTitle: parent?.title ?? null, level });
+    setAddTitle('');
+    setAddDifficulty('3');
+    setAddError(null);
+  }
+
+  async function submitAdd() {
+    if (!addTarget) return;
+    const title = addTitle.trim();
+    if (!title) {
+      setAddError('请填写节点名称。');
+      return;
+    }
+
+    setAddBusy(true);
+    setAddError(null);
+    try {
+      const response = await callNodes('POST', {
+        parentId: addTarget.parentId,
+        level: addTarget.level,
+        title,
+        difficulty: Number(addDifficulty),
+      });
+      if (response) setAddTarget(null);
+    } finally {
+      setAddBusy(false);
+    }
+  }
+
+  async function rename(node: MapNodeRecord) {
+    const title = window.prompt('重命名节点', node.title);
+    if (title === null) return;
+    if (!title.trim()) return;
+    await callNodes('PATCH', { nodeId: node.id, title });
+  }
+
+  async function remove(node: MapNodeRecord) {
+    if (!window.confirm(`删除「${node.title}」及其子节点？可在回收站恢复。`)) return;
+    await callNodes('DELETE', { nodeId: node.id });
+  }
+
+  async function toggleDone(node: MapNodeRecord) {
+    await callNodes('PATCH', { nodeId: node.id, doneByUser: !node.doneByUser });
+  }
+
+  function dropProps(node: MapNodeRecord) {
+    return {
+      draggable: true,
+      onDragStart: (event: DragEvent) => {
+        setDrag({ id: node.id, parentId: node.parentId });
+        event.dataTransfer.effectAllowed = 'move';
+        event.dataTransfer.setData('text/plain', String(node.id));
+      },
+      onDragEnd: () => setDrag(null),
+      onDragOver: (event: DragEvent) => {
+        if (drag && drag.parentId === node.parentId && drag.id !== node.id) {
+          event.preventDefault();
+        }
+      },
+      onDrop: (event: DragEvent) => {
+        event.preventDefault();
+        void handleDrop(node);
+      },
+    };
+  }
+
+  async function handleDrop(target: MapNodeRecord) {
+    if (!drag || drag.parentId !== target.parentId || drag.id === target.id) return;
+
+    const siblings = sortByOrdinal(nodes.filter((node) => node.parentId === target.parentId));
+    const ordered = siblings.map((node) => node.id).filter((id) => id !== drag.id);
+    const targetIndex = ordered.indexOf(target.id);
+    if (targetIndex < 0) return;
+    ordered.splice(targetIndex, 0, drag.id);
+
+    setDrag(null);
+    await callNodes('PATCH', { parentId: target.parentId, orderedIds: ordered });
+  }
+
+  function renderChildren(parent: MapNodeRecord, level: MapLevel) {
+    const children = sortByOrdinal(nodes.filter((node) => node.parentId === parent.id));
+
+    return (
+      <ul className="mt-2 space-y-2">
+        {children.map((child) => {
+          const grandchildren = sortByOrdinal(nodes.filter((node) => node.parentId === child.id));
+          return (
+            <li key={child.id} className="rounded-control border border-line bg-canvas p-2">
+              <div
+                {...dropProps(child)}
+                className={`flex flex-wrap items-center gap-2 text-meta ${
+                  child.doneByUser ? 'opacity-60' : ''
+                }`}
+              >
+                <input
+                  type="checkbox"
+                  checked={child.doneByUser}
+                  onChange={() => void toggleDone(child)}
+                  aria-label={`完成 ${child.title}`}
+                />
+                <span className="cursor-grab text-subtle" title="拖动调整顺序">
+                  ⋮⋮
+                </span>
+                <span
+                  className={`min-w-0 flex-1 text-body text-ink ${
+                    child.doneByUser ? 'line-through' : ''
+                  }`}
+                >
+                  {child.title}
+                </span>
+                <span
+                  className={`inline-flex h-6 items-center rounded-full border px-2 text-meta ${difficultyClass(
+                    child.difficulty,
+                  )}`}
+                  title="难度（1 最易，5 最难）"
+                >
+                  难度 {child.difficulty}
+                </span>
+                <div className="flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void rename(child)}
+                    className="rounded-control border border-line-strong px-2 py-0.5 text-meta text-muted hover:bg-surface hover:text-ink"
+                  >
+                    改名
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void remove(child)}
+                    className="rounded-control border border-danger-line px-2 py-0.5 text-meta text-danger hover:bg-danger-surface"
+                  >
+                    删除
+                  </button>
+                </div>
+              </div>
+
+              {grandchildren.length > 0 ? (
+                <ul className="mt-2 space-y-1 border-l border-line pl-3">
+                  {grandchildren.map((sub) => (
+                    <li
+                      key={sub.id}
+                      {...dropProps(sub)}
+                      className={`flex flex-wrap items-center gap-2 rounded-control bg-surface px-2 py-1 text-meta ${
+                        sub.doneByUser ? 'opacity-60' : ''
+                      }`}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={sub.doneByUser}
+                        onChange={() => void toggleDone(sub)}
+                        aria-label={`完成 ${sub.title}`}
+                      />
+                      <span className="cursor-grab text-subtle" title="拖动调整顺序">
+                        ⋮⋮
+                      </span>
+                      <span
+                        className={`min-w-0 flex-1 text-body text-ink ${
+                          sub.doneByUser ? 'line-through' : ''
+                        }`}
+                      >
+                        {sub.title}
+                      </span>
+                      <span
+                        className={`inline-flex h-5 items-center rounded-full border px-2 text-meta ${difficultyClass(
+                          sub.difficulty,
+                        )}`}
+                      >
+                        难度 {sub.difficulty}
+                      </span>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void rename(sub)}
+                        className="rounded-control border border-line-strong px-2 py-0.5 text-meta text-muted hover:bg-canvas hover:text-ink"
+                      >
+                        改名
+                      </button>
+                      <button
+                        type="button"
+                        disabled={busy}
+                        onClick={() => void remove(sub)}
+                        className="rounded-control border border-danger-line px-2 py-0.5 text-meta text-danger hover:bg-danger-surface"
+                      >
+                        删除
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+
+              {level === 'section' ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => openAdd(child, 'subsection')}
+                  className="mt-2 text-meta text-brand hover:underline"
+                >
+                  + 新增小节
+                </button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    );
+  }
+
+  return (
+    <div className="mt-5">
+      <div className="flex flex-wrap items-center gap-2">
+        {maps.length > 0 ? (
+          <>
+            <label htmlFor="map-select" className="text-meta app-subtle">
+              地图
+            </label>
+            <select
+              id="map-select"
+              value={map ? String(map.id) : ''}
+              onChange={(event) => {
+                const value = event.target.value;
+                router.push(value ? `/map?map=${value}` : '/map');
+              }}
+              className="h-9 max-w-xs rounded-control border border-line-strong bg-surface px-2 text-body text-ink"
+            >
+              {maps.map((item) => (
+                <option key={item.id} value={item.id}>
+                  {item.filename} · {item.subject}（{item.nodeCount} 节点）
+                </option>
+              ))}
+            </select>
+          </>
+        ) : (
+          <span className="text-meta app-subtle">还没有学习地图</span>
+        )}
+
+        <button
+          type="button"
+          onClick={openWizard}
+          className="ml-auto inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85"
+        >
+          {map ? '重新建图' : '建图向导'}
+        </button>
+      </div>
+
+      <div aria-live="polite" className="mt-3 space-y-2 empty:mt-0">
+        {error ? (
+          <p role="alert" className="rounded-control border border-danger-line bg-danger-surface px-3 py-2 text-body text-danger">
+            {error}
+          </p>
+        ) : null}
+      </div>
+
+      {!map ? (
+        <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
+          <p className="text-body font-medium text-ink">还没有学习地图</p>
+          <p className="mt-1 text-body app-subtle">
+            选择一份已解析的资料，让 AI 按「章 → 节 → 小节」规划路线；也可以稍后手工增删节点。
+          </p>
+        </div>
+      ) : (
+        <>
+          <div className="mt-5 rounded-card border border-line bg-surface px-4 py-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="app-subheading break-all">{map.filename}</h2>
+              <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+                {map.subject}
+                {map.edition ? ` · ${map.edition}` : ''}
+              </span>
+              <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+                {map.hasCatalog ? '已识别目录' : '未识别目录（学科由你填写）'}
+              </span>
+            </div>
+            <p className="mt-2 text-body app-muted">
+              {nextNode ? (
+                <>
+                  下一步学什么：<strong className="text-ink">{nextNode.title}</strong>
+                  <span className="ml-1 text-meta app-subtle">（{LEVEL_LABELS[nextNode.level]}）</span>
+                </>
+              ) : (
+                '路线上的节点都已标记完成。'
+              )}
+            </p>
+            {nextNode?.location ? (
+              <p className="mt-1 text-meta app-subtle">原文位置：{nextNode.location}</p>
+            ) : null}
+          </div>
+
+          <div className="mt-5 flex items-start gap-4 overflow-x-auto pb-3">
+            {chapters.map((chapter) => (
+              <section
+                key={chapter.id}
+                className="flex w-72 shrink-0 flex-col rounded-card border border-line bg-surface p-3"
+                aria-label={chapter.title}
+              >
+                <div
+                  {...dropProps(chapter)}
+                  className={`flex flex-wrap items-center gap-2 ${chapter.doneByUser ? 'opacity-60' : ''}`}
+                >
+                  <input
+                    type="checkbox"
+                    checked={chapter.doneByUser}
+                    onChange={() => void toggleDone(chapter)}
+                    aria-label={`完成 ${chapter.title}`}
+                  />
+                  <span className="cursor-grab text-subtle" title="拖动调整顺序">
+                    ⋮⋮
+                  </span>
+                  <h3
+                    className={`min-w-0 flex-1 text-body font-semibold text-ink ${
+                      chapter.doneByUser ? 'line-through' : ''
+                    }`}
+                  >
+                    {chapter.title}
+                  </h3>
+                  <span
+                    className={`inline-flex h-6 items-center rounded-full border px-2 text-meta ${difficultyClass(
+                      chapter.difficulty,
+                    )}`}
+                    title="难度（1 最易，5 最难）"
+                  >
+                    难度 {chapter.difficulty}
+                  </span>
+                </div>
+
+                <div className="mt-1 flex items-center gap-1">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void rename(chapter)}
+                    className="rounded-control border border-line-strong px-2 py-0.5 text-meta text-muted hover:bg-canvas hover:text-ink"
+                  >
+                    改名
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void remove(chapter)}
+                    className="rounded-control border border-danger-line px-2 py-0.5 text-meta text-danger hover:bg-danger-surface"
+                  >
+                    删除
+                  </button>
+                </div>
+
+                {renderChildren(chapter, 'section')}
+
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => openAdd(chapter, 'section')}
+                  className="mt-3 text-meta text-brand hover:underline"
+                >
+                  + 新增节
+                </button>
+              </section>
+            ))}
+
+            <button
+              type="button"
+              onClick={() => openAdd(null, 'chapter')}
+              className="flex h-32 w-40 shrink-0 items-center justify-center rounded-card border border-dashed border-line-strong bg-surface text-meta text-muted hover:border-brand hover:text-brand"
+            >
+              + 新增章
+            </button>
+          </div>
+
+          <section className="mt-6 app-card app-card-pad" aria-labelledby="map-out-of-scope">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 id="map-out-of-scope" className="app-subheading">
+                资料之外
+              </h2>
+              <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+                {map.outOfScope.length} 个主题
+              </span>
+            </div>
+            <p className="mt-1 text-meta app-subtle">
+              按学科常规应有、但你手上这份资料没有覆盖的后续主题（不在上方路线中）。
+            </p>
+            {map.outOfScope.length === 0 ? (
+              <p className="mt-3 text-body app-subtle">AI 未给出资料之外的主题。</p>
+            ) : (
+              <ul className="mt-3 grid gap-2 md:grid-cols-2">
+                {map.outOfScope.map((topic) => (
+                  <li
+                    key={topic.title}
+                    className="rounded-control border border-dashed border-line-strong bg-canvas px-3 py-2"
+                  >
+                    <p className="text-body font-medium text-ink">{topic.title}</p>
+                    {topic.reason ? <p className="mt-1 text-meta app-muted">{topic.reason}</p> : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </>
+      )}
+
+      {wizardOpen ? (
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
+          <div className="w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-card">
+            <h3 className="text-body font-semibold text-ink">建图向导</h3>
+
+            {wizardStep === 'choose' ? (
+              <div className="mt-3 space-y-3">
+                <div>
+                  <label htmlFor="wizard-doc" className="block text-body font-medium text-ink">
+                    选择资料
+                  </label>
+                  <select
+                    id="wizard-doc"
+                    value={wizardDoc}
+                    onChange={(event) => setWizardDoc(event.target.value)}
+                    className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
+                  >
+                    <option value="">请选择文档</option>
+                    {documents.map((document) => (
+                      <option key={document.id} value={document.id}>
+                        {document.filename}
+                        {mapIds.has(document.id) ? '（已有地图，将覆盖）' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <p className="text-meta app-subtle">
+                  第一步会用资料目录判断学科；若识别不到目录，会请你填写科目与版本。
+                </p>
+                {wizardError ? <p className="text-meta text-danger">{wizardError}</p> : null}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setWizardOpen(false)}
+                    className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={wizardBusy}
+                    onClick={() => void startDetect()}
+                    className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+                  >
+                    {wizardBusy ? '识别中…' : '开始建图'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-3 space-y-3">
+                <p className="rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
+                  {wizardNotice}
+                </p>
+                <div>
+                  <label htmlFor="wizard-subject" className="block text-body font-medium text-ink">
+                    资料所属学科
+                  </label>
+                  <input
+                    id="wizard-subject"
+                    value={wizardSubject}
+                    onChange={(event) => setWizardSubject(event.target.value)}
+                    placeholder="如：高等数学"
+                    className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="wizard-edition" className="block text-body font-medium text-ink">
+                    版本（可选）
+                  </label>
+                  <input
+                    id="wizard-edition"
+                    value={wizardEdition}
+                    onChange={(event) => setWizardEdition(event.target.value)}
+                    placeholder="如：同济第七版"
+                    className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
+                  />
+                </div>
+                {wizardHasCatalog && wizardChapters.length > 0 ? (
+                  <details className="rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
+                    <summary className="cursor-pointer">已识别章节（{wizardChapters.length}）</summary>
+                    <ul className="mt-2 list-inside list-disc space-y-1">
+                      {wizardChapters.map((chapter) => (
+                        <li key={chapter}>{chapter}</li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+                <p className="text-meta app-subtle">
+                  第二步会把资料原文摘录发送到你配置的模型服务商，用于规划路线（不会生成资料之外的内容为节点）。
+                </p>
+                {wizardError ? <p className="text-meta text-danger">{wizardError}</p> : null}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={wizardBusy}
+                    onClick={() => setWizardStep('choose')}
+                    className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+                  >
+                    上一步
+                  </button>
+                  <button
+                    type="button"
+                    disabled={wizardBusy}
+                    onClick={() => void startPlan()}
+                    className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+                  >
+                    {wizardBusy ? '规划中…' : '开始规划'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {addTarget ? (
+        <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 px-4">
+          <div className="w-full max-w-sm rounded-card border border-line bg-surface p-5 shadow-card">
+            <h3 className="text-body font-semibold text-ink">
+              新增{LEVEL_LABELS[addTarget.level]}
+            </h3>
+            {addTarget.parentTitle ? (
+              <p className="mt-1 text-meta app-subtle">上级：{addTarget.parentTitle}</p>
+            ) : null}
+            <div className="mt-3 space-y-3">
+              <div>
+                <label htmlFor="add-title" className="block text-body font-medium text-ink">
+                  名称
+                </label>
+                <input
+                  id="add-title"
+                  value={addTitle}
+                  onChange={(event) => setAddTitle(event.target.value)}
+                  className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
+                />
+              </div>
+              <div>
+                <label htmlFor="add-difficulty" className="block text-body font-medium text-ink">
+                  难度（1 最易，5 最难）
+                </label>
+                <select
+                  id="add-difficulty"
+                  value={addDifficulty}
+                  onChange={(event) => setAddDifficulty(event.target.value)}
+                  className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
+                >
+                  {DIFFICULTY_OPTIONS.map((value) => (
+                    <option key={value} value={value}>
+                      {value}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {addError ? <p className="text-meta text-danger">{addError}</p> : null}
+            </div>
+            <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={addBusy}
+                onClick={() => setAddTarget(null)}
+                className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+              >
+                取消
+              </button>
+              <button
+                type="button"
+                disabled={addBusy}
+                onClick={() => void submitAdd()}
+                className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+              >
+                {addBusy ? '保存中…' : '保存'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

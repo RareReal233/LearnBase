@@ -1,7 +1,12 @@
 import { getDb } from '../db';
 import { deleteDocumentFiles } from '../files';
 
-export type TrashItemType = 'document' | 'knowledge_point' | 'question' | 'flashcard';
+export type TrashItemType =
+  | 'document'
+  | 'knowledge_point'
+  | 'question'
+  | 'flashcard'
+  | 'map_node';
 
 export type TrashItem = {
   type: TrashItemType;
@@ -33,6 +38,7 @@ const GROUP_LABELS: Record<TrashItemType, string> = {
   knowledge_point: '知识点',
   question: '题目',
   flashcard: '闪卡',
+  map_node: '学习地图节点',
 };
 
 export const TRASH_GROUP_ORDER: TrashItemType[] = [
@@ -40,6 +46,7 @@ export const TRASH_GROUP_ORDER: TrashItemType[] = [
   'knowledge_point',
   'question',
   'flashcard',
+  'map_node',
 ];
 
 type DocumentRow = {
@@ -63,6 +70,17 @@ type QuestionRow = {
   id: number;
   stem: string;
   deletedAt: string;
+  documentId: number;
+  filename: string | null;
+  documentDeleted: number | null;
+};
+
+type MapNodeRow = {
+  id: number;
+  title: string;
+  deletedAt: string;
+  level: string;
+  subject: string;
   documentId: number;
   filename: string | null;
   documentDeleted: number | null;
@@ -158,7 +176,7 @@ export function softDeleteDocument(
 
 /** 软删除单个知识点/题目/闪卡；派生闪卡随来源一起进回收站。 */
 export function softDeleteItem(
-  type: Exclude<TrashItemType, 'document'>,
+  type: 'knowledge_point' | 'question' | 'flashcard',
   itemId: number,
 ): { ok: true } | { ok: false; error: string } {
   const db = getDb();
@@ -240,6 +258,19 @@ export function getTrash(): TrashSnapshot {
     )
     .all() as FlashcardRow[];
 
+  const mapNodes = db
+    .prepare(
+      `SELECT n.id, n.title, n.deleted_at AS deletedAt, n.level,
+              m.subject, m.document_id AS documentId,
+              d.filename, d.deleted_at AS documentDeleted
+         FROM map_nodes n
+         JOIN maps m ON m.id = n.map_id
+         LEFT JOIN documents d ON d.id = m.document_id
+        WHERE n.deleted_at IS NOT NULL
+        ORDER BY n.deleted_at DESC, n.id DESC`,
+    )
+    .all() as MapNodeRow[];
+
   const groups: TrashGroup[] = [
     {
       type: 'document',
@@ -293,6 +324,19 @@ export function getTrash(): TrashSnapshot {
         documentDeleted: Boolean(row.documentDeleted),
       })),
     },
+    {
+      type: 'map_node',
+      label: GROUP_LABELS.map_node,
+      items: mapNodes.map((row) => ({
+        type: 'map_node',
+        id: row.id,
+        title: row.title,
+        subtitle: row.filename ? `${row.subject} · ${row.filename}` : row.subject,
+        deletedAt: row.deletedAt,
+        documentId: row.documentId,
+        documentDeleted: Boolean(row.documentDeleted),
+      })),
+    },
   ];
 
   return {
@@ -302,6 +346,7 @@ export function getTrash(): TrashSnapshot {
       knowledge_point: knowledge.length,
       question: questions.length,
       flashcard: flashcards.length,
+      map_node: mapNodes.length,
     },
   };
 }
@@ -315,7 +360,9 @@ export function restoreItem(type: TrashItemType, itemId: number): boolean {
         ? 'knowledge_points'
         : type === 'question'
           ? 'questions'
-          : 'flashcards'
+          : type === 'flashcard'
+            ? 'flashcards'
+            : 'map_nodes'
   } WHERE id = ?`).get(itemId) as { deletedAt: string | null } | undefined;
   if (!now?.deletedAt) return false;
 
@@ -358,6 +405,37 @@ export function restoreItem(type: TrashItemType, itemId: number): boolean {
       return;
     }
 
+    if (type === 'map_node') {
+      // 恢复节点自身与同一时间戳删除的后代；父节点仍在回收站时一并恢复父链，避免节点不可见。
+      const restoreSubtree = db.prepare(
+        'UPDATE map_nodes SET deleted_at = NULL WHERE id = ? AND deleted_at = ?',
+      );
+      const collect = (id: number): void => {
+        restoreSubtree.run(id, timestamp);
+        const children = db
+          .prepare('SELECT id FROM map_nodes WHERE parent_id = ? AND deleted_at = ?')
+          .all(id, timestamp) as Array<{ id: number }>;
+        for (const child of children) collect(child.id);
+      };
+      collect(itemId);
+
+      const parentInfo = db
+        .prepare('SELECT parent_id AS parentId, deleted_at AS deletedAt FROM map_nodes WHERE id = ?')
+        .get(itemId) as { parentId: number | null; deletedAt: string | null } | undefined;
+      let parentId = parentInfo?.parentId ?? null;
+      while (parentId !== null) {
+        const parent = db
+          .prepare('SELECT parent_id AS parentId, deleted_at AS deletedAt FROM map_nodes WHERE id = ?')
+          .get(parentId) as { parentId: number | null; deletedAt: string | null } | undefined;
+        if (!parent) break;
+        if (parent.deletedAt) {
+          db.prepare('UPDATE map_nodes SET deleted_at = NULL WHERE id = ?').run(parentId);
+        }
+        parentId = parent.parentId;
+      }
+      return;
+    }
+
     db.prepare('UPDATE flashcards SET deleted_at = NULL WHERE id = ?').run(itemId);
   });
   run();
@@ -365,7 +443,7 @@ export function restoreItem(type: TrashItemType, itemId: number): boolean {
 }
 
 export function restoreType(type: TrashItemType): number {
-  // 文档/知识点/题目逐条恢复，确保同一时间戳删除的派生闪卡一并回到列表。
+  // 文档/知识点/题目/地图节点逐条恢复，确保同一时间戳删除的派生内容一并回到列表。
   const table =
     type === 'document'
       ? 'documents'
@@ -373,7 +451,9 @@ export function restoreType(type: TrashItemType): number {
         ? 'knowledge_points'
         : type === 'question'
           ? 'questions'
-          : 'flashcards';
+          : type === 'flashcard'
+            ? 'flashcards'
+            : 'map_nodes';
 
   if (type !== 'flashcard') {
     const rows = getDb()
@@ -486,7 +566,13 @@ function purgeFlashcardRow(id: number): void {
  */
 export function purgeTrash(): TrashCounts {
   const db = getDb();
-  const counts: TrashCounts = { document: 0, knowledge_point: 0, question: 0, flashcard: 0 };
+  const counts: TrashCounts = {
+    document: 0,
+    knowledge_point: 0,
+    question: 0,
+    flashcard: 0,
+    map_node: 0,
+  };
 
   const run = db.transaction(() => {
     const documentRows = db
@@ -522,6 +608,15 @@ export function purgeTrash(): TrashCounts {
       purgeFlashcardRow(row.id);
       counts.flashcard += 1;
     }
+
+    // 学习地图节点（绑定关系由外键级联删除）。
+    const mapNodeRows = db
+      .prepare('SELECT id FROM map_nodes WHERE deleted_at IS NOT NULL')
+      .all() as Array<{ id: number }>;
+    for (const row of mapNodeRows) {
+      db.prepare('DELETE FROM map_nodes WHERE id = ?').run(row.id);
+      counts.map_node += 1;
+    }
   });
   run();
   return counts;
@@ -532,7 +627,13 @@ export function purgeTrashItems(
   items: Array<{ type: TrashItemType; id: number }>,
 ): TrashCounts {
   const db = getDb();
-  const counts: TrashCounts = { document: 0, knowledge_point: 0, question: 0, flashcard: 0 };
+  const counts: TrashCounts = {
+    document: 0,
+    knowledge_point: 0,
+    question: 0,
+    flashcard: 0,
+    map_node: 0,
+  };
 
   const tableOf = (type: TrashItemType): string =>
     type === 'document'
@@ -541,7 +642,9 @@ export function purgeTrashItems(
         ? 'knowledge_points'
         : type === 'question'
           ? 'questions'
-          : 'flashcards';
+          : type === 'flashcard'
+            ? 'flashcards'
+            : 'map_nodes';
 
   const run = db.transaction(() => {
     for (const item of items) {
@@ -553,7 +656,8 @@ export function purgeTrashItems(
       if (item.type === 'document') purgeDocumentRow(item.id);
       else if (item.type === 'knowledge_point') purgeKnowledgePointRow(item.id);
       else if (item.type === 'question') purgeQuestionRow(item.id);
-      else purgeFlashcardRow(item.id);
+      else if (item.type === 'flashcard') purgeFlashcardRow(item.id);
+      else db.prepare('DELETE FROM map_nodes WHERE id = ?').run(item.id);
       counts[item.type] += 1;
     }
   });

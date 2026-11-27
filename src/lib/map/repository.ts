@@ -1,0 +1,395 @@
+import { getDb } from '../db';
+
+export type MapLevel = 'chapter' | 'section' | 'subsection';
+export type DifficultySource = 'catalog' | 'search' | 'model';
+
+export type OutOfScopeTopic = { title: string; reason: string };
+
+export type MapNodeRecord = {
+  id: number;
+  parentId: number | null;
+  level: MapLevel;
+  ordinal: number;
+  title: string;
+  difficulty: number;
+  difficultySource: DifficultySource | null;
+  documentId: number | null;
+  location: string | null;
+  doneByUser: boolean;
+};
+
+export type LearningMap = {
+  id: number;
+  documentId: number;
+  filename: string;
+  subject: string;
+  edition: string | null;
+  hasCatalog: boolean;
+  outOfScope: OutOfScopeTopic[];
+  updatedAt: string;
+  nodes: MapNodeRecord[];
+};
+
+export type MapSummary = {
+  id: number;
+  documentId: number;
+  filename: string;
+  subject: string;
+  edition: string | null;
+  nodeCount: number;
+  updatedAt: string;
+};
+
+export type GeneratedNode = {
+  title: string;
+  difficulty: number;
+  documentId: number | null;
+  location: string | null;
+  children: GeneratedNode[];
+};
+
+type MapRow = {
+  id: number;
+  documentId: number;
+  filename: string;
+  subject: string;
+  edition: string | null;
+  hasCatalog: number;
+  outOfScope: string | null;
+  updatedAt: string;
+};
+
+type NodeRow = {
+  id: number;
+  parentId: number | null;
+  level: string;
+  ordinal: number;
+  title: string;
+  difficulty: number | null;
+  difficultySource: string | null;
+  documentId: number | null;
+  location: string | null;
+  doneByUser: number;
+};
+
+function parseOutOfScope(raw: string | null): OutOfScopeTopic[] {
+  if (!raw) return [];
+  try {
+    const data = JSON.parse(raw) as unknown;
+    if (!Array.isArray(data)) return [];
+    return data
+      .map((entry) => {
+        if (!entry || typeof entry !== 'object') return null;
+        const title = String((entry as { title?: unknown }).title ?? '').trim();
+        const reason = String((entry as { reason?: unknown }).reason ?? '').trim();
+        return title ? { title, reason } : null;
+      })
+      .filter((entry): entry is OutOfScopeTopic => entry !== null);
+  } catch {
+    return [];
+  }
+}
+
+/** 已建图的地图列表（来源文档已删的地图不展示）。 */
+export function listMaps(): MapSummary[] {
+  return getDb()
+    .prepare(
+      `SELECT m.id, m.document_id AS documentId, m.subject, m.edition,
+              m.updated_at AS updatedAt, d.filename,
+              (SELECT COUNT(*) FROM map_nodes n WHERE n.map_id = m.id AND n.deleted_at IS NULL) AS nodeCount
+         FROM maps m
+         JOIN documents d ON d.id = m.document_id
+        WHERE d.deleted_at IS NULL
+        ORDER BY m.updated_at DESC, m.id DESC`,
+    )
+    .all() as MapSummary[];
+}
+
+export function getLearningMap(mapId: number): LearningMap | null {
+  const db = getDb();
+  const map = db
+    .prepare(
+      `SELECT m.id, m.document_id AS documentId, m.subject, m.edition,
+              m.has_catalog AS hasCatalog, m.out_of_scope AS outOfScope,
+              m.updated_at AS updatedAt, d.filename
+         FROM maps m
+         JOIN documents d ON d.id = m.document_id
+        WHERE m.id = ?`,
+    )
+    .get(mapId) as MapRow | undefined;
+
+  if (!map) return null;
+
+  const rows = db
+    .prepare(
+      `SELECT id, parent_id AS parentId, level, ordinal, title, difficulty,
+              difficulty_source AS difficultySource, document_id AS documentId,
+              location, done_by_user AS doneByUser
+         FROM map_nodes
+        WHERE map_id = ? AND deleted_at IS NULL
+        ORDER BY level ASC, ordinal ASC, id ASC`,
+    )
+    .all(mapId) as NodeRow[];
+
+  return {
+    id: map.id,
+    documentId: map.documentId,
+    filename: map.filename,
+    subject: map.subject,
+    edition: map.edition,
+    hasCatalog: Boolean(map.hasCatalog),
+    outOfScope: parseOutOfScope(map.outOfScope),
+    updatedAt: map.updatedAt,
+    nodes: rows.map((row) => ({
+      id: row.id,
+      parentId: row.parentId,
+      level: row.level as MapLevel,
+      ordinal: row.ordinal,
+      title: row.title,
+      difficulty: row.difficulty ?? 3,
+      difficultySource: (row.difficultySource as DifficultySource | null) ?? null,
+      documentId: row.documentId,
+      location: row.location,
+      doneByUser: Boolean(row.doneByUser),
+    })),
+  };
+}
+
+export function mapExists(mapId: number): boolean {
+  const row = getDb().prepare('SELECT id FROM maps WHERE id = ?').get(mapId);
+  return Boolean(row);
+}
+
+/** 覆盖式写入一份新生成的路线（旧节点与其绑定一并清除）。 */
+export function saveGeneratedMap(input: {
+  documentId: number;
+  subject: string;
+  edition: string | null;
+  hasCatalog: boolean;
+  outOfScope: OutOfScopeTopic[];
+  nodes: GeneratedNode[];
+}): number {
+  const db = getDb();
+  const now = new Date().toISOString();
+
+  const run = db.transaction(() => {
+    const existing = db
+      .prepare('SELECT id FROM maps WHERE document_id = ?')
+      .get(input.documentId) as { id: number } | undefined;
+
+    let mapId: number;
+    if (existing) {
+      mapId = existing.id;
+      db.prepare('DELETE FROM map_nodes WHERE map_id = ?').run(mapId);
+      db.prepare(
+        `UPDATE maps
+            SET subject = ?, edition = ?, has_catalog = ?, out_of_scope = ?, updated_at = ?
+          WHERE id = ?`,
+      ).run(
+        input.subject,
+        input.edition,
+        input.hasCatalog ? 1 : 0,
+        JSON.stringify(input.outOfScope),
+        now,
+        mapId,
+      );
+    } else {
+      const info = db
+        .prepare(
+          `INSERT INTO maps (document_id, subject, edition, has_catalog, out_of_scope, created_at, updated_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        )
+        .run(
+          input.documentId,
+          input.subject,
+          input.edition,
+          input.hasCatalog ? 1 : 0,
+          JSON.stringify(input.outOfScope),
+          now,
+          now,
+        );
+      mapId = Number(info.lastInsertRowid);
+    }
+
+    const insert = db.prepare(
+      `INSERT INTO map_nodes
+         (map_id, parent_id, level, ordinal, title, difficulty, difficulty_source,
+          document_id, location, done_by_user, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 'model', ?, ?, 0, ?)`,
+    );
+
+    const levelOf = (depth: number): MapLevel =>
+      depth === 0 ? 'chapter' : depth === 1 ? 'section' : 'subsection';
+
+    const insertAll = (nodes: GeneratedNode[], parentId: number | null, depth: number): void => {
+      nodes.forEach((node, index) => {
+        const info = insert.run(
+          mapId,
+          parentId,
+          levelOf(depth),
+          index,
+          node.title,
+          node.difficulty,
+          node.documentId,
+          node.location,
+          now,
+        );
+        const childId = Number(info.lastInsertRowid);
+        if (node.children.length > 0 && depth < 2) {
+          insertAll(node.children, childId, depth + 1);
+        }
+      });
+    };
+
+    insertAll(input.nodes, null, 0);
+    return mapId;
+  });
+
+  return run();
+}
+
+const PARENT_LEVEL: Record<MapLevel, MapLevel | null> = {
+  chapter: null,
+  section: 'chapter',
+  subsection: 'section',
+};
+
+export function createNode(input: {
+  mapId: number;
+  parentId: number | null;
+  level: MapLevel;
+  title: string;
+  difficulty?: number;
+}): { ok: true; id: number } | { ok: false; error: string } {
+  const db = getDb();
+  const title = input.title.trim();
+  if (!title) return { ok: false, error: '节点名称不能为空。' };
+  if (title.length > 120) return { ok: false, error: '节点名称不能超过 120 个字符。' };
+
+  if (!mapExists(input.mapId)) return { ok: false, error: '地图不存在。' };
+
+  if (input.parentId === null) {
+    if (input.level !== 'chapter') return { ok: false, error: '顶层节点只能是章。' };
+  } else {
+    const parent = db
+      .prepare('SELECT id, level FROM map_nodes WHERE id = ? AND map_id = ? AND deleted_at IS NULL')
+      .get(input.parentId, input.mapId) as { id: number; level: string } | undefined;
+    if (!parent) return { ok: false, error: '父节点不存在或已在回收站。' };
+    if (PARENT_LEVEL[input.level] !== parent.level) {
+      return { ok: false, error: '层级不合法：章下只能建节，节下只能建小节。' };
+    }
+  }
+
+  const difficulty =
+    Number.isInteger(input.difficulty) && input.difficulty! >= 1 && input.difficulty! <= 5
+      ? input.difficulty
+      : 3;
+
+  const nextOrdinal = db
+    .prepare(
+      `SELECT COALESCE(MAX(ordinal), -1) AS maxOrdinal FROM map_nodes
+        WHERE map_id = ? AND ${input.parentId === null ? 'parent_id IS NULL' : 'parent_id = ?'}
+          AND deleted_at IS NULL`,
+    )
+    .get(
+      ...(input.parentId === null ? [input.mapId] : [input.mapId, input.parentId]),
+    ) as { maxOrdinal: number };
+
+  const info = db
+    .prepare(
+      `INSERT INTO map_nodes
+         (map_id, parent_id, level, ordinal, title, difficulty, difficulty_source, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, NULL, ?)`,
+    )
+    .run(
+      input.mapId,
+      input.parentId,
+      input.level,
+      nextOrdinal.maxOrdinal + 1,
+      title,
+      difficulty,
+      new Date().toISOString(),
+    );
+
+  return { ok: true, id: Number(info.lastInsertRowid) };
+}
+
+export function renameNode(nodeId: number, title: string): boolean {
+  const next = title.trim();
+  if (!next || next.length > 120) return false;
+  const info = getDb()
+    .prepare('UPDATE map_nodes SET title = ? WHERE id = ? AND deleted_at IS NULL')
+    .run(next, nodeId);
+  return info.changes > 0;
+}
+
+export function setNodeDone(nodeId: number, done: boolean): boolean {
+  const info = getDb()
+    .prepare('UPDATE map_nodes SET done_by_user = ? WHERE id = ? AND deleted_at IS NULL')
+    .run(done ? 1 : 0, nodeId);
+  return info.changes > 0;
+}
+
+export function getNodeMapId(nodeId: number): number | null {
+  const row = getDb()
+    .prepare('SELECT map_id AS mapId FROM map_nodes WHERE id = ?')
+    .get(nodeId) as { mapId: number } | undefined;
+  return row?.mapId ?? null;
+}
+
+/** 同一父级内重排节点；要求 orderedIds 与现有子节点集合完全一致。 */
+export function reorderNodes(
+  mapId: number,
+  parentId: number | null,
+  orderedIds: number[],
+): { ok: true } | { ok: false; error: string } {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT id FROM map_nodes
+        WHERE map_id = ? AND ${parentId === null ? 'parent_id IS NULL' : 'parent_id = ?'}
+          AND deleted_at IS NULL`,
+    )
+    .all(...(parentId === null ? [mapId] : [mapId, parentId])) as Array<{ id: number }>;
+
+  const current = new Set(rows.map((row) => row.id));
+  if (current.size !== orderedIds.length) {
+    return { ok: false, error: '排序列表必须包含该父级下的全部节点。' };
+  }
+  for (const id of orderedIds) {
+    if (!current.has(id)) return { ok: false, error: '存在不属于该父级的节点。' };
+  }
+
+  const update = db.prepare('UPDATE map_nodes SET ordinal = ? WHERE id = ?');
+  const run = db.transaction(() => {
+    orderedIds.forEach((id, index) => update.run(index, id));
+  });
+  run();
+  return { ok: true };
+}
+
+/** 软删除节点及其全部后代（使用同一时间戳，便于成批恢复）。 */
+export function softDeleteNode(nodeId: number): { ok: true; deleted: number } | { ok: false; error: string } {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id FROM map_nodes WHERE id = ? AND deleted_at IS NULL')
+    .get(nodeId);
+  if (!row) return { ok: false, error: '节点不存在或已在回收站。' };
+
+  const now = new Date().toISOString();
+  let deleted = 0;
+  const run = db.transaction(() => {
+    const mark = db.prepare('UPDATE map_nodes SET deleted_at = ? WHERE id = ?');
+    const collect = (id: number): void => {
+      mark.run(now, id);
+      deleted += 1;
+      const children = db
+        .prepare('SELECT id FROM map_nodes WHERE parent_id = ? AND deleted_at IS NULL')
+        .all(id) as Array<{ id: number }>;
+      for (const child of children) collect(child.id);
+    };
+    collect(nodeId);
+  });
+  run();
+  return { ok: true, deleted };
+}

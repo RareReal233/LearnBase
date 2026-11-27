@@ -1,0 +1,184 @@
+import { NextResponse } from 'next/server';
+import { assertSameOrigin } from '@/lib/http/guard';
+import {
+  createNode,
+  getNodeMapId,
+  mapExists,
+  renameNode,
+  reorderNodes,
+  setNodeDone,
+  softDeleteNode,
+  type MapLevel,
+} from '@/lib/map/repository';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+const NO_STORE = { 'cache-control': 'no-store' } as const;
+const LEVELS: MapLevel[] = ['chapter', 'section', 'subsection'];
+
+async function parseMapId(context: { params: Promise<{ id: string }> }): Promise<number | null> {
+  const { id } = await context.params;
+  const mapId = Number.parseInt(id, 10);
+  return Number.isInteger(mapId) && mapId > 0 ? mapId : null;
+}
+
+/** 新建节点（章/节/小节）。 */
+export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
+  const guard = assertSameOrigin(request);
+  if (!guard.ok) {
+    return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status, headers: NO_STORE });
+  }
+
+  const mapId = await parseMapId(context);
+  if (mapId === null) {
+    return NextResponse.json({ ok: false, error: '无效的地图 ID。' }, { status: 400, headers: NO_STORE });
+  }
+  if (!mapExists(mapId)) {
+    return NextResponse.json({ ok: false, error: '地图不存在。' }, { status: 404, headers: NO_STORE });
+  }
+
+  const body = (await request.json().catch(() => null)) as
+    | { parentId?: unknown; level?: unknown; title?: unknown; difficulty?: unknown }
+    | null;
+  const level = body?.level;
+  if (typeof level !== 'string' || !LEVELS.includes(level as MapLevel)) {
+    return NextResponse.json(
+      { ok: false, error: 'level 只支持 chapter / section / subsection。' },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+  if (typeof body?.title !== 'string') {
+    return NextResponse.json({ ok: false, error: '请填写节点名称。' }, { status: 400, headers: NO_STORE });
+  }
+
+  let parentId: number | null = null;
+  if (body.parentId !== undefined && body.parentId !== null) {
+    parentId = Number(body.parentId);
+    if (!Number.isInteger(parentId) || parentId <= 0) {
+      return NextResponse.json({ ok: false, error: '无效的父节点 ID。' }, { status: 400, headers: NO_STORE });
+    }
+  }
+
+  const difficulty = body.difficulty === undefined ? undefined : Number(body.difficulty);
+  const result = createNode({
+    mapId,
+    parentId,
+    level: level as MapLevel,
+    title: body.title,
+    difficulty,
+  });
+  if (!result.ok) {
+    return NextResponse.json({ ok: false, error: result.error }, { status: 400, headers: NO_STORE });
+  }
+
+  return NextResponse.json({ ok: true, id: result.id }, { headers: NO_STORE });
+}
+
+/** 重命名 / 勾选完成 / 同父级重排。 */
+export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  const guard = assertSameOrigin(request);
+  if (!guard.ok) {
+    return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status, headers: NO_STORE });
+  }
+
+  const mapId = await parseMapId(context);
+  if (mapId === null) {
+    return NextResponse.json({ ok: false, error: '无效的地图 ID。' }, { status: 400, headers: NO_STORE });
+  }
+  if (!mapExists(mapId)) {
+    return NextResponse.json({ ok: false, error: '地图不存在。' }, { status: 404, headers: NO_STORE });
+  }
+
+  const body = (await request.json().catch(() => null)) as
+    | {
+        nodeId?: unknown;
+        title?: unknown;
+        doneByUser?: unknown;
+        parentId?: unknown;
+        orderedIds?: unknown;
+      }
+    | null;
+
+  // 重排：{ parentId: number|null, orderedIds: number[] }
+  if (Array.isArray(body?.orderedIds)) {
+    let parentId: number | null = null;
+    if (body?.parentId !== undefined && body?.parentId !== null) {
+      parentId = Number(body.parentId);
+      if (!Number.isInteger(parentId) || parentId <= 0) {
+        return NextResponse.json({ ok: false, error: '无效的父节点 ID。' }, { status: 400, headers: NO_STORE });
+      }
+    }
+
+    const orderedIds = body.orderedIds.map((value) => Number(value));
+    if (
+      orderedIds.length === 0 ||
+      orderedIds.some((value) => !Number.isInteger(value) || value <= 0)
+    ) {
+      return NextResponse.json({ ok: false, error: '无效的排序列表。' }, { status: 400, headers: NO_STORE });
+    }
+
+    const result = reorderNodes(mapId, parentId, orderedIds);
+    if (!result.ok) {
+      return NextResponse.json({ ok: false, error: result.error }, { status: 400, headers: NO_STORE });
+    }
+    return NextResponse.json({ ok: true }, { headers: NO_STORE });
+  }
+
+  const nodeId = Number(body?.nodeId);
+  if (!Number.isInteger(nodeId) || nodeId <= 0) {
+    return NextResponse.json({ ok: false, error: '无效的节点 ID。' }, { status: 400, headers: NO_STORE });
+  }
+  if (getNodeMapId(nodeId) !== mapId) {
+    return NextResponse.json({ ok: false, error: '节点不属于该地图。' }, { status: 404, headers: NO_STORE });
+  }
+
+  if (typeof body?.title === 'string') {
+    if (!renameNode(nodeId, body.title)) {
+      return NextResponse.json({ ok: false, error: '节点不存在或名称无效。' }, { status: 400, headers: NO_STORE });
+    }
+  }
+
+  if (body?.doneByUser !== undefined) {
+    if (typeof body.doneByUser !== 'boolean') {
+      return NextResponse.json({ ok: false, error: 'doneByUser 必须是布尔值。' }, { status: 400, headers: NO_STORE });
+    }
+    if (!setNodeDone(nodeId, body.doneByUser)) {
+      return NextResponse.json({ ok: false, error: '节点不存在。' }, { status: 404, headers: NO_STORE });
+    }
+  }
+
+  return NextResponse.json({ ok: true }, { headers: NO_STORE });
+}
+
+/** 软删除节点及其后代（进回收站，类型 map_node）。 */
+export async function DELETE(request: Request, context: { params: Promise<{ id: string }> }) {
+  const guard = assertSameOrigin(request);
+  if (!guard.ok) {
+    return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status, headers: NO_STORE });
+  }
+
+  const mapId = await parseMapId(context);
+  if (mapId === null) {
+    return NextResponse.json({ ok: false, error: '无效的地图 ID。' }, { status: 400, headers: NO_STORE });
+  }
+  if (!mapExists(mapId)) {
+    return NextResponse.json({ ok: false, error: '地图不存在。' }, { status: 404, headers: NO_STORE });
+  }
+
+  const body = (await request.json().catch(() => null)) as { nodeId?: unknown } | null;
+  const nodeId = Number(body?.nodeId);
+  if (!Number.isInteger(nodeId) || nodeId <= 0) {
+    return NextResponse.json({ ok: false, error: '无效的节点 ID。' }, { status: 400, headers: NO_STORE });
+  }
+  if (getNodeMapId(nodeId) !== mapId) {
+    return NextResponse.json({ ok: false, error: '节点不属于该地图。' }, { status: 404, headers: NO_STORE });
+  }
+
+  const result = softDeleteNode(nodeId);
+  if (!result.ok) {
+    return NextResponse.json({ ok: false, error: result.error }, { status: 404, headers: NO_STORE });
+  }
+
+  return NextResponse.json({ ok: true, deleted: result.deleted }, { headers: NO_STORE });
+}

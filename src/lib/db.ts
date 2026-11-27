@@ -191,6 +191,49 @@ CREATE TABLE IF NOT EXISTS document_assets (
 
 CREATE INDEX IF NOT EXISTS idx_document_assets_document
   ON document_assets (document_id, slide);
+
+-- 学习地图：一份资料一张地图，节点为章/节/小节三段树。
+CREATE TABLE IF NOT EXISTS maps (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  document_id INTEGER NOT NULL UNIQUE REFERENCES documents(id) ON DELETE CASCADE,
+  subject     TEXT    NOT NULL,
+  edition     TEXT,
+  has_catalog INTEGER NOT NULL DEFAULT 0,
+  out_of_scope TEXT,
+  created_at  TEXT    NOT NULL,
+  updated_at  TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS map_nodes (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  map_id            INTEGER NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+  parent_id         INTEGER REFERENCES map_nodes(id) ON DELETE CASCADE,
+  level             TEXT    NOT NULL,
+  ordinal           INTEGER NOT NULL,
+  title             TEXT    NOT NULL,
+  difficulty        INTEGER,
+  difficulty_source TEXT,
+  document_id       INTEGER,
+  location          TEXT,
+  done_by_user      INTEGER NOT NULL DEFAULT 0,
+  deleted_at        TEXT,
+  created_at        TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_map_nodes_tree
+  ON map_nodes (map_id, parent_id, ordinal);
+
+-- 地图节点与知识点/题目/闪卡的绑定（Stage 4.2 使用，本轮仅建表）。
+CREATE TABLE IF NOT EXISTS map_node_bindings (
+  id        INTEGER PRIMARY KEY AUTOINCREMENT,
+  node_id   INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE,
+  item_type TEXT    NOT NULL,
+  item_id   INTEGER NOT NULL,
+  UNIQUE (node_id, item_type, item_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_map_node_bindings_node
+  ON map_node_bindings (node_id);
 `;
 
 type SqliteDb = Database.Database;
