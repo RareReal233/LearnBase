@@ -28,9 +28,10 @@ function StatCard({
 
 export default function OverviewPage() {
   const overview = getOverview();
-  const { content, review, forecast, streak, trend } = overview;
+  const { content, review, forecast, streak, trend, reviewLogs } = overview;
   const maxForecast = Math.max(1, ...forecast.map((day) => day.total));
   const maxTrend = Math.max(1, ...trend.map((day) => Math.max(day.attempts, day.reviewed)));
+  const maxLog = Math.max(1, ...reviewLogs.days.map((day) => day.total));
   const today = new Date(overview.generatedAt);
   const dateLabel = `${today.getFullYear()} 年 ${today.getMonth() + 1} 月 ${today.getDate()} 日`;
 
@@ -201,6 +202,62 @@ export default function OverviewPage() {
             </li>
           ))}
         </ul>
+      </section>
+
+      <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-review-log-heading">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 id="overview-review-log-heading" className="app-subheading">
+              复习评分（最近 7 天）
+            </h2>
+            <p className="mt-1 text-meta app-subtle">
+              按每次评分流水统计；模糊/记得/简单视为记住。
+            </p>
+          </div>
+          <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+            共 {reviewLogs.total} 次评分 · 保持率{' '}
+            {reviewLogs.retention === null ? '—' : `${reviewLogs.retention}%`}
+          </span>
+        </div>
+
+        <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">
+          {[
+            { label: '忘记', value: reviewLogs.days.reduce((sum, day) => sum + day.distribution.forget, 0), className: 'text-danger' },
+            { label: '模糊', value: reviewLogs.days.reduce((sum, day) => sum + day.distribution.fuzzy, 0), className: 'app-muted' },
+            { label: '记得', value: reviewLogs.days.reduce((sum, day) => sum + day.distribution.remember, 0), className: 'text-success' },
+            { label: '简单', value: reviewLogs.days.reduce((sum, day) => sum + day.distribution.easy, 0), className: 'text-accent' },
+          ].map((item) => (
+            <div key={item.label} className="rounded-control border border-line bg-canvas px-3 py-2">
+              <p className="text-meta app-subtle">{item.label}</p>
+              <p className={`mt-1 text-title font-semibold ${item.className}`}>{item.value}</p>
+            </div>
+          ))}
+        </div>
+
+        {reviewLogs.total === 0 ? (
+          <p className="mt-4 rounded-control border border-dashed border-line-strong px-3 py-6 text-center text-body app-subtle">
+            最近 7 天还没有评分记录；完成复习评分后这里会显示分布与保持率。
+          </p>
+        ) : (
+          <ul className="mt-4 space-y-3">
+            {reviewLogs.days.map((day) => (
+              <li key={day.date} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3">
+                <span className="text-meta app-muted">{day.label}</span>
+                <div className="h-2 overflow-hidden rounded-full bg-canvas">
+                  <div className="flex h-full">
+                    <div className="bg-danger" style={{ width: `${(day.distribution.forget / maxLog) * 100}%` }} />
+                    <div className="bg-slate-400" style={{ width: `${(day.distribution.fuzzy / maxLog) * 100}%` }} />
+                    <div className="bg-success" style={{ width: `${(day.distribution.remember / maxLog) * 100}%` }} />
+                    <div className="bg-accent" style={{ width: `${(day.distribution.easy / maxLog) * 100}%` }} />
+                  </div>
+                </div>
+                <span className="text-meta app-subtle">
+                  {day.total} 次{day.retention === null ? '' : ` · ${day.retention}%`}
+                </span>
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-forecast-heading">

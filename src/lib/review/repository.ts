@@ -77,7 +77,7 @@ export type ReviewToday = {
   browse: ReviewBrowse;
   /** 今日已落库评分的项，键为 `${itemType}:${itemId}`。 */
   reviewedKeys: string[];
-  /** 今日全部到期项的键（不受每日上限截断），供会话恢复时剔除失效项。 */
+  /** 今日配额内实际可推送的项，供会话恢复时剔除已评分、失效或超出配额的项。 */
   remainingKeys: string[];
   stats: {
     reviewedFlashcards: number;
@@ -545,7 +545,7 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
       ),
     },
     reviewedKeys: reviewedKeyRows.map((row) => `${row.itemType}:${row.itemId}`),
-    remainingKeys: queueItems.map((item) => `${item.kind}:${item.itemId}`),
+    remainingKeys: scheduledQueue.map((item) => `${item.kind}:${item.itemId}`),
     stats: {
       reviewedFlashcards,
       reviewedQuestions,

@@ -62,6 +62,17 @@ export function buildLearningBackup(now: Date = new Date()) {
          FROM review_state ORDER BY id`,
     )
     .all();
+  const reviewLogs = db
+    .prepare(
+      `SELECT id, item_type AS itemType, item_id AS itemId, grade, was_new AS wasNew,
+              ease_before AS easeBefore, interval_before AS intervalBefore,
+              reps_before AS repsBefore, lapses_before AS lapsesBefore,
+              ease_after AS easeAfter, interval_after AS intervalAfter,
+              reps_after AS repsAfter, lapses_after AS lapsesAfter,
+              due_after AS dueAfter, reviewed_at AS reviewedAt
+         FROM review_logs ORDER BY id`,
+    )
+    .all();
   const documentAssets = db
     .prepare(
       `SELECT id, document_id AS documentId, slide, name, file_path AS filePath, bbox,
@@ -80,7 +91,7 @@ export function buildLearningBackup(now: Date = new Date()) {
 
   return {
     format: 'learnbase-backup',
-    version: 2,
+    version: 3,
     exportedAt: now.toISOString(),
     notes: '不包含 API Key、MinerU Token；原文件二进制需单独保留在 data/files/。',
     documents,
@@ -91,6 +102,7 @@ export function buildLearningBackup(now: Date = new Date()) {
     attempts,
     wrongAnswers,
     reviewState,
+    reviewLogs,
     documentAssets,
     settings,
   };

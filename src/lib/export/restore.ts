@@ -111,6 +111,24 @@ type ReviewStateRow = {
   lastReviewedAt: string | null;
 };
 
+type ReviewLogRow = {
+  id: number;
+  itemType: string;
+  itemId: number;
+  grade: number;
+  wasNew: number;
+  easeBefore: number;
+  intervalBefore: number;
+  repsBefore: number;
+  lapsesBefore: number;
+  easeAfter: number;
+  intervalAfter: number;
+  repsAfter: number;
+  lapsesAfter: number;
+  dueAfter: string;
+  reviewedAt: string;
+};
+
 type AssetRow = {
   id: number;
   documentId: number;
@@ -134,6 +152,7 @@ type ValidatedBackup = {
   attempts: AttemptRow[];
   wrongAnswers: WrongAnswerRow[];
   reviewState: ReviewStateRow[];
+  reviewLogs: ReviewLogRow[];
   documentAssets: AssetRow[];
   settings: SettingRow[];
 };
@@ -203,6 +222,7 @@ function tableCounts(): BackupCounts {
     attempts: count('attempts'),
     wrongAnswers: count('wrong_answers'),
     reviewState: count('review_state'),
+    reviewLogs: count('review_logs'),
     documentAssets: count('document_assets'),
   };
 }
@@ -216,7 +236,9 @@ function parseBackup(raw: unknown): ValidatedBackup {
   if (root.format !== 'learnbase-backup') fail('不是 LearnBase 备份文件。');
 
   const version = asInt(root.version, 'version');
-  if (version !== 1 && version !== 2) fail(`不支持的备份版本：${version}。`);
+  if (version !== 1 && version !== 2 && version !== 3) {
+    fail(`不支持的备份版本：${version}。`);
+  }
   const exportedAt = asString(root.exportedAt, 'exportedAt');
 
   const documents = asArray(root.documents, 'documents').map((item, index): DocumentRow => {
@@ -337,6 +359,33 @@ function parseBackup(raw: unknown): ValidatedBackup {
     },
   );
 
+  const reviewLogs = Array.isArray(root.reviewLogs)
+    ? root.reviewLogs.map((item, index): ReviewLogRow => {
+        const row = asObject(item, `reviewLogs[${index}]`);
+        const grade = asInt(row.grade, `reviewLogs[${index}].grade`);
+        if (grade < 2 || grade > 5) fail(`reviewLogs[${index}].grade 必须是 2–5。`);
+        const wasNew = asInt(row.wasNew, `reviewLogs[${index}].wasNew`);
+        if (wasNew !== 0 && wasNew !== 1) fail(`reviewLogs[${index}].wasNew 必须是 0 或 1。`);
+        return {
+          id: asInt(row.id, `reviewLogs[${index}].id`),
+          itemType: asString(row.itemType, `reviewLogs[${index}].itemType`),
+          itemId: asInt(row.itemId, `reviewLogs[${index}].itemId`),
+          grade,
+          wasNew,
+          easeBefore: asNumber(row.easeBefore, `reviewLogs[${index}].easeBefore`),
+          intervalBefore: asNumber(row.intervalBefore, `reviewLogs[${index}].intervalBefore`),
+          repsBefore: asInt(row.repsBefore, `reviewLogs[${index}].repsBefore`),
+          lapsesBefore: asInt(row.lapsesBefore, `reviewLogs[${index}].lapsesBefore`),
+          easeAfter: asNumber(row.easeAfter, `reviewLogs[${index}].easeAfter`),
+          intervalAfter: asNumber(row.intervalAfter, `reviewLogs[${index}].intervalAfter`),
+          repsAfter: asInt(row.repsAfter, `reviewLogs[${index}].repsAfter`),
+          lapsesAfter: asInt(row.lapsesAfter, `reviewLogs[${index}].lapsesAfter`),
+          dueAfter: asString(row.dueAfter, `reviewLogs[${index}].dueAfter`),
+          reviewedAt: asString(row.reviewedAt, `reviewLogs[${index}].reviewedAt`),
+        };
+      })
+    : [];
+
   const documentAssets = asArray(root.documentAssets, 'documentAssets').map(
     (item, index): AssetRow => {
       const row = asObject(item, `documentAssets[${index}]`);
@@ -370,6 +419,7 @@ function parseBackup(raw: unknown): ValidatedBackup {
   uniqueIds(attempts, 'attempts');
   const wrongIds = uniqueIds(wrongAnswers, 'wrongAnswers');
   uniqueIds(reviewState, 'reviewState');
+  uniqueIds(reviewLogs, 'reviewLogs');
   uniqueIds(documentAssets, 'documentAssets');
 
   for (const row of rawPassages) {
@@ -430,6 +480,19 @@ function parseBackup(raw: unknown): ValidatedBackup {
     reviewKeys.add(key);
   }
 
+  // 评分流水只引用闪卡/题目；旧版备份没有该字段时按空数组处理。
+  for (const row of reviewLogs) {
+    if (row.itemType !== 'flashcard' && row.itemType !== 'question') {
+      fail(`reviewLogs 包含未知类型：${row.itemType}。`);
+    }
+    if (row.itemType === 'flashcard' && !flashcardIds.has(row.itemId)) {
+      fail(`reviewLogs 引用了不存在的闪卡 ${row.itemId}。`);
+    }
+    if (row.itemType === 'question' && !questionIds.has(row.itemId)) {
+      fail(`reviewLogs 引用了不存在的题目 ${row.itemId}。`);
+    }
+  }
+
   const sourceKeys = new Set<string>();
   for (const row of flashcards) {
     if (row.type !== 'knowledge' && row.type !== 'wrong' && row.type !== 'memory') {
@@ -462,6 +525,7 @@ function parseBackup(raw: unknown): ValidatedBackup {
     attempts,
     wrongAnswers,
     reviewState,
+    reviewLogs,
     documentAssets,
     settings,
   };
@@ -477,6 +541,7 @@ function buildCounts(backup: ValidatedBackup): BackupCounts {
     attempts: backup.attempts.length,
     wrongAnswers: backup.wrongAnswers.length,
     reviewState: backup.reviewState.length,
+    reviewLogs: backup.reviewLogs.length,
     documentAssets: backup.documentAssets.length,
   };
 }
@@ -668,6 +733,33 @@ export function restoreBackup(raw: unknown): { counts: BackupCounts; preview: Ba
         row.lapses,
         row.dueAt,
         row.lastReviewedAt,
+      );
+    }
+
+    const insertReviewLog = db.prepare(
+      `INSERT INTO review_logs
+         (id, item_type, item_id, grade, was_new,
+          ease_before, interval_before, reps_before, lapses_before,
+          ease_after, interval_after, reps_after, lapses_after, due_after, reviewed_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    );
+    for (const row of backup.reviewLogs) {
+      insertReviewLog.run(
+        row.id,
+        row.itemType,
+        row.itemId,
+        row.grade,
+        row.wasNew,
+        row.easeBefore,
+        row.intervalBefore,
+        row.repsBefore,
+        row.lapsesBefore,
+        row.easeAfter,
+        row.intervalAfter,
+        row.repsAfter,
+        row.lapsesAfter,
+        row.dueAfter,
+        row.reviewedAt,
       );
     }
 

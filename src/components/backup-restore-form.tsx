@@ -14,6 +14,7 @@ const COUNT_LABELS: Array<[keyof BackupCounts, string]> = [
   ['attempts', '作答记录'],
   ['wrongAnswers', '错题'],
   ['reviewState', '复习状态'],
+  ['reviewLogs', '复习日志'],
   ['documentAssets', '文档资源'],
 ];
 

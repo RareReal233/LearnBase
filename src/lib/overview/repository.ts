@@ -19,6 +19,15 @@ export type OverviewTrendDay = {
   total: number;
 };
 
+export type OverviewReviewLogDay = {
+  date: string;
+  label: string;
+  total: number;
+  remembered: number;
+  retention: number | null;
+  distribution: { forget: number; fuzzy: number; remember: number; easy: number };
+};
+
 export type Overview = {
   generatedAt: string;
   content: {
@@ -34,6 +43,12 @@ export type Overview = {
   };
   review: ReturnType<typeof getReviewToday>['stats'];
   forecast: OverviewDay[];
+  reviewLogs: {
+    days: OverviewReviewLogDay[];
+    total: number;
+    remembered: number;
+    retention: number | null;
+  };
   streak: {
     current: number;
     activeToday: boolean;
@@ -69,6 +84,19 @@ function flashcardCounts(): { knowledge: number; wrong: number; memory: number }
 }
 
 const WEEKDAYS = ['周日', '周一', '周二', '周三', '周四', '周五', '周六'];
+
+type ReviewLogBucket = {
+  forget: number;
+  fuzzy: number;
+  remember: number;
+  easy: number;
+  total: number;
+  remembered: number;
+};
+
+function emptyLogBucket(): ReviewLogBucket {
+  return { forget: 0, fuzzy: 0, remember: 0, easy: 0, total: 0, remembered: 0 };
+}
 
 /** 学习概览：内容资产、今日复习与未来 7 天到期预测（不依赖图表库）。 */
 export function getOverview(now: Date = new Date()): Overview {
@@ -180,6 +208,62 @@ export function getOverview(now: Date = new Date()): Overview {
     return { date: key, label, attempts, reviewed, total: attempts + reviewed };
   });
 
+  // 最近 7 天评分流水：用于展示评分分布与保持率（grade >= 3 视为记住）。
+  const startLogWindow = addLocalDays(startToday, -6);
+  const logRows = db
+    .prepare(
+      `SELECT grade, reviewed_at AS reviewedAt
+         FROM review_logs
+        WHERE reviewed_at >= ? AND reviewed_at < ?`,
+    )
+    .all(startLogWindow.toISOString(), addLocalDays(startToday, 1).toISOString()) as Array<{
+    grade: number;
+    reviewedAt: string;
+  }>;
+
+  const logByDate = new Map<string, ReviewLogBucket>();
+  for (const row of logRows) {
+    const key = localDateKey(new Date(row.reviewedAt));
+    const bucket = logByDate.get(key) ?? emptyLogBucket();
+    bucket.total += 1;
+    if (row.grade === 2) bucket.forget += 1;
+    if (row.grade === 3) bucket.fuzzy += 1;
+    if (row.grade === 4) bucket.remember += 1;
+    if (row.grade === 5) bucket.easy += 1;
+    if (row.grade >= 3) bucket.remembered += 1;
+    logByDate.set(key, bucket);
+  }
+
+  const reviewLogDays: OverviewReviewLogDay[] = Array.from({ length: 7 }, (_, index) => {
+    const offset = index - 6;
+    const date = addLocalDays(startToday, offset);
+    const key = localDateKey(date);
+    const bucket = logByDate.get(key) ?? emptyLogBucket();
+    const label =
+      offset === 0
+        ? '今天'
+        : offset === -1
+          ? '昨天'
+          : `${date.getMonth() + 1}/${date.getDate()} ${WEEKDAYS[date.getDay()]}`;
+
+    return {
+      date: key,
+      label,
+      total: bucket.total,
+      remembered: bucket.remembered,
+      retention:
+        bucket.total === 0 ? null : Math.round((bucket.remembered / bucket.total) * 100),
+      distribution: {
+        forget: bucket.forget,
+        fuzzy: bucket.fuzzy,
+        remember: bucket.remember,
+        easy: bucket.easy,
+      },
+    };
+  });
+  const logTotal = logRows.length;
+  const logRemembered = logRows.filter((row) => row.grade >= 3).length;
+
   const review = getReviewToday(now).stats;
 
   return {
@@ -201,6 +285,12 @@ export function getOverview(now: Date = new Date()): Overview {
     },
     review,
     forecast,
+    reviewLogs: {
+      days: reviewLogDays,
+      total: logTotal,
+      remembered: logRemembered,
+      retention: logTotal === 0 ? null : Math.round((logRemembered / logTotal) * 100),
+    },
     streak: {
       current: streakCurrent,
       activeToday,

@@ -7,5 +7,6 @@ export type BackupCounts = {
   attempts: number;
   wrongAnswers: number;
   reviewState: number;
+  reviewLogs: number;
   documentAssets: number;
 };
