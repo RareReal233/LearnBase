@@ -32,7 +32,6 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.0 | 闪卡体系：三种类型（知识/错题/记忆）、AI 生成、手写与代写、管理页 | 已完成 |
 | Stage 2.1 | 复习调度引擎：SM-2 基线、每日复习队列与进度统计 | 已完成 |
 | Stage 2.2 | 复习页「会话 + 浏览」两层结构：逐卡会话、断点续接、今日总结、只读浏览区 | 已完成 |
-| Stage 2.2 | 复习页重构为「会话+浏览」两层结构（会话续接、今日总结、只读浏览区） | 已完成 |
 | Stage 2.3 | 复习调度优化：掌握度全局排序、题目首答入队、新卡/到期卡分离、评分幂等防重复计 | 已完成 |
 | Stage 4 | 间隔复习 + 闪卡（由 Stage 2.0/2.1/2.2 承接） | 已完成 |
 | Stage 2.3-export | 闪卡导出（Obsidian Markdown / Anki CSV）与全量 JSON 备份 | 已完成 |
@@ -47,6 +46,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.12 | 复习数据补强：review_logs 纳入备份恢复、会话按配额内队列恢复、概览评分分布与保持率 | 已完成 |
 | Stage 2.13 | 备份合并追加、恢复前自动快照、评分日志 CSV 导出、概览 7/30 天切换 | 已完成 |
 | Stage 2.14 | 合并自然键补充已有资料、快照保留与清理、CSV 时间/资料过滤、合并逐资料明细 | 已完成 |
+| Stage 3.0 | 删除与回收站（软删、分类恢复、清空二次确认）+ 认知标签（记忆/理解/应用，多选叠加筛选） | 进行中 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3-export。
 
@@ -56,7 +56,9 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - 题目收藏是题目属性（题库为全集、错题本为子集）：收藏状态存题目表，两处卡片共享同一标记。
 - 复习调度（Stage 2.3 起）：题目复习项统一为 `item_type='question'`（引用 `questions.id`），错题本 `wrong_answers` 仅作标记；题目首次被作答（无论对错）即进入复习队列——答错按「忘记」评分（lapses+1）、答对按初始「记得」评分，两者均 `reps=0`、`due=次日`。新卡口径：`reps=0`；首答题当日计入「待明日新卡」，不计入今日「新卡」数。复习队列为掌握度低优先全局排序（lapses 多 → ease 低 → interval 短），新卡排在到期卡之后并按创建时间升序；评分接口用 `last_grade_key` 幂等，作答接口用 `attempts.idempotency_key` 幂等，客户端以落库成功为准标记已提交；移出错题本只删标记、不删复习调度。
 - 复习日志与分项上限（Stage 2.11 起）：每次评分在同一事务写入 `review_logs`（评分前后 ease/interval/reps/lapses、grade、was_new、reviewed_at），幂等重放不重复写；每日上限拆为 `settings.review_due_limit` 与 `settings.review_new_limit`（旧 `review_daily_limit` 仅作回退），今日已复习按 `review_logs.was_new` 分项计数，队列分别按剩余配额截断。Stage 2.12 起 `review_logs` 随 JSON 备份导出/恢复（兼容无该字段的 v1/v2 备份）。
-- 侧边栏结构（Stage 1.11 起）：概览（`/overview`）、资料库、题库（默认「习题」tab，并列按钮切「刷题」）、错题本（`/wrong-answers`）、复习（`/review`）、知识库、闪卡、搜索、设置。
+- 侧边栏结构（Stage 1.11 起）：概览（`/overview`）、资料库、题库（默认「习题」tab，并列按钮切「刷题」）、错题本（`/wrong-answers`）、复习（`/review`）、知识库、闪卡、搜索、设置；Stage 3.0 起设置旁新增回收站（`/trash`）。
+- 删除与回收站（Stage 3.0 起）：删除一律软删（相关表加 `deleted_at`，NULL 为未删），进回收站按类型分类，仅清空回收站时物理删除（含磁盘原文件与 slides 资产）；删除文档可选「仅删文档」或「一并删除关联内容」，恢复文档时后者成批恢复；被删项的复习调度暂停（不进今日队列），恢复后重新生效。
+- 认知标签（Stage 3.0 起）：记忆/理解/应用三类型（常量数组，可扩展），绑定关系存 `item_tags(item_type, item_id, tag)`，知识点/题目/闪卡卡面展示、支持多选叠加筛选（同时含所有选中标签）。
 - 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
 - 关键文件：
   - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。
