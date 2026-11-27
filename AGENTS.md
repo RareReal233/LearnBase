@@ -45,6 +45,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.10 | SM-2 → FSRS 迁移评估 | 已完成 |
 | Stage 2.11 | 复习与刷题补强：review_logs、文档刷题会话化、浏览区筛选、到期/新卡分项上限 | 已完成 |
 | Stage 2.12 | 复习数据补强：review_logs 纳入备份恢复、会话按配额内队列恢复、概览评分分布与保持率 | 已完成 |
+| Stage 2.13 | 备份合并追加、恢复前自动快照、评分日志 CSV 导出、概览 7/30 天切换 | 已完成 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3-export。
 
@@ -68,10 +69,10 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - 复习会话：逐卡推送、全局掌握度排序与断点续接在 `src/lib/review/session.ts` + `use-review-session.ts`（无顺序选择控件；恢复时以服务端 `reviewedKeys` 与配额内 `remainingKeys` 剔除已评分、失效或超出配额的项），会话快照与当日忘记计数存 localStorage（键含日期，跨日失效）；只读浏览区在 `src/app/review/review-browse.tsx`（四态：到期/已复习/明天到期/新卡；按题干/来源筛选，每组默认展示 20 项并可加载更多）。
 - 文档刷题会话化（Stage 2.11）：`PracticeRunner` 增加 `autoStart` / `defaultOrder` 等参数，文档刷题以 `learnbase:practice:document:<id>` 为会话键，进入即开始、快照记录 `answeredIds`，刷新或退出后跳过已作答题；错题重练沿用同一会话机制并保留顺序选择。
 - 闪卡导出：Obsidian Markdown / Anki CSV 生成于 `src/lib/flashcards/export.ts`，JSON 备份在 `src/lib/export/backup.ts`（v3 起含 `review_logs`）；导出接口 `src/app/api/export/` 均做同源校验，JSON 备份不含 API Key / MinerU Token。
-- 数据恢复：校验与覆盖导入在 `src/lib/export/restore.ts`，接口 `src/app/api/import/backup/route.ts`，设置页表单 `src/components/backup-restore-form.tsx`；只覆盖学习数据，保留本机密钥配置；按备份重建 `review_logs`。
+- 数据恢复：校验与覆盖导入在 `src/lib/export/restore.ts`，接口 `src/app/api/import/backup/route.ts`，设置页表单 `src/components/backup-restore-form.tsx`；覆盖模式只覆盖学习数据、保留本机密钥配置，并在写入前自动生成 `data/backups/pre-restore-*.json` 快照；合并模式只追加当前库不存在的资料（按 `filename + size` 判定，已有资料整棵子树跳过），记忆闪卡按 `front/back/note` 去重，所有外键重映射后写入同一事务。
 - 错题重练：入口 `/wrong-answers/practice`，复用 `PracticeRunner` 的会话模式（`sessionKey` + localStorage 快照）；只取已发布状态的错题。
 - 错题自动移出：自最近一次答错起连续答对 `WRONG_AUTO_REMOVE_STREAK`（3）次，只删除 `wrong_answers`，保留 `review_state`（Stage 2.3 起）；常量在 `src/lib/practice/constants.ts`，完成历史在 `src/lib/practice/history.ts`（localStorage，最多 5 条）。
-- 学习概览：`/overview` 的聚合查询在 `src/lib/overview/repository.ts`，复用 `getReviewToday` 的统计与到期数据，不引入图表库；Stage 2.12 起展示最近 7 天评分分布（忘记/模糊/记得/简单）与保持率（grade ≥ 3 占比）。
+- 学习概览：`/overview` 的聚合查询在 `src/lib/overview/repository.ts`，复用 `getReviewToday` 的统计与到期数据，不引入图表库；评分区块支持 7/30 天切换，展示最近 N 天评分分布（忘记/模糊/记得/简单）与保持率（grade ≥ 3 占比）；`/api/export/review-logs` 可导出评分流水 CSV（含 BOM）。
 - FSRS 评估（Stage 2.10 / 2.11）：仍暂不迁移。Stage 2.11 已新增 `review_logs` 逐次评分流水，满足参数优化所需的数据基础；后续若迁移，先引入 FSRS 实现（需评估依赖许可）并与 SM-2 并行对比保持率与每日工作量后再切换。SM-2 仍为唯一调度实现。
 
 ## 4. 安全红线（每轮必须遵守）

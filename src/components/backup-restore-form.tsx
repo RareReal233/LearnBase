@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import type { BackupPreview } from '@/lib/export/restore';
+import type { BackupPreview, MergeSummary } from '@/lib/export/restore';
 import type { BackupCounts } from '@/lib/export/types';
 
 const COUNT_LABELS: Array<[keyof BackupCounts, string]> = [
@@ -19,6 +19,16 @@ const COUNT_LABELS: Array<[keyof BackupCounts, string]> = [
 ];
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
+
+type RestoreMode = 'replace' | 'merge';
+
+type RestoreResponse = {
+  ok?: boolean;
+  counts?: BackupCounts;
+  summary?: MergeSummary;
+  snapshotPath?: string | null;
+  error?: string;
+};
 
 function CountsTable({ counts, title }: { counts: BackupCounts; title: string }) {
   return (
@@ -38,6 +48,7 @@ function CountsTable({ counts, title }: { counts: BackupCounts; title: string })
 
 export function BackupRestoreForm() {
   const router = useRouter();
+  const [mode, setMode] = useState<RestoreMode>('replace');
   const [fileName, setFileName] = useState('');
   const [backup, setBackup] = useState<unknown>(null);
   const [preview, setPreview] = useState<BackupPreview | null>(null);
@@ -45,6 +56,35 @@ export function BackupRestoreForm() {
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+
+  async function requestPreview(parsed: unknown, nextMode: RestoreMode) {
+    setPending(true);
+    setError(null);
+    setNotice(null);
+
+    try {
+      const response = await fetch('/api/import/backup', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ backup: parsed, dryRun: true, mode: nextMode }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; preview?: BackupPreview; error?: string }
+        | null;
+
+      if (!response.ok || !data?.ok || !data.preview) {
+        setError(data?.error ?? `校验失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      setBackup(parsed);
+      setPreview(data.preview);
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setPending(false);
+    }
+  }
 
   async function handleFile(event: React.ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
@@ -70,29 +110,15 @@ export function BackupRestoreForm() {
       return;
     }
 
-    setPending(true);
-    try {
-      const response = await fetch('/api/import/backup', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ backup: parsed, dryRun: true }),
-      });
-      const data = (await response.json().catch(() => null)) as
-        | { ok?: boolean; preview?: BackupPreview; error?: string }
-        | null;
+    await requestPreview(parsed, mode);
+  }
 
-      if (!response.ok || !data?.ok || !data.preview) {
-        setError(data?.error ?? `校验失败（HTTP ${response.status}）。`);
-        return;
-      }
-
-      setBackup(parsed);
-      setPreview(data.preview);
-    } catch {
-      setError('请求失败，请确认本地服务仍在运行。');
-    } finally {
-      setPending(false);
-    }
+  function handleModeChange(nextMode: RestoreMode) {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    setConfirmed(false);
+    setNotice(null);
+    if (backup) void requestPreview(backup, nextMode);
   }
 
   async function handleRestore() {
@@ -106,19 +132,28 @@ export function BackupRestoreForm() {
       const response = await fetch('/api/import/backup', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ backup, confirm: 'replace' }),
+        body: JSON.stringify({ backup, confirm: mode }),
       });
-      const data = (await response.json().catch(() => null)) as
-        | { ok?: boolean; counts?: BackupCounts; error?: string }
-        | null;
+      const data = (await response.json().catch(() => null)) as RestoreResponse | null;
 
       if (!response.ok || !data?.ok) {
-        setError(data?.error ?? `恢复失败（HTTP ${response.status}）。`);
+        setError(data?.error ?? `操作失败（HTTP ${response.status}）。`);
         return;
       }
 
-      const count = data.counts?.documents ?? 0;
-      setNotice(`恢复完成：已重建 ${count} 份资料及关联学习数据。`);
+      if (mode === 'merge') {
+        const summary = data.summary;
+        setNotice(
+          summary
+            ? `合并完成：新增资料 ${summary.documentsAdded} 份，跳过已存在 ${summary.documentsSkipped} 份；新增习题 ${summary.questionsAdded}、闪卡 ${summary.flashcardsAdded}、复习日志 ${summary.reviewLogsAdded}。`
+            : '合并完成。',
+        );
+      } else {
+        const count = data.counts?.documents ?? 0;
+        const snapshot = data.snapshotPath ? `；恢复前快照：${data.snapshotPath}` : '';
+        setNotice(`恢复完成：已重建 ${count} 份资料及关联学习数据${snapshot}。`);
+      }
+
       setBackup(null);
       setPreview(null);
       setConfirmed(false);
@@ -135,13 +170,45 @@ export function BackupRestoreForm() {
     <section className="app-card app-card-pad mt-6" aria-labelledby="restore-heading">
       <div>
         <h2 id="restore-heading" className="app-subheading">
-          数据恢复（覆盖导入）
+          数据恢复
         </h2>
         <p className="mt-1 text-body app-muted">
-          选择之前导出的 JSON 备份，先校验预览，再确认覆盖恢复。恢复会清空当前学习数据，
-          但保留本机 API Key 与 MinerU Token；不包含原文件二进制。
+          选择之前导出的 JSON 备份，先校验预览，再执行覆盖恢复或合并追加。两种模式都会保留本机 API
+          Key 与 MinerU Token；备份不包含原文件二进制。
         </p>
       </div>
+
+      <div className="mt-4 flex flex-wrap gap-2">
+        <button
+          type="button"
+          aria-pressed={mode === 'replace'}
+          onClick={() => handleModeChange('replace')}
+          className={`inline-flex h-9 items-center rounded-control border px-4 text-body ${
+            mode === 'replace'
+              ? 'border-danger-line bg-danger-surface text-danger'
+              : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+          }`}
+        >
+          覆盖恢复
+        </button>
+        <button
+          type="button"
+          aria-pressed={mode === 'merge'}
+          onClick={() => handleModeChange('merge')}
+          className={`inline-flex h-9 items-center rounded-control border px-4 text-body ${
+            mode === 'merge'
+              ? 'border-brand bg-brand text-brand-contrast'
+              : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+          }`}
+        >
+          合并追加
+        </button>
+      </div>
+      <p className="mt-2 text-meta app-subtle">
+        {mode === 'replace'
+          ? '覆盖恢复会清空当前学习数据，并在恢复前自动写入一份快照到 data/backups/。'
+          : '合并追加只导入当前库中不存在的资料（按文件名+大小判定），已有资料整份跳过。'}
+      </p>
 
       <div className="mt-4">
         <label htmlFor="backup-file" className="block text-body font-medium text-ink">
@@ -179,6 +246,19 @@ export function BackupRestoreForm() {
             <CountsTable counts={preview.existing} title="当前数据" />
           </div>
 
+          {preview.mode === 'merge' && preview.merge ? (
+            <div className="rounded-control border border-brand bg-brand/5 px-3 py-2 text-body text-ink">
+              <p className="font-medium">合并计划</p>
+              <p className="mt-1 text-meta app-muted">
+                新增资料 {preview.merge.documentsAdded} 份 · 跳过已存在 {preview.merge.documentsSkipped} 份；
+                知识点 {preview.merge.knowledgePointsAdded} · 习题 {preview.merge.questionsAdded} · 闪卡{' '}
+                {preview.merge.flashcardsAdded}（记忆闪卡跳过 {preview.merge.memoryFlashcardsSkipped}）·
+                作答 {preview.merge.attemptsAdded} · 错题 {preview.merge.wrongAnswersAdded} · 复习日志{' '}
+                {preview.merge.reviewLogsAdded}
+              </p>
+            </div>
+          ) : null}
+
           {preview.warnings.length > 0 ? (
             <ul className="space-y-1 rounded-control border border-warning-line bg-warning-surface px-3 py-2 text-body text-warning">
               {preview.warnings.map((warning) => (
@@ -194,16 +274,22 @@ export function BackupRestoreForm() {
               onChange={(event) => setConfirmed(event.target.checked)}
               className="mt-1"
             />
-            我确认覆盖当前学习数据，并了解原文件二进制不在备份中。
+            {mode === 'replace'
+              ? '我确认覆盖当前学习数据，并了解原文件二进制不在备份中。'
+              : '我确认按上述计划合并追加，已有资料不会被修改或删除。'}
           </label>
 
           <button
             type="button"
             disabled={!confirmed || pending}
             onClick={() => void handleRestore()}
-            className="inline-flex h-10 items-center rounded-control border border-danger-line px-5 text-body font-medium text-danger hover:bg-danger-surface disabled:cursor-not-allowed disabled:opacity-60"
+            className={`inline-flex h-10 items-center rounded-control border px-5 text-body font-medium disabled:cursor-not-allowed disabled:opacity-60 ${
+              mode === 'replace'
+                ? 'border-danger-line text-danger hover:bg-danger-surface'
+                : 'border-brand text-brand hover:bg-brand/5'
+            }`}
           >
-            {pending ? '恢复中…' : '覆盖恢复'}
+            {pending ? '处理中…' : mode === 'replace' ? '覆盖恢复' : '合并追加'}
           </button>
         </div>
       ) : null}

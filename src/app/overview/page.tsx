@@ -26,8 +26,14 @@ function StatCard({
   );
 }
 
-export default function OverviewPage() {
-  const overview = getOverview();
+export default async function OverviewPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ range?: string }>;
+}) {
+  const { range } = await searchParams;
+  const rangeDays = range === '30' ? 30 : 7;
+  const overview = getOverview(new Date(), rangeDays);
   const { content, review, forecast, streak, trend, reviewLogs } = overview;
   const maxForecast = Math.max(1, ...forecast.map((day) => day.total));
   const maxTrend = Math.max(1, ...trend.map((day) => Math.max(day.attempts, day.reviewed)));
@@ -208,16 +214,40 @@ export default function OverviewPage() {
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <h2 id="overview-review-log-heading" className="app-subheading">
-              复习评分（最近 7 天）
+              复习评分（最近 {rangeDays} 天）
             </h2>
             <p className="mt-1 text-meta app-subtle">
               按每次评分流水统计；模糊/记得/简单视为记住。
             </p>
           </div>
-          <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
-            共 {reviewLogs.total} 次评分 · 保持率{' '}
-            {reviewLogs.retention === null ? '—' : `${reviewLogs.retention}%`}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            {[
+              { value: '7', label: '7 天' },
+              { value: '30', label: '30 天' },
+            ].map((option) => (
+              <Link
+                key={option.value}
+                href={`/overview?range=${option.value}`}
+                className={`inline-flex h-8 items-center rounded-control border px-3 text-meta ${
+                  String(rangeDays) === option.value
+                    ? 'border-brand bg-brand text-brand-contrast'
+                    : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+                }`}
+              >
+                {option.label}
+              </Link>
+            ))}
+            <a
+              href="/api/export/review-logs"
+              className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+            >
+              导出 CSV
+            </a>
+            <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+              共 {reviewLogs.total} 次评分 · 保持率{' '}
+              {reviewLogs.retention === null ? '—' : `${reviewLogs.retention}%`}
+            </span>
+          </div>
         </div>
 
         <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4">

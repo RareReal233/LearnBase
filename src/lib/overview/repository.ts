@@ -99,10 +99,11 @@ function emptyLogBucket(): ReviewLogBucket {
 }
 
 /** 学习概览：内容资产、今日复习与未来 7 天到期预测（不依赖图表库）。 */
-export function getOverview(now: Date = new Date()): Overview {
+export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overview {
   const db = getDb();
   const startToday = startOfLocalDay(now);
   const endForecast = addLocalDays(startToday, 7);
+  const days = logDays === 30 ? 30 : 7;
 
   const knowledge = statusCounts('knowledge_points');
   const questions = statusCounts('questions');
@@ -208,8 +209,8 @@ export function getOverview(now: Date = new Date()): Overview {
     return { date: key, label, attempts, reviewed, total: attempts + reviewed };
   });
 
-  // 最近 7 天评分流水：用于展示评分分布与保持率（grade >= 3 视为记住）。
-  const startLogWindow = addLocalDays(startToday, -6);
+  // 最近 N 天评分流水：用于展示评分分布与保持率（grade >= 3 视为记住）。
+  const startLogWindow = addLocalDays(startToday, -(days - 1));
   const logRows = db
     .prepare(
       `SELECT grade, reviewed_at AS reviewedAt
@@ -234,8 +235,8 @@ export function getOverview(now: Date = new Date()): Overview {
     logByDate.set(key, bucket);
   }
 
-  const reviewLogDays: OverviewReviewLogDay[] = Array.from({ length: 7 }, (_, index) => {
-    const offset = index - 6;
+  const reviewLogDays: OverviewReviewLogDay[] = Array.from({ length: days }, (_, index) => {
+    const offset = index - (days - 1);
     const date = addLocalDays(startToday, offset);
     const key = localDateKey(date);
     const bucket = logByDate.get(key) ?? emptyLogBucket();
