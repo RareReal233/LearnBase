@@ -20,6 +20,7 @@ export default async function KnowledgePage({
   const params = await searchParams;
   const initialDocument =
     (Array.isArray(params.document) ? params.document[0] : params.document) ?? 'all';
+  const initialTags = parseTagsParam(params.tag);
 
   const documents = listDocumentsForKnowledge().map((document) => ({
     id: document.id,
@@ -40,6 +41,21 @@ export default async function KnowledgePage({
         </p>
       </header>
 
+      {initialTags.length > 0 ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
+          <span>来自概览的标签筛选：{initialTags.join(' + ')}</span>
+          <Link href="/overview" className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">
+            返回概览
+          </Link>
+          <Link
+            href={`/knowledge${initialDocument !== 'all' ? `?document=${encodeURIComponent(initialDocument)}` : ''}`}
+            className="underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+          >
+            清除标签筛选
+          </Link>
+        </div>
+      ) : null}
+
       {documents.length === 0 ? (
         <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
           <p className="text-body font-medium text-ink">知识库还是空的</p>
@@ -56,7 +72,7 @@ export default async function KnowledgePage({
           documents={documents}
           points={points}
           initialDocument={initialDocument}
-          initialTags={parseTagsParam(params.tag)}
+          initialTags={initialTags}
           flashcardSourceIds={flashcardSourceIds}
         />
       )}

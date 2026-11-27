@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ITEM_TAGS, type ItemTag, type TagItemType } from '@/lib/tags/constants';
 
 type Candidate = { id: number; label: string };
@@ -27,6 +27,43 @@ function mergeSuggestions(current: Suggestion[], next: Suggestion[]): Suggestion
   return [...map.values()];
 }
 
+type Draft = { suggestions: Suggestion[]; selected: number[] };
+
+function draftKey(itemType: TagItemType, ids: number[]): string {
+  return `learnbase:tag-suggest:${itemType}:${ids.join(',')}`;
+}
+
+function readDraft(itemType: TagItemType, ids: number[]): Draft | null {
+  try {
+    const raw = window.sessionStorage.getItem(draftKey(itemType, ids));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<Draft>;
+    if (!Array.isArray(parsed.suggestions) || parsed.suggestions.length === 0) return null;
+    return {
+      suggestions: parsed.suggestions,
+      selected: Array.isArray(parsed.selected) ? parsed.selected : [],
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeDraft(itemType: TagItemType, ids: number[], draft: Draft): void {
+  try {
+    window.sessionStorage.setItem(draftKey(itemType, ids), JSON.stringify(draft));
+  } catch {
+    // 存储不可用时忽略，草稿仅为体验优化。
+  }
+}
+
+function clearDraft(itemType: TagItemType, ids: number[]): void {
+  try {
+    window.sessionStorage.removeItem(draftKey(itemType, ids));
+  } catch {
+    // 忽略。
+  }
+}
+
 /** 显式触发的 AI 标签建议：预览确认后合并写入，不覆盖已有标签。 */
 export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Props) {
   const [open, setOpen] = useState(false);
@@ -37,8 +74,17 @@ export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Pro
   const [selected, setSelected] = useState<number[]>([]);
 
   const batch = candidates.slice(0, BATCH_LIMIT);
+  const batchIds = batch.map((item) => item.id);
+  const batchKey = batchIds.join(',');
   const labelById = new Map(candidates.map((item) => [item.id, item.label]));
   const missing = batch.filter((item) => !suggestions.some((suggestion) => suggestion.id === item.id));
+
+  // 草稿：刷新页面后重新打开同一批条目时直接恢复建议与勾选，避免重复调用模型。
+  useEffect(() => {
+    if (!open || suggestions.length === 0) return;
+    writeDraft(itemType, batchIds, { suggestions, selected });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, suggestions, selected, itemType, batchKey]);
 
   async function requestSuggestions(ids: number[]): Promise<Suggestion[]> {
     const response = await fetch('/api/tags/suggest', {
@@ -55,23 +101,40 @@ export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Pro
     return data.suggestions;
   }
 
-  async function openDialog() {
-    if (batch.length === 0) return;
-    setOpen(true);
+  async function loadBatch(force: boolean) {
+    if (batchIds.length === 0) return;
+
+    if (!force) {
+      const draft = readDraft(itemType, batchIds);
+      if (draft) {
+        setSuggestions(draft.suggestions);
+        setSelected(draft.selected);
+        return;
+      }
+    }
+
     setBusy(true);
     setError(null);
-    setSuggestions([]);
-    setSelected([]);
 
     try {
-      const list = await requestSuggestions(batch.map((item) => item.id));
+      const list = await requestSuggestions(batchIds);
+      const nextSelected = list.map((item) => item.id);
       setSuggestions(list);
-      setSelected(list.map((item) => item.id));
+      setSelected(nextSelected);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '请求失败，请确认本地服务仍在运行。');
     } finally {
       setBusy(false);
     }
+  }
+
+  async function openDialog() {
+    if (batch.length === 0) return;
+    setOpen(true);
+    setError(null);
+    setSuggestions([]);
+    setSelected([]);
+    await loadBatch(false);
   }
 
   async function retryMissing() {
@@ -81,8 +144,10 @@ export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Pro
 
     try {
       const list = await requestSuggestions(missing.map((item) => item.id));
-      setSuggestions((current) => mergeSuggestions(current, list));
-      setSelected((current) => [...new Set([...current, ...list.map((item) => item.id)])]);
+      const merged = mergeSuggestions(suggestions, list);
+      const nextSelected = [...new Set([...selected, ...list.map((item) => item.id)])];
+      setSuggestions(merged);
+      setSelected(nextSelected);
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : '请求失败，请确认本地服务仍在运行。');
     } finally {
@@ -123,6 +188,7 @@ export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Pro
         }
         onApplied(item.id, data.tags ?? tags);
       }
+      clearDraft(itemType, batchIds);
       setOpen(false);
     } catch {
       setError('请求失败，请确认本地服务仍在运行。');
@@ -218,6 +284,14 @@ export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Pro
             ) : null}
 
             <div className="mt-4 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busy || applyBusy}
+                onClick={() => void loadBatch(true)}
+                className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas disabled:opacity-60"
+              >
+                重新生成
+              </button>
               <button
                 type="button"
                 disabled={applyBusy}

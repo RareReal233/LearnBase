@@ -32,6 +32,7 @@ export default async function QuestionsPage({
   const tab = normalizeTab(params.tab);
   const initialDocument = (Array.isArray(params.document) ? params.document[0] : params.document) ?? 'all';
   const initialType = (Array.isArray(params.type) ? params.type[0] : params.type) ?? 'all';
+  const initialTags = parseTagsParam(params.tag);
 
   const questions = listAllQuestions();
   const documents = listDocuments().map((document) => ({
@@ -70,6 +71,25 @@ export default async function QuestionsPage({
         </p>
       </header>
 
+      {initialTags.length > 0 && tab === 'questions' ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
+          <span>来自概览的标签筛选：{initialTags.join(' + ')}</span>
+          <Link href="/overview" className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">
+            返回概览
+          </Link>
+          <Link
+            href={`/questions${initialDocument !== 'all' ? `?document=${encodeURIComponent(initialDocument)}` : ''}${
+              initialType !== 'all'
+                ? `${initialDocument !== 'all' ? '&' : '?'}type=${encodeURIComponent(initialType)}`
+                : ''
+            }`}
+            className="underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+          >
+            清除标签筛选
+          </Link>
+        </div>
+      ) : null}
+
       <div role="tablist" aria-label="题库视图" className="mt-5 flex flex-wrap items-center gap-2">
         <Link
           href="/questions"
@@ -100,7 +120,7 @@ export default async function QuestionsPage({
           knowledgeCounts={knowledgeCounts}
           initialDocument={initialDocument}
           initialType={initialType}
-          initialTags={parseTagsParam(params.tag)}
+          initialTags={initialTags}
         />
       )}
     </main>

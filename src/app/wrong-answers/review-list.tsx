@@ -3,6 +3,7 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
+import { AiTagButton } from '@/components/ai-tag-button';
 import { LatexText } from '@/components/latex-text';
 import { TagEditor, TagFilterBar, matchesTags, useItemTags } from '@/components/tag-controls';
 import type { ItemTag } from '@/lib/tags/constants';
@@ -34,6 +35,7 @@ type WrongItem = {
 
 type Props = {
   items: WrongItem[];
+  initialTags: ItemTag[];
   generatedFlashcardIds?: number[];
 };
 
@@ -61,7 +63,7 @@ function typeOrder(type: string): number {
   return index >= 0 ? index : QUESTION_TYPES.length;
 }
 
-export function ReviewList({ items, generatedFlashcardIds = [] }: Props) {
+export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: Props) {
   const router = useRouter();
   const [section, setSection] = useState<Section>('wrong');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -73,7 +75,7 @@ export function ReviewList({ items, generatedFlashcardIds = [] }: Props) {
   const [favoriteBusyId, setFavoriteBusyId] = useState<number | null>(null);
   const [flashcardBusyId, setFlashcardBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [selectedTags, setSelectedTags] = useState<ItemTag[]>([]);
+  const [selectedTags, setSelectedTags] = useState<ItemTag[]>(initialTags);
   const { tagsByItem, setItemTags } = useItemTags(
     'question',
     items.map((item) => item.questionId),
@@ -119,6 +121,17 @@ export function ReviewList({ items, generatedFlashcardIds = [] }: Props) {
           matchesTags(tagsByItem, item.questionId, selectedTags),
       ),
     [sectionItems, typeFilter, tagsByItem, selectedTags],
+  );
+
+  const untaggedVisible = useMemo(
+    () =>
+      filteredItems
+        .filter((item) => (tagsByItem[item.questionId] ?? []).length === 0)
+        .map((item) => ({
+          id: item.questionId,
+          label: item.stem.length > 60 ? `${item.stem.slice(0, 60)}…` : item.stem,
+        })),
+    [filteredItems, tagsByItem],
   );
 
   const sortedItems = useMemo(() => {
@@ -327,7 +340,7 @@ export function ReviewList({ items, generatedFlashcardIds = [] }: Props) {
             </button>
           ))}
         </div>
-        <div className="mt-3">
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
           <TagFilterBar
             selected={selectedTags}
             onToggle={(tag) =>
@@ -336,6 +349,12 @@ export function ReviewList({ items, generatedFlashcardIds = [] }: Props) {
               )
             }
             onClear={() => setSelectedTags([])}
+          />
+          <AiTagButton
+            itemType="question"
+            candidates={untaggedVisible}
+            tagsByItem={tagsByItem}
+            onApplied={(id, tags) => setItemTags(id, tags)}
           />
         </div>
       </section>

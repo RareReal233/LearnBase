@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { listWrongAnswers } from '@/lib/practice/repository';
 import { listFlashcardSourceIds } from '@/lib/flashcards/repository';
+import { parseTagsParam } from '@/lib/tags/constants';
 import { ReviewList } from './review-list';
 
 export const dynamic = 'force-dynamic';
@@ -10,7 +11,12 @@ export const metadata: Metadata = {
   title: '错题本',
 };
 
-export default function ReviewPage() {
+export default async function ReviewPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ tag?: string | string[] }>;
+}) {
+  const params = await searchParams;
   const items = listWrongAnswers();
   const generatedFlashcardIds = listFlashcardSourceIds('wrong_answer');
 
@@ -45,7 +51,11 @@ export default function ReviewPage() {
           </Link>
         </div>
       ) : (
-        <ReviewList items={items} generatedFlashcardIds={generatedFlashcardIds} />
+        <ReviewList
+          items={items}
+          initialTags={parseTagsParam(params.tag)}
+          generatedFlashcardIds={generatedFlashcardIds}
+        />
       )}
     </main>
   );

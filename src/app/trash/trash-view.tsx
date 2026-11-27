@@ -22,6 +22,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [purgeStep, setPurgeStep] = useState(0);
+  const [purgeSelectedStep, setPurgeSelectedStep] = useState(0);
   const [query, setQuery] = useState('');
   const [selected, setSelected] = useState<string[]>([]);
   const [typeFilter, setTypeFilter] = useState<'all' | TrashItemType>('all');
@@ -58,6 +59,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
 
   function toggleSelect(type: TrashItemType, id: number) {
     const key = keyOf(type, id);
+    setPurgeSelectedStep(0);
     setSelected((current) =>
       current.includes(key) ? current.filter((value) => value !== key) : [...current, key],
     );
@@ -84,6 +86,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
       setTrash(data.trash);
       if (id) setSelected((current) => current.filter((value) => value !== keyOf(type, id)));
       else setSelected([]);
+      setPurgeSelectedStep(0);
       setNotice(`已恢复 ${data.restored ?? 0} 项${TYPE_LABELS[type]}。`);
       router.refresh();
     } catch {
@@ -127,7 +130,53 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
       }
       if (latest) setTrash(latest);
       setSelected([]);
+      setPurgeSelectedStep(0);
       setNotice(`已恢复选中的 ${restored} 项。`);
+      router.refresh();
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function purgeSelected() {
+    if (selectedCount === 0) return;
+    if (purgeSelectedStep === 0) {
+      setPurgeSelectedStep(1);
+      setError(null);
+      setNotice(`再次点击「确认彻底删除」将永久删除选中的 ${selectedCount} 项。`);
+      return;
+    }
+
+    const items = trash.groups.flatMap((group) =>
+      group.items
+        .filter((item) => selected.includes(keyOf(group.type, item.id)))
+        .map((item) => ({ type: group.type, id: item.id })),
+    );
+    if (items.length === 0) return;
+
+    setBusyKey('purge-selected');
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await fetch('/api/trash/purge', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ confirm: 'purge', items }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; counts?: Record<string, number>; trash?: TrashSnapshot; error?: string }
+        | null;
+      if (!response.ok || !data?.ok || !data.trash) {
+        setError(data?.error ?? `彻底删除失败（HTTP ${response.status}）。`);
+        return;
+      }
+      const removed = Object.values(data.counts ?? {}).reduce((sum, value) => sum + value, 0);
+      setTrash(data.trash);
+      setSelected([]);
+      setPurgeSelectedStep(0);
+      setNotice(`已彻底删除 ${removed} 项，相关磁盘文件已删除。`);
       router.refresh();
     } catch {
       setError('请求失败，请确认本地服务仍在运行。');
@@ -184,6 +233,27 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
             className="inline-flex h-9 items-center rounded-control border border-brand px-4 text-body text-brand hover:bg-brand/5 disabled:cursor-not-allowed disabled:opacity-60"
           >
             {busyKey === 'batch' ? '恢复中…' : `恢复选中（${selectedCount}）`}
+          </button>
+          {purgeSelectedStep === 1 ? (
+            <button
+              type="button"
+              onClick={() => setPurgeSelectedStep(0)}
+              className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+            >
+              取消
+            </button>
+          ) : null}
+          <button
+            type="button"
+            disabled={selectedCount === 0 || busyKey !== null}
+            onClick={() => void purgeSelected()}
+            className="inline-flex h-9 items-center rounded-control border border-danger-line px-4 text-body font-medium text-danger hover:bg-danger-surface disabled:cursor-not-allowed disabled:opacity-60"
+          >
+            {busyKey === 'purge-selected'
+              ? '删除中…'
+              : purgeSelectedStep === 1
+                ? '确认彻底删除'
+                : `彻底删除选中（${selectedCount}）`}
           </button>
           {purgeStep === 1 ? (
             <button

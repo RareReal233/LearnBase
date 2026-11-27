@@ -407,6 +407,79 @@ function deleteTagsAndReview(itemType: string, ids: number[]): void {
   ).run(itemType, ...ids);
 }
 
+/** 物理删除单份文档及其全部关联内容与磁盘文件。 */
+function purgeDocumentRow(documentId: number): void {
+  const db = getDb();
+  const knowledge = db
+    .prepare('SELECT id FROM knowledge_points WHERE document_id = ?')
+    .all(documentId) as Array<{ id: number }>;
+  const questions = db
+    .prepare('SELECT id FROM questions WHERE document_id = ?')
+    .all(documentId) as Array<{ id: number }>;
+  const cards = db
+    .prepare(`${FLASHCARDS_OF_DOCUMENT}`)
+    .all(documentId, documentId) as Array<{ id: number }>;
+
+  const knowledgeIds = knowledge.map((row) => row.id);
+  const questionIds = questions.map((row) => row.id);
+  const cardIds = cards.map((row) => row.id);
+
+  deleteTagsAndReview('knowledge_point', knowledgeIds);
+  deleteTagsAndReview('question', questionIds);
+  deleteTagsAndReview('flashcard', cardIds);
+
+  if (cardIds.length > 0) {
+    const placeholders = cardIds.map(() => '?').join(', ');
+    db.prepare(`DELETE FROM flashcards WHERE id IN (${placeholders})`).run(...cardIds);
+  }
+  db.prepare('DELETE FROM questions WHERE document_id = ?').run(documentId);
+  db.prepare('DELETE FROM knowledge_points WHERE document_id = ?').run(documentId);
+  db.prepare('DELETE FROM documents WHERE id = ?').run(documentId);
+  deleteDocumentFiles(documentId);
+}
+
+/** 物理删除知识点及其知识闪卡。 */
+function purgeKnowledgePointRow(id: number): void {
+  const db = getDb();
+  const cards = db
+    .prepare("SELECT id FROM flashcards WHERE source_kind = 'knowledge_point' AND source_id = ?")
+    .all(id) as Array<{ id: number }>;
+  const cardIds = cards.map((card) => card.id);
+  deleteTagsAndReview('knowledge_point', [id]);
+  deleteTagsAndReview('flashcard', cardIds);
+  if (cardIds.length > 0) {
+    const placeholders = cardIds.map(() => '?').join(', ');
+    db.prepare(`DELETE FROM flashcards WHERE id IN (${placeholders})`).run(...cardIds);
+  }
+  db.prepare('DELETE FROM knowledge_points WHERE id = ?').run(id);
+}
+
+/** 物理删除题目（作答/错题由外键级联）及其错题闪卡。 */
+function purgeQuestionRow(id: number): void {
+  const db = getDb();
+  const cards = db
+    .prepare(
+      `SELECT id FROM flashcards
+        WHERE source_kind = 'wrong_answer'
+          AND source_id IN (SELECT id FROM wrong_answers WHERE question_id = ?)`,
+    )
+    .all(id) as Array<{ id: number }>;
+  const cardIds = cards.map((card) => card.id);
+  deleteTagsAndReview('question', [id]);
+  deleteTagsAndReview('flashcard', cardIds);
+  if (cardIds.length > 0) {
+    const placeholders = cardIds.map(() => '?').join(', ');
+    db.prepare(`DELETE FROM flashcards WHERE id IN (${placeholders})`).run(...cardIds);
+  }
+  db.prepare('DELETE FROM questions WHERE id = ?').run(id);
+}
+
+/** 物理删除单张闪卡。 */
+function purgeFlashcardRow(id: number): void {
+  deleteTagsAndReview('flashcard', [id]);
+  getDb().prepare('DELETE FROM flashcards WHERE id = ?').run(id);
+}
+
 /**
  * 清空回收站：物理删除回收站中的记录及其依赖数据与磁盘文件。
  * 文档会连同其保留的关联内容一并物理删除（否则会留下无主内容）。
@@ -419,78 +492,26 @@ export function purgeTrash(): TrashCounts {
     const documentRows = db
       .prepare('SELECT id FROM documents WHERE deleted_at IS NOT NULL')
       .all() as Array<{ id: number }>;
-
-    for (const document of documentRows) {
-      const knowledge = db
-        .prepare('SELECT id FROM knowledge_points WHERE document_id = ?')
-        .all(document.id) as Array<{ id: number }>;
-      const questions = db
-        .prepare('SELECT id FROM questions WHERE document_id = ?')
-        .all(document.id) as Array<{ id: number }>;
-      const cards = db
-        .prepare(`${FLASHCARDS_OF_DOCUMENT}`)
-        .all(document.id, document.id) as Array<{ id: number }>;
-
-      const knowledgeIds = knowledge.map((row) => row.id);
-      const questionIds = questions.map((row) => row.id);
-      const cardIds = cards.map((row) => row.id);
-
-      deleteTagsAndReview('knowledge_point', knowledgeIds);
-      deleteTagsAndReview('question', questionIds);
-      deleteTagsAndReview('flashcard', cardIds);
-
-      const cardPlaceholders = cardIds.map(() => '?').join(', ');
-      if (cardIds.length > 0) {
-        db.prepare(`DELETE FROM flashcards WHERE id IN (${cardPlaceholders})`).run(...cardIds);
-      }
-      db.prepare('DELETE FROM questions WHERE document_id = ?').run(document.id);
-      db.prepare('DELETE FROM knowledge_points WHERE document_id = ?').run(document.id);
-      db.prepare('DELETE FROM documents WHERE id = ?').run(document.id);
-      deleteDocumentFiles(document.id);
+    for (const row of documentRows) {
+      purgeDocumentRow(row.id);
       counts.document += 1;
     }
 
-    // 不在已删文档下的知识点：删除知识点与其知识闪卡。
+    // 不在已删文档下的知识点（知识闪卡随之删除）。
     const knowledgeRows = db
       .prepare('SELECT id FROM knowledge_points WHERE deleted_at IS NOT NULL')
       .all() as Array<{ id: number }>;
     for (const row of knowledgeRows) {
-      const cards = db
-        .prepare(
-          "SELECT id FROM flashcards WHERE source_kind = 'knowledge_point' AND source_id = ?",
-        )
-        .all(row.id) as Array<{ id: number }>;
-      const cardIds = cards.map((card) => card.id);
-      deleteTagsAndReview('knowledge_point', [row.id]);
-      deleteTagsAndReview('flashcard', cardIds);
-      if (cardIds.length > 0) {
-        const placeholders = cardIds.map(() => '?').join(', ');
-        db.prepare(`DELETE FROM flashcards WHERE id IN (${placeholders})`).run(...cardIds);
-      }
-      db.prepare('DELETE FROM knowledge_points WHERE id = ?').run(row.id);
+      purgeKnowledgePointRow(row.id);
       counts.knowledge_point += 1;
     }
 
-    // 不在已删文档下的题目：删除题目（作答/错题级联）与其错题闪卡。
+    // 不在已删文档下的题目（错题闪卡随之删除）。
     const questionRows = db
       .prepare('SELECT id FROM questions WHERE deleted_at IS NOT NULL')
       .all() as Array<{ id: number }>;
     for (const row of questionRows) {
-      const cards = db
-        .prepare(
-          `SELECT id FROM flashcards
-            WHERE source_kind = 'wrong_answer'
-              AND source_id IN (SELECT id FROM wrong_answers WHERE question_id = ?)`,
-        )
-        .all(row.id) as Array<{ id: number }>;
-      const cardIds = cards.map((card) => card.id);
-      deleteTagsAndReview('question', [row.id]);
-      deleteTagsAndReview('flashcard', cardIds);
-      if (cardIds.length > 0) {
-        const placeholders = cardIds.map(() => '?').join(', ');
-        db.prepare(`DELETE FROM flashcards WHERE id IN (${placeholders})`).run(...cardIds);
-      }
-      db.prepare('DELETE FROM questions WHERE id = ?').run(row.id);
+      purgeQuestionRow(row.id);
       counts.question += 1;
     }
 
@@ -498,9 +519,42 @@ export function purgeTrash(): TrashCounts {
       .prepare('SELECT id FROM flashcards WHERE deleted_at IS NOT NULL')
       .all() as Array<{ id: number }>;
     for (const row of flashcardRows) {
-      deleteTagsAndReview('flashcard', [row.id]);
-      db.prepare('DELETE FROM flashcards WHERE id = ?').run(row.id);
+      purgeFlashcardRow(row.id);
       counts.flashcard += 1;
+    }
+  });
+  run();
+  return counts;
+}
+
+/** 彻底删除选中的回收站条目；仅允许操作已在回收站中的记录。 */
+export function purgeTrashItems(
+  items: Array<{ type: TrashItemType; id: number }>,
+): TrashCounts {
+  const db = getDb();
+  const counts: TrashCounts = { document: 0, knowledge_point: 0, question: 0, flashcard: 0 };
+
+  const tableOf = (type: TrashItemType): string =>
+    type === 'document'
+      ? 'documents'
+      : type === 'knowledge_point'
+        ? 'knowledge_points'
+        : type === 'question'
+          ? 'questions'
+          : 'flashcards';
+
+  const run = db.transaction(() => {
+    for (const item of items) {
+      const row = db
+        .prepare(`SELECT deleted_at AS deletedAt FROM ${tableOf(item.type)} WHERE id = ?`)
+        .get(item.id) as { deletedAt: string | null } | undefined;
+      if (!row?.deletedAt) continue;
+
+      if (item.type === 'document') purgeDocumentRow(item.id);
+      else if (item.type === 'knowledge_point') purgeKnowledgePointRow(item.id);
+      else if (item.type === 'question') purgeQuestionRow(item.id);
+      else purgeFlashcardRow(item.id);
+      counts[item.type] += 1;
     }
   });
   run();

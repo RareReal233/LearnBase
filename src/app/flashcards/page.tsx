@@ -15,6 +15,7 @@ export default async function FlashcardsPage({
   searchParams: Promise<{ tag?: string | string[] }>;
 }) {
   const params = await searchParams;
+  const initialTags = parseTagsParam(params.tag);
   const cards = listFlashcards();
 
   return (
@@ -44,7 +45,19 @@ export default async function FlashcardsPage({
         </div>
       </header>
 
-      <FlashcardsBrowser cards={cards} initialTags={parseTagsParam(params.tag)} />
+      {initialTags.length > 0 ? (
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
+          <span>来自概览的标签筛选：{initialTags.join(' + ')}</span>
+          <a href="/overview" className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">
+            返回概览
+          </a>
+          <a href="/flashcards" className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">
+            清除标签筛选
+          </a>
+        </div>
+      ) : null}
+
+      <FlashcardsBrowser cards={cards} initialTags={initialTags} />
     </main>
   );
 }
