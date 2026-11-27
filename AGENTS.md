@@ -46,7 +46,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 2.12 | 复习数据补强：review_logs 纳入备份恢复、会话按配额内队列恢复、概览评分分布与保持率 | 已完成 |
 | Stage 2.13 | 备份合并追加、恢复前自动快照、评分日志 CSV 导出、概览 7/30 天切换 | 已完成 |
 | Stage 2.14 | 合并自然键补充已有资料、快照保留与清理、CSV 时间/资料过滤、合并逐资料明细 | 已完成 |
-| Stage 3.0 | 删除与回收站（软删、分类恢复、清空二次确认）+ 认知标签（记忆/理解/应用，多选叠加筛选） | 进行中 |
+| Stage 3.0 | 删除与回收站（软删、分类恢复、清空二次确认）+ 认知标签（记忆/理解/应用，多选叠加筛选） | 已完成 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3-export。
 
@@ -59,6 +59,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - 侧边栏结构（Stage 1.11 起）：概览（`/overview`）、资料库、题库（默认「习题」tab，并列按钮切「刷题」）、错题本（`/wrong-answers`）、复习（`/review`）、知识库、闪卡、搜索、设置；Stage 3.0 起设置旁新增回收站（`/trash`）。
 - 删除与回收站（Stage 3.0 起）：删除一律软删（相关表加 `deleted_at`，NULL 为未删），进回收站按类型分类，仅清空回收站时物理删除（含磁盘原文件与 slides 资产）；删除文档可选「仅删文档」或「一并删除关联内容」，恢复文档时后者成批恢复；被删项的复习调度暂停（不进今日队列），恢复后重新生效。
 - 认知标签（Stage 3.0 起）：记忆/理解/应用三类型（常量数组，可扩展），绑定关系存 `item_tags(item_type, item_id, tag)`，知识点/题目/闪卡卡面展示、支持多选叠加筛选（同时含所有选中标签）。
+- Stage 3.0 实现：软删列与迁移在 `src/lib/db.ts`（`migrateSoftDeleteColumns`）；回收站读写与级联恢复在 `src/lib/trash/repository.ts`（级联删除用同一时间戳，恢复文档按时间戳成批恢复；清空回收站物理删除记录、依赖数据与 `data/files/<id>`）；接口 `src/app/api/trash/`、`src/app/api/documents/[id]`（GET 计数 / DELETE 两种模式）；页面 `/trash` 与 `src/components/delete-document-button.tsx`、`src/components/tag-controls.tsx`。标签常量和读写分别在 `src/lib/tags/constants.ts`、`repository.ts`，接口 `/api/tags`（GET 支持 `ids` 批量）。复习仓库/概览/搜索/刷题/备份统一通过 SQL 过滤「本项已删或来源文档已删」，`review_state` 不删除，恢复后自动重新生效。
 - 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
 - 关键文件：
   - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。
@@ -67,7 +68,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
   - `src/lib/parse/` — PDF / DOCX / 文本解析管道（PPTX 于 Stage 1.5 加入；.ppt 旧格式明确报错不支持；Stage 1.9 决策：PPT 预览放弃排版还原，仅按页展示文字，供出题与知识点整理使用）。
   - `src/app/api/documents/`、`src/app/documents/` — 文档列表与详情。
   - `scripts/ai-smoke.ts`、`scripts/check-kp.ts` — 验证脚本。
-- 已有表：`documents`、`raw_passages`（location 存页码/行号依据）、`settings`、`knowledge_points`（Stage 1：title/content/location/status=draft）、`questions`、`attempts`、`wrong_answers`、`ai_tasks`、`document_assets`、`flashcards`（Stage 2.0：type/source_kind/source_id/front/back/note，`UNIQUE(source_kind, source_id)` 去重）、`review_state`（Stage 2.1：item_type/item_id + ease/interval_days/reps/lapses/due_at/last_reviewed_at；Stage 2.3 增加 `last_grade_key`）、`review_logs`（Stage 2.11：逐次评分流水，含评分前后状态与 `was_new`）。`attempts` 于 Stage 2.3 增加 `idempotency_key`，并建 `(question_id, idempotency_key)` 唯一部分索引。
+- 已有表：`documents`、`raw_passages`（location 存页码/行号依据）、`settings`、`knowledge_points`（Stage 1：title/content/location/status=draft）、`questions`、`attempts`、`wrong_answers`、`ai_tasks`、`document_assets`、`flashcards`（Stage 2.0：type/source_kind/source_id/front/back/note，`UNIQUE(source_kind, source_id)` 去重）、`item_tags`（Stage 3.0：item_type/item_id/tag，无外键）、`documents/knowledge_points/questions/flashcards` 于 Stage 3.0 增加 `deleted_at`（NULL 为未删）、`review_state`（Stage 2.1：item_type/item_id + ease/interval_days/reps/lapses/due_at/last_reviewed_at；Stage 2.3 增加 `last_grade_key`）、`review_logs`（Stage 2.11：逐次评分流水，含评分前后状态与 `was_new`）。`attempts` 于 Stage 2.3 增加 `idempotency_key`，并建 `(question_id, idempotency_key)` 唯一部分索引。
 - 复习调度：手写 SM-2 于 `src/lib/review/sm2.ts`；每日队列与统计在 `src/lib/review/repository.ts`；每日上限存 `settings.review_due_limit` / `review_new_limit`（默认各 50）。
 - 复习会话：逐卡推送、全局掌握度排序与断点续接在 `src/lib/review/session.ts` + `use-review-session.ts`（无顺序选择控件；恢复时以服务端 `reviewedKeys` 与配额内 `remainingKeys` 剔除已评分、失效或超出配额的项），会话快照与当日忘记计数存 localStorage（键含日期，跨日失效）；只读浏览区在 `src/app/review/review-browse.tsx`（四态：到期/已复习/明天到期/新卡；按题干/来源筛选，每组默认展示 20 项并可加载更多）。
 - 文档刷题会话化（Stage 2.11）：`PracticeRunner` 增加 `autoStart` / `defaultOrder` 等参数，文档刷题以 `learnbase:practice:document:<id>` 为会话键，进入即开始、快照记录 `answeredIds`，刷新或退出后跳过已作答题；错题重练沿用同一会话机制并保留顺序选择。

@@ -1,0 +1,513 @@
+import { getDb } from '../db';
+import { deleteDocumentFiles } from '../files';
+
+export type TrashItemType = 'document' | 'knowledge_point' | 'question' | 'flashcard';
+
+export type TrashItem = {
+  type: TrashItemType;
+  id: number;
+  title: string;
+  subtitle: string | null;
+  deletedAt: string;
+  documentId: number | null;
+  documentDeleted: boolean;
+  /** 文档是否带关联内容一起删除（恢复时用于提示）。 */
+  cascade?: boolean;
+};
+
+export type TrashGroup = {
+  type: TrashItemType;
+  label: string;
+  items: TrashItem[];
+};
+
+export type TrashCounts = Record<TrashItemType, number>;
+
+export type TrashSnapshot = {
+  groups: TrashGroup[];
+  counts: TrashCounts;
+};
+
+const GROUP_LABELS: Record<TrashItemType, string> = {
+  document: '文档',
+  knowledge_point: '知识点',
+  question: '题目',
+  flashcard: '闪卡',
+};
+
+export const TRASH_GROUP_ORDER: TrashItemType[] = [
+  'document',
+  'knowledge_point',
+  'question',
+  'flashcard',
+];
+
+type DocumentRow = {
+  id: number;
+  filename: string;
+  deletedAt: string;
+  groupAlias: string | null;
+  size: number;
+};
+
+type KnowledgeRow = {
+  id: number;
+  title: string;
+  deletedAt: string;
+  documentId: number;
+  filename: string | null;
+  documentDeleted: number | null;
+};
+
+type QuestionRow = {
+  id: number;
+  stem: string;
+  deletedAt: string;
+  documentId: number;
+  filename: string | null;
+  documentDeleted: number | null;
+};
+
+type FlashcardRow = {
+  id: number;
+  front: string;
+  deletedAt: string;
+  type: string;
+  documentId: number | null;
+  filename: string | null;
+  documentDeleted: number | null;
+};
+
+const FLASHCARDS_OF_DOCUMENT = `
+  SELECT f.id
+    FROM flashcards f
+    LEFT JOIN knowledge_points k
+      ON f.source_kind = 'knowledge_point' AND k.id = f.source_id
+    LEFT JOIN wrong_answers w
+      ON f.source_kind = 'wrong_answer' AND w.id = f.source_id
+    LEFT JOIN questions q ON q.id = w.question_id
+   WHERE (k.document_id = ? OR q.document_id = ?)
+`;
+
+export function getDocumentDeleteCounts(documentId: number): {
+  knowledgePoints: number;
+  questions: number;
+  flashcards: number;
+} {
+  const db = getDb();
+  const count = (sql: string, ...params: number[]): number =>
+    (db.prepare(sql).get(...params) as { c: number }).c;
+
+  return {
+    knowledgePoints: count(
+      'SELECT COUNT(*) AS c FROM knowledge_points WHERE document_id = ? AND deleted_at IS NULL',
+      documentId,
+    ),
+    questions: count(
+      'SELECT COUNT(*) AS c FROM questions WHERE document_id = ? AND deleted_at IS NULL',
+      documentId,
+    ),
+    flashcards: count(
+      `SELECT COUNT(*) AS c FROM (${FLASHCARDS_OF_DOCUMENT}) t WHERE t.id IN (
+         SELECT id FROM flashcards WHERE deleted_at IS NULL
+       )`,
+      documentId,
+      documentId,
+    ),
+  };
+}
+
+/**
+ * 软删除文档。
+ * cascade=true 时把关联知识点/习题/闪卡打上同一时间戳，恢复文档时按时间戳成批恢复。
+ */
+export function softDeleteDocument(
+  documentId: number,
+  cascade: boolean,
+): { ok: true } | { ok: false; error: string } {
+  const db = getDb();
+  const document = db
+    .prepare('SELECT id FROM documents WHERE id = ? AND deleted_at IS NULL')
+    .get(documentId);
+  if (!document) return { ok: false, error: '文档不存在或已在回收站。' };
+
+  const now = new Date().toISOString();
+  const run = db.transaction(() => {
+    if (cascade) {
+      const cardIds = db
+        .prepare(`${FLASHCARDS_OF_DOCUMENT} AND f.deleted_at IS NULL`)
+        .all(documentId, documentId) as Array<{ id: number }>;
+      const markCard = db.prepare('UPDATE flashcards SET deleted_at = ? WHERE id = ?');
+      for (const card of cardIds) markCard.run(now, card.id);
+
+      db.prepare(
+        'UPDATE knowledge_points SET deleted_at = ? WHERE document_id = ? AND deleted_at IS NULL',
+      ).run(now, documentId);
+      db.prepare(
+        'UPDATE questions SET deleted_at = ? WHERE document_id = ? AND deleted_at IS NULL',
+      ).run(now, documentId);
+    }
+    db.prepare('UPDATE documents SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL').run(
+      now,
+      documentId,
+    );
+  });
+  run();
+  return { ok: true };
+}
+
+/** 软删除单个知识点/题目/闪卡；派生闪卡随来源一起进回收站。 */
+export function softDeleteItem(
+  type: Exclude<TrashItemType, 'document'>,
+  itemId: number,
+): { ok: true } | { ok: false; error: string } {
+  const db = getDb();
+  const table =
+    type === 'knowledge_point' ? 'knowledge_points' : type === 'question' ? 'questions' : 'flashcards';
+  const exists = db.prepare(`SELECT id FROM ${table} WHERE id = ? AND deleted_at IS NULL`).get(itemId);
+  if (!exists) return { ok: false, error: '条目不存在或已在回收站。' };
+
+  const now = new Date().toISOString();
+  const run = db.transaction(() => {
+    if (type === 'knowledge_point') {
+      db.prepare(
+        `UPDATE flashcards SET deleted_at = ?
+          WHERE deleted_at IS NULL AND source_kind = 'knowledge_point' AND source_id = ?`,
+      ).run(now, itemId);
+    } else if (type === 'question') {
+      db.prepare(
+        `UPDATE flashcards SET deleted_at = ?
+          WHERE deleted_at IS NULL
+            AND source_kind = 'wrong_answer'
+            AND source_id IN (SELECT id FROM wrong_answers WHERE question_id = ?)`,
+      ).run(now, itemId);
+    }
+    db.prepare(`UPDATE ${table} SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL`).run(
+      now,
+      itemId,
+    );
+  });
+  run();
+  return { ok: true };
+}
+
+export function getTrash(): TrashSnapshot {
+  const db = getDb();
+
+  const documents = db
+    .prepare(
+      `SELECT id, filename, deleted_at AS deletedAt, group_alias AS groupAlias, size
+         FROM documents WHERE deleted_at IS NOT NULL
+        ORDER BY deleted_at DESC, id DESC`,
+    )
+    .all() as DocumentRow[];
+
+  const knowledge = db
+    .prepare(
+      `SELECT k.id, k.title, k.deleted_at AS deletedAt, k.document_id AS documentId,
+              d.filename, d.deleted_at AS documentDeleted
+         FROM knowledge_points k
+         LEFT JOIN documents d ON d.id = k.document_id
+        WHERE k.deleted_at IS NOT NULL
+        ORDER BY k.deleted_at DESC, k.id DESC`,
+    )
+    .all() as KnowledgeRow[];
+
+  const questions = db
+    .prepare(
+      `SELECT q.id, q.stem, q.deleted_at AS deletedAt, q.document_id AS documentId,
+              d.filename, d.deleted_at AS documentDeleted
+         FROM questions q
+         LEFT JOIN documents d ON d.id = q.document_id
+        WHERE q.deleted_at IS NOT NULL
+        ORDER BY q.deleted_at DESC, q.id DESC`,
+    )
+    .all() as QuestionRow[];
+
+  const flashcards = db
+    .prepare(
+      `SELECT f.id, f.front, f.deleted_at AS deletedAt, f.type,
+              COALESCE(k.document_id, w.document_id) AS documentId,
+              d.filename, d.deleted_at AS documentDeleted
+         FROM flashcards f
+         LEFT JOIN knowledge_points k
+           ON f.source_kind = 'knowledge_point' AND k.id = f.source_id
+         LEFT JOIN wrong_answers w
+           ON f.source_kind = 'wrong_answer' AND w.id = f.source_id
+         LEFT JOIN documents d ON d.id = COALESCE(k.document_id, w.document_id)
+        WHERE f.deleted_at IS NOT NULL
+        ORDER BY f.deleted_at DESC, f.id DESC`,
+    )
+    .all() as FlashcardRow[];
+
+  const groups: TrashGroup[] = [
+    {
+      type: 'document',
+      label: GROUP_LABELS.document,
+      items: documents.map((row) => ({
+        type: 'document',
+        id: row.id,
+        title: row.groupAlias ? `${row.groupAlias}（${row.filename}）` : row.filename,
+        subtitle: `${Math.max(1, Math.round(row.size / 1024))} KB`,
+        deletedAt: row.deletedAt,
+        documentId: row.id,
+        documentDeleted: true,
+      })),
+    },
+    {
+      type: 'knowledge_point',
+      label: GROUP_LABELS.knowledge_point,
+      items: knowledge.map((row) => ({
+        type: 'knowledge_point',
+        id: row.id,
+        title: row.title,
+        subtitle: row.filename,
+        deletedAt: row.deletedAt,
+        documentId: row.documentId,
+        documentDeleted: Boolean(row.documentDeleted),
+      })),
+    },
+    {
+      type: 'question',
+      label: GROUP_LABELS.question,
+      items: questions.map((row) => ({
+        type: 'question',
+        id: row.id,
+        title: row.stem,
+        subtitle: row.filename,
+        deletedAt: row.deletedAt,
+        documentId: row.documentId,
+        documentDeleted: Boolean(row.documentDeleted),
+      })),
+    },
+    {
+      type: 'flashcard',
+      label: GROUP_LABELS.flashcard,
+      items: flashcards.map((row) => ({
+        type: 'flashcard',
+        id: row.id,
+        title: row.front,
+        subtitle: row.filename ?? (row.type === 'memory' ? '记忆闪卡' : null),
+        deletedAt: row.deletedAt,
+        documentId: row.documentId,
+        documentDeleted: Boolean(row.documentDeleted),
+      })),
+    },
+  ];
+
+  return {
+    groups,
+    counts: {
+      document: documents.length,
+      knowledge_point: knowledge.length,
+      question: questions.length,
+      flashcard: flashcards.length,
+    },
+  };
+}
+
+export function restoreItem(type: TrashItemType, itemId: number): boolean {
+  const db = getDb();
+  const now = db.prepare(`SELECT deleted_at AS deletedAt FROM ${
+    type === 'document'
+      ? 'documents'
+      : type === 'knowledge_point'
+        ? 'knowledge_points'
+        : type === 'question'
+          ? 'questions'
+          : 'flashcards'
+  } WHERE id = ?`).get(itemId) as { deletedAt: string | null } | undefined;
+  if (!now?.deletedAt) return false;
+
+  const timestamp = now.deletedAt;
+  const run = db.transaction(() => {
+    if (type === 'document') {
+      db.prepare('UPDATE documents SET deleted_at = NULL WHERE id = ?').run(itemId);
+      db.prepare(
+        'UPDATE knowledge_points SET deleted_at = NULL WHERE document_id = ? AND deleted_at = ?',
+      ).run(itemId, timestamp);
+      db.prepare(
+        'UPDATE questions SET deleted_at = NULL WHERE document_id = ? AND deleted_at = ?',
+      ).run(itemId, timestamp);
+      const cardIds = db
+        .prepare(`${FLASHCARDS_OF_DOCUMENT} AND f.deleted_at = ?`)
+        .all(itemId, itemId, timestamp) as Array<{ id: number }>;
+      for (const card of cardIds) {
+        db.prepare('UPDATE flashcards SET deleted_at = NULL WHERE id = ?').run(card.id);
+      }
+      return;
+    }
+
+    if (type === 'knowledge_point') {
+      db.prepare('UPDATE knowledge_points SET deleted_at = NULL WHERE id = ?').run(itemId);
+      db.prepare(
+        `UPDATE flashcards SET deleted_at = NULL
+          WHERE deleted_at = ? AND source_kind = 'knowledge_point' AND source_id = ?`,
+      ).run(timestamp, itemId);
+      return;
+    }
+
+    if (type === 'question') {
+      db.prepare('UPDATE questions SET deleted_at = NULL WHERE id = ?').run(itemId);
+      db.prepare(
+        `UPDATE flashcards SET deleted_at = NULL
+          WHERE deleted_at = ?
+            AND source_kind = 'wrong_answer'
+            AND source_id IN (SELECT id FROM wrong_answers WHERE question_id = ?)`,
+      ).run(timestamp, itemId);
+      return;
+    }
+
+    db.prepare('UPDATE flashcards SET deleted_at = NULL WHERE id = ?').run(itemId);
+  });
+  run();
+  return true;
+}
+
+export function restoreType(type: TrashItemType): number {
+  // 文档/知识点/题目逐条恢复，确保同一时间戳删除的派生闪卡一并回到列表。
+  const table =
+    type === 'document'
+      ? 'documents'
+      : type === 'knowledge_point'
+        ? 'knowledge_points'
+        : type === 'question'
+          ? 'questions'
+          : 'flashcards';
+
+  if (type !== 'flashcard') {
+    const rows = getDb()
+      .prepare(`SELECT id FROM ${table} WHERE deleted_at IS NOT NULL ORDER BY id DESC`)
+      .all() as Array<{ id: number }>;
+    let restored = 0;
+    for (const row of rows) {
+      if (restoreItem(type, row.id)) restored += 1;
+    }
+    return restored;
+  }
+
+  const info = getDb()
+    .prepare('UPDATE flashcards SET deleted_at = NULL WHERE deleted_at IS NOT NULL')
+    .run();
+  return info.changes;
+}
+
+function deleteTagsAndReview(itemType: string, ids: number[]): void {
+  if (ids.length === 0) return;
+  const db = getDb();
+  const placeholders = ids.map(() => '?').join(', ');
+  db.prepare(
+    `DELETE FROM item_tags WHERE item_type = ? AND item_id IN (${placeholders})`,
+  ).run(itemType, ...ids);
+  db.prepare(
+    `DELETE FROM review_state WHERE item_type = ? AND item_id IN (${placeholders})`,
+  ).run(itemType, ...ids);
+  db.prepare(
+    `DELETE FROM review_logs WHERE item_type = ? AND item_id IN (${placeholders})`,
+  ).run(itemType, ...ids);
+}
+
+/**
+ * 清空回收站：物理删除回收站中的记录及其依赖数据与磁盘文件。
+ * 文档会连同其保留的关联内容一并物理删除（否则会留下无主内容）。
+ */
+export function purgeTrash(): TrashCounts {
+  const db = getDb();
+  const counts: TrashCounts = { document: 0, knowledge_point: 0, question: 0, flashcard: 0 };
+
+  const run = db.transaction(() => {
+    const documentRows = db
+      .prepare('SELECT id FROM documents WHERE deleted_at IS NOT NULL')
+      .all() as Array<{ id: number }>;
+
+    for (const document of documentRows) {
+      const knowledge = db
+        .prepare('SELECT id FROM knowledge_points WHERE document_id = ?')
+        .all(document.id) as Array<{ id: number }>;
+      const questions = db
+        .prepare('SELECT id FROM questions WHERE document_id = ?')
+        .all(document.id) as Array<{ id: number }>;
+      const cards = db
+        .prepare(`${FLASHCARDS_OF_DOCUMENT}`)
+        .all(document.id, document.id) as Array<{ id: number }>;
+
+      const knowledgeIds = knowledge.map((row) => row.id);
+      const questionIds = questions.map((row) => row.id);
+      const cardIds = cards.map((row) => row.id);
+
+      deleteTagsAndReview('knowledge_point', knowledgeIds);
+      deleteTagsAndReview('question', questionIds);
+      deleteTagsAndReview('flashcard', cardIds);
+
+      const cardPlaceholders = cardIds.map(() => '?').join(', ');
+      if (cardIds.length > 0) {
+        db.prepare(`DELETE FROM flashcards WHERE id IN (${cardPlaceholders})`).run(...cardIds);
+      }
+      db.prepare('DELETE FROM questions WHERE document_id = ?').run(document.id);
+      db.prepare('DELETE FROM knowledge_points WHERE document_id = ?').run(document.id);
+      db.prepare('DELETE FROM documents WHERE id = ?').run(document.id);
+      deleteDocumentFiles(document.id);
+      counts.document += 1;
+    }
+
+    // 不在已删文档下的知识点：删除知识点与其知识闪卡。
+    const knowledgeRows = db
+      .prepare('SELECT id FROM knowledge_points WHERE deleted_at IS NOT NULL')
+      .all() as Array<{ id: number }>;
+    for (const row of knowledgeRows) {
+      const cards = db
+        .prepare(
+          "SELECT id FROM flashcards WHERE source_kind = 'knowledge_point' AND source_id = ?",
+        )
+        .all(row.id) as Array<{ id: number }>;
+      const cardIds = cards.map((card) => card.id);
+      deleteTagsAndReview('knowledge_point', [row.id]);
+      deleteTagsAndReview('flashcard', cardIds);
+      if (cardIds.length > 0) {
+        const placeholders = cardIds.map(() => '?').join(', ');
+        db.prepare(`DELETE FROM flashcards WHERE id IN (${placeholders})`).run(...cardIds);
+      }
+      db.prepare('DELETE FROM knowledge_points WHERE id = ?').run(row.id);
+      counts.knowledge_point += 1;
+    }
+
+    // 不在已删文档下的题目：删除题目（作答/错题级联）与其错题闪卡。
+    const questionRows = db
+      .prepare('SELECT id FROM questions WHERE deleted_at IS NOT NULL')
+      .all() as Array<{ id: number }>;
+    for (const row of questionRows) {
+      const cards = db
+        .prepare(
+          `SELECT id FROM flashcards
+            WHERE source_kind = 'wrong_answer'
+              AND source_id IN (SELECT id FROM wrong_answers WHERE question_id = ?)`,
+        )
+        .all(row.id) as Array<{ id: number }>;
+      const cardIds = cards.map((card) => card.id);
+      deleteTagsAndReview('question', [row.id]);
+      deleteTagsAndReview('flashcard', cardIds);
+      if (cardIds.length > 0) {
+        const placeholders = cardIds.map(() => '?').join(', ');
+        db.prepare(`DELETE FROM flashcards WHERE id IN (${placeholders})`).run(...cardIds);
+      }
+      db.prepare('DELETE FROM questions WHERE id = ?').run(row.id);
+      counts.question += 1;
+    }
+
+    const flashcardRows = db
+      .prepare('SELECT id FROM flashcards WHERE deleted_at IS NOT NULL')
+      .all() as Array<{ id: number }>;
+    for (const row of flashcardRows) {
+      deleteTagsAndReview('flashcard', [row.id]);
+      db.prepare('DELETE FROM flashcards WHERE id = ?').run(row.id);
+      counts.flashcard += 1;
+    }
+  });
+  run();
+  return counts;
+}
+
+/** 文档级关联计数（供删除确认框提示）。 */
+export function describeTrashType(type: TrashItemType): string {
+  return GROUP_LABELS[type];
+}

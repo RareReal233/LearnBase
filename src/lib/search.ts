@@ -65,6 +65,7 @@ export function searchLibrary(rawQuery: string): SearchResults {
          FROM raw_passages p
          JOIN documents d ON d.id = p.document_id
         WHERE p.content LIKE ? ESCAPE '\\'
+          AND d.deleted_at IS NULL
         ORDER BY p.document_id DESC, p.ordinal ASC
         LIMIT ${LIMIT}`,
     )
@@ -81,7 +82,9 @@ export function searchLibrary(rawQuery: string): SearchResults {
               k.status
          FROM knowledge_points k
          JOIN documents d ON d.id = k.document_id
-        WHERE k.title LIKE ? ESCAPE '\\' OR k.content LIKE ? ESCAPE '\\'
+        WHERE (k.title LIKE ? ESCAPE '\\' OR k.content LIKE ? ESCAPE '\\')
+          AND k.deleted_at IS NULL
+          AND d.deleted_at IS NULL
         ORDER BY k.document_id DESC, k.ordinal ASC
         LIMIT ${LIMIT}`,
     )
@@ -98,9 +101,11 @@ export function searchLibrary(rawQuery: string): SearchResults {
               q.status
          FROM questions q
          JOIN documents d ON d.id = q.document_id
-        WHERE q.stem LIKE ? ESCAPE '\\'
+        WHERE (q.stem LIKE ? ESCAPE '\\'
            OR COALESCE(q.explanation, '') LIKE ? ESCAPE '\\'
-           OR COALESCE(q.options, '') LIKE ? ESCAPE '\\'
+           OR COALESCE(q.options, '') LIKE ? ESCAPE '\\')
+          AND q.deleted_at IS NULL
+          AND d.deleted_at IS NULL
         ORDER BY q.document_id DESC, q.id ASC
         LIMIT ${LIMIT}`,
     )

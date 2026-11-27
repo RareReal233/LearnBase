@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { LatexText } from '@/components/latex-text';
+import { TagEditor, TagFilterBar, matchesTags, useItemTags } from '@/components/tag-controls';
+import type { ItemTag } from '@/lib/tags/constants';
 import {
   formatAnswer,
   QUESTION_TYPE_LABELS,
@@ -71,6 +73,11 @@ export function ReviewList({ items, generatedFlashcardIds = [] }: Props) {
   const [favoriteBusyId, setFavoriteBusyId] = useState<number | null>(null);
   const [flashcardBusyId, setFlashcardBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selectedTags, setSelectedTags] = useState<ItemTag[]>([]);
+  const { tagsByItem, setItemTags } = useItemTags(
+    'question',
+    items.map((item) => item.questionId),
+  );
 
   const generatedFlashcardSet = useMemo(
     () => new Set(generatedFlashcardIds),
@@ -105,8 +112,13 @@ export function ReviewList({ items, generatedFlashcardIds = [] }: Props) {
   );
 
   const filteredItems = useMemo(
-    () => sectionItems.filter((item) => typeFilter === 'all' || item.type === typeFilter),
-    [sectionItems, typeFilter],
+    () =>
+      sectionItems.filter(
+        (item) =>
+          (typeFilter === 'all' || item.type === typeFilter) &&
+          matchesTags(tagsByItem, item.questionId, selectedTags),
+      ),
+    [sectionItems, typeFilter, tagsByItem, selectedTags],
   );
 
   const sortedItems = useMemo(() => {
@@ -315,6 +327,17 @@ export function ReviewList({ items, generatedFlashcardIds = [] }: Props) {
             </button>
           ))}
         </div>
+        <div className="mt-3">
+          <TagFilterBar
+            selected={selectedTags}
+            onToggle={(tag) =>
+              setSelectedTags((current) =>
+                current.includes(tag) ? current.filter((value) => value !== tag) : [...current, tag],
+              )
+            }
+            onClear={() => setSelectedTags([])}
+          />
+        </div>
       </section>
 
       <div aria-live="polite" className="mt-3 space-y-2 empty:mt-0">
@@ -389,6 +412,12 @@ export function ReviewList({ items, generatedFlashcardIds = [] }: Props) {
                           <span className="rounded border border-line bg-canvas px-2 py-0.5 text-meta app-muted">
                             {item.location}
                           </span>
+                          <TagEditor
+                            itemType="question"
+                            itemId={item.questionId}
+                            tags={tagsByItem[item.questionId] ?? []}
+                            onChange={(tags) => setItemTags(item.questionId, tags)}
+                          />
                         </div>
 
                         <p className="mt-2 text-body font-medium leading-6 text-ink">

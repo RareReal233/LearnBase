@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { listDocuments } from '@/lib/documents';
+import { listDocumentsForKnowledge } from '@/lib/documents';
 import { listAllKnowledgePoints } from '@/lib/extract/knowledge';
 import { listFlashcardSourceIds } from '@/lib/flashcards/repository';
 import { KnowledgeExplorer } from './knowledge-explorer';
@@ -20,7 +20,7 @@ export default async function KnowledgePage({
   const initialDocument =
     (Array.isArray(params.document) ? params.document[0] : params.document) ?? 'all';
 
-  const documents = listDocuments().map((document) => ({
+  const documents = listDocumentsForKnowledge().map((document) => ({
     id: document.id,
     filename: document.filename,
     groupAlias: document.groupAlias,

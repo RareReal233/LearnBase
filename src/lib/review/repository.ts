@@ -136,7 +136,11 @@ const FLASHCARD_QUEUE_SQL = `
     LEFT JOIN wrong_answers w
       ON f.source_kind = 'wrong_answer' AND w.id = f.source_id
     LEFT JOIN questions q ON q.id = w.question_id
+    LEFT JOIN documents d ON d.id = COALESCE(k.document_id, w.document_id)
    WHERE r.item_type = 'flashcard' AND r.due_at < ?
+     AND f.deleted_at IS NULL
+     AND (k.id IS NULL OR (k.deleted_at IS NULL AND (d.id IS NULL OR d.deleted_at IS NULL)))
+     AND (w.id IS NULL OR (q.id IS NOT NULL AND q.deleted_at IS NULL AND (d.id IS NULL OR d.deleted_at IS NULL)))
    ORDER BY r.due_at ASC, r.id ASC`;
 
 /**
@@ -175,6 +179,8 @@ const QUESTION_QUEUE_SQL = `
     LEFT JOIN wrong_answers w ON w.question_id = q.id
    WHERE r.item_type = 'question'
      AND r.due_at < ?
+     AND q.deleted_at IS NULL
+     AND d.deleted_at IS NULL
      AND NOT (w.id IS NOT NULL AND r.reps >= 2 AND r.interval_days >= 7)
    ORDER BY r.due_at ASC, r.id ASC`;
 
@@ -199,7 +205,11 @@ const FLASHCARD_BROWSE_SQL = `
     LEFT JOIN wrong_answers w
       ON f.source_kind = 'wrong_answer' AND w.id = f.source_id
     LEFT JOIN questions q ON q.id = w.question_id
+    LEFT JOIN documents d ON d.id = COALESCE(k.document_id, w.document_id)
    WHERE r.item_type = 'flashcard'
+     AND f.deleted_at IS NULL
+     AND (k.id IS NULL OR (k.deleted_at IS NULL AND (d.id IS NULL OR d.deleted_at IS NULL)))
+     AND (w.id IS NULL OR (q.id IS NOT NULL AND q.deleted_at IS NULL AND (d.id IS NULL OR d.deleted_at IS NULL)))
      AND (
        (r.last_reviewed_at >= ? AND r.last_reviewed_at < ?)
        OR (
@@ -228,6 +238,8 @@ const QUESTION_BROWSE_SQL = `
     JOIN documents d ON d.id = q.document_id
     LEFT JOIN wrong_answers w ON w.question_id = q.id
    WHERE r.item_type = 'question'
+     AND q.deleted_at IS NULL
+     AND d.deleted_at IS NULL
      AND (
        (r.last_reviewed_at >= ? AND r.last_reviewed_at < ?)
        OR (
@@ -238,8 +250,33 @@ const QUESTION_BROWSE_SQL = `
      )
    ORDER BY r.due_at ASC, r.id ASC`;
 
-type FlashcardDueRow = {
-  reviewId: number;
+/** 仅保留「未删除且来源文档未删除」的复习项，供统计与配额查询复用。 */
+const ACTIVE_REVIEW_ITEM = `
+  (
+    (r.item_type = 'question' AND r.item_id IN (
+      SELECT q.id FROM questions q JOIN documents d ON d.id = q.document_id
+       WHERE q.deleted_at IS NULL AND d.deleted_at IS NULL
+    ))
+    OR
+    (r.item_type = 'flashcard' AND r.item_id IN (
+      SELECT f.id FROM flashcards f
+        LEFT JOIN knowledge_points k ON f.source_kind = 'knowledge_point' AND k.id = f.source_id
+        LEFT JOIN documents kd ON kd.id = k.document_id
+        LEFT JOIN wrong_answers w ON f.source_kind = 'wrong_answer' AND w.id = f.source_id
+        LEFT JOIN questions q ON q.id = w.question_id
+        LEFT JOIN documents qd ON qd.id = q.document_id
+       WHERE f.deleted_at IS NULL AND (
+         f.source_kind = 'memory'
+         OR (f.source_kind = 'knowledge_point' AND k.id IS NOT NULL AND k.deleted_at IS NULL
+             AND (kd.id IS NULL OR kd.deleted_at IS NULL))
+         OR (f.source_kind = 'wrong_answer' AND w.id IS NOT NULL AND q.id IS NOT NULL
+             AND q.deleted_at IS NULL AND (qd.id IS NULL OR qd.deleted_at IS NULL))
+       )
+    ))
+  )
+`;
+
+type FlashcardDueRow = {  reviewId: number;
   itemId: number;
   dueAt: string;
   ease: number;
@@ -413,6 +450,7 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
            ON r.item_type = 'question' AND w.question_id = r.item_id
         WHERE r.last_reviewed_at IS NOT NULL
           AND r.last_reviewed_at >= ? AND r.last_reviewed_at < ?
+          AND ${ACTIVE_REVIEW_ITEM}
         GROUP BY r.item_type, isWrong`,
     )
     .all(startTodayIso, startTomorrowIso) as CountRow[];
@@ -426,6 +464,7 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
          LEFT JOIN wrong_answers w
            ON r.item_type = 'question' AND w.question_id = r.item_id
         WHERE r.due_at >= ? AND r.due_at < ?
+          AND ${ACTIVE_REVIEW_ITEM}
           AND NOT (
             r.item_type = 'question'
             AND w.id IS NOT NULL
@@ -438,14 +477,19 @@ export function getReviewToday(now: Date = new Date()): ReviewToday {
   const reviewedKeyRows = db
     .prepare(
       `SELECT item_type AS itemType, item_id AS itemId
-         FROM review_state
+         FROM review_state r
         WHERE last_reviewed_at IS NOT NULL
-          AND last_reviewed_at >= ? AND last_reviewed_at < ?`,
+          AND last_reviewed_at >= ? AND last_reviewed_at < ?
+          AND ${ACTIVE_REVIEW_ITEM}`,
     )
     .all(startTodayIso, startTomorrowIso) as Array<{ itemType: string; itemId: number }>;
 
   const pendingNew = db
-    .prepare('SELECT COUNT(1) AS c FROM review_state WHERE reps = 0 AND due_at >= ? AND due_at < ?')
+    .prepare(
+      `SELECT COUNT(1) AS c FROM review_state r
+        WHERE r.reps = 0 AND r.due_at >= ? AND r.due_at < ?
+          AND ${ACTIVE_REVIEW_ITEM}`,
+    )
     .get(startTomorrowIso, startDayAfterIso) as { c: number };
 
   // 今日评分流水按「评分前是否新卡」拆分为到期卡/新卡配额消耗。
@@ -599,6 +643,36 @@ export function gradeReview(input: {
 
   if (!state) {
     throw new ReviewError('该复习项不存在或已被移除。', 404);
+  }
+
+  const db0 = db;
+  const active =
+    input.itemType === 'question'
+      ? db0
+          .prepare(
+            `SELECT 1 AS ok FROM questions q JOIN documents d ON d.id = q.document_id
+              WHERE q.id = ? AND q.deleted_at IS NULL AND d.deleted_at IS NULL`,
+          )
+          .get(input.itemId)
+      : db0
+          .prepare(
+            `SELECT 1 AS ok FROM flashcards f
+               LEFT JOIN knowledge_points k ON f.source_kind = 'knowledge_point' AND k.id = f.source_id
+               LEFT JOIN documents kd ON kd.id = k.document_id
+               LEFT JOIN wrong_answers w ON f.source_kind = 'wrong_answer' AND w.id = f.source_id
+               LEFT JOIN questions q ON q.id = w.question_id
+               LEFT JOIN documents qd ON qd.id = q.document_id
+              WHERE f.id = ? AND f.deleted_at IS NULL AND (
+                f.source_kind = 'memory'
+                OR (f.source_kind = 'knowledge_point' AND k.id IS NOT NULL AND k.deleted_at IS NULL
+                    AND (kd.id IS NULL OR kd.deleted_at IS NULL))
+                OR (f.source_kind = 'wrong_answer' AND w.id IS NOT NULL AND q.id IS NOT NULL
+                    AND q.deleted_at IS NULL AND (qd.id IS NULL OR qd.deleted_at IS NULL))
+              )`,
+          )
+          .get(input.itemId);
+  if (!active) {
+    throw new ReviewError('该复习项已删除或来源已删除，暂不参与复习。', 404);
   }
 
   if (idempotencyKey && state.last_grade_key === idempotencyKey) {

@@ -1,4 +1,5 @@
 import { getDb } from '../db';
+import { softDeleteItem } from '../trash/repository';
 import type { PassageForExtraction, ValidKnowledgePoint } from './types';
 
 export type KnowledgePointRow = {
@@ -16,7 +17,7 @@ export function getExtractionSource(
 ): { filename: string; passages: PassageForExtraction[] } | null {
   const db = getDb();
   const document = db
-    .prepare('SELECT filename FROM documents WHERE id = ?')
+    .prepare('SELECT filename FROM documents WHERE id = ? AND deleted_at IS NULL')
     .get(documentId) as { filename: string } | undefined;
 
   if (!document) return null;
@@ -38,7 +39,7 @@ export function listKnowledgePoints(documentId: number): KnowledgePointRow[] {
     .prepare(
       `SELECT id, ordinal, title, content, location, status, created_at AS createdAt
          FROM knowledge_points
-        WHERE document_id = ?
+        WHERE document_id = ? AND deleted_at IS NULL
         ORDER BY ordinal ASC`,
     )
     .all(documentId) as KnowledgePointRow[];
@@ -55,7 +56,7 @@ export function insertKnowledgePoints(
   const db = getDb();
 
   const exists = db.prepare(
-    'SELECT 1 FROM knowledge_points WHERE document_id = ? AND location = ? AND content = ? LIMIT 1',
+    'SELECT 1 FROM knowledge_points WHERE document_id = ? AND location = ? AND content = ? AND deleted_at IS NULL LIMIT 1',
   );
   const nextOrdinal = db.prepare(
     'SELECT COALESCE(MAX(ordinal), -1) AS maxOrdinal FROM knowledge_points WHERE document_id = ?',
@@ -94,7 +95,7 @@ export function setKnowledgePointStatus(
   status: 'draft' | 'published',
 ): boolean {
   const info = getDb()
-    .prepare('UPDATE knowledge_points SET status = ? WHERE id = ?')
+    .prepare('UPDATE knowledge_points SET status = ? WHERE id = ? AND deleted_at IS NULL')
     .run(status, id);
   return info.changes > 0;
 }
@@ -108,14 +109,14 @@ export function updateKnowledgePoint(
   input: { title: string; content: string },
 ): boolean {
   const info = getDb()
-    .prepare("UPDATE knowledge_points SET title = ?, content = ?, status = 'draft' WHERE id = ?")
+    .prepare("UPDATE knowledge_points SET title = ?, content = ?, status = 'draft' WHERE id = ? AND deleted_at IS NULL")
     .run(input.title, input.content, id);
   return info.changes > 0;
 }
 
+/** 软删除知识点（进回收站）。 */
 export function deleteKnowledgePoint(id: number): boolean {
-  const info = getDb().prepare('DELETE FROM knowledge_points WHERE id = ?').run(id);
-  return info.changes > 0;
+  return softDeleteItem('knowledge_point', id).ok;
 }
 
 export type PublishedKnowledgePoint = {
@@ -131,7 +132,8 @@ export function listPublishedKnowledgePoints(documentId: number): PublishedKnowl
     .prepare(
       `SELECT id, title, content, location
          FROM knowledge_points
-        WHERE document_id = ? AND status = 'published'
+        WHERE document_id = ? AND status = 'published' AND deleted_at IS NULL
+          AND document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL)
         ORDER BY ordinal ASC`,
     )
     .all(documentId) as PublishedKnowledgePoint[];
@@ -142,19 +144,18 @@ export function setKnowledgePointsStatus(ids: number[], status: 'draft' | 'publi
   if (ids.length === 0) return 0;
   const placeholders = ids.map(() => '?').join(', ');
   const info = getDb()
-    .prepare(`UPDATE knowledge_points SET status = ? WHERE id IN (${placeholders})`)
+    .prepare(`UPDATE knowledge_points SET status = ? WHERE id IN (${placeholders}) AND deleted_at IS NULL`)
     .run(status, ...ids);
   return info.changes;
 }
 
-/** 批量删除。 */
+/** 批量软删除。 */
 export function deleteKnowledgePoints(ids: number[]): number {
-  if (ids.length === 0) return 0;
-  const placeholders = ids.map(() => '?').join(', ');
-  const info = getDb()
-    .prepare(`DELETE FROM knowledge_points WHERE id IN (${placeholders})`)
-    .run(...ids);
-  return info.changes;
+  let deleted = 0;
+  for (const id of ids) {
+    if (softDeleteItem('knowledge_point', id).ok) deleted += 1;
+  }
+  return deleted;
 }
 
 export type KnowledgePointListItem = {
@@ -166,6 +167,7 @@ export type KnowledgePointListItem = {
   location: string;
   status: string;
   createdAt: string;
+  documentDeleted: boolean;
 };
 
 /** 各文档已发布知识点数量（题库页生成习题入口使用）。 */
@@ -174,7 +176,8 @@ export function getPublishedKnowledgeCounts(): Record<number, number> {
     .prepare(
       `SELECT document_id AS documentId, COUNT(*) AS count
          FROM knowledge_points
-        WHERE status = 'published'
+        WHERE status = 'published' AND deleted_at IS NULL
+          AND document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL)
         GROUP BY document_id`,
     )
     .all() as Array<{ documentId: number; count: number }>;
@@ -184,7 +187,7 @@ export function getPublishedKnowledgeCounts(): Record<number, number> {
 
 /** 知识库页：全库知识点（带文档名），按文档分组展示。 */
 export function listAllKnowledgePoints(): KnowledgePointListItem[] {
-  return getDb()
+  const rows = getDb()
     .prepare(
       `SELECT k.id,
               k.document_id AS documentId,
@@ -193,10 +196,13 @@ export function listAllKnowledgePoints(): KnowledgePointListItem[] {
               k.content,
               k.location,
               k.status,
-              k.created_at AS createdAt
+              k.created_at AS createdAt,
+              d.deleted_at AS documentDeleted
          FROM knowledge_points k
          JOIN documents d ON d.id = k.document_id
+        WHERE k.deleted_at IS NULL
         ORDER BY k.document_id DESC, k.ordinal ASC`,
     )
-    .all() as KnowledgePointListItem[];
+    .all() as Array<Omit<KnowledgePointListItem, 'documentDeleted'> & { documentDeleted: string | null }>;
+  return rows.map((row) => ({ ...row, documentDeleted: Boolean(row.documentDeleted) }));
 }

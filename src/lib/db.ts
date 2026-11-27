@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS documents (
   file_path   TEXT,
   status      TEXT    NOT NULL DEFAULT 'parsed',
   group_alias TEXT,
+  deleted_at  TEXT,
   created_at  TEXT    NOT NULL
 );
 
@@ -41,6 +42,7 @@ CREATE TABLE IF NOT EXISTS knowledge_points (
   content     TEXT    NOT NULL,
   location    TEXT    NOT NULL,
   status      TEXT    NOT NULL DEFAULT 'draft',
+  deleted_at  TEXT,
   created_at  TEXT    NOT NULL
 );
 
@@ -59,6 +61,7 @@ CREATE TABLE IF NOT EXISTS questions (
   location            TEXT    NOT NULL,
   status              TEXT    NOT NULL DEFAULT 'draft',
   favorited           INTEGER NOT NULL DEFAULT 0,
+  deleted_at          TEXT,
   created_at          TEXT    NOT NULL
 );
 
@@ -76,11 +79,22 @@ CREATE TABLE IF NOT EXISTS flashcards (
   front       TEXT    NOT NULL,
   back        TEXT    NOT NULL,
   note        TEXT,
+  deleted_at  TEXT,
   created_at  TEXT    NOT NULL,
   UNIQUE (source_kind, source_id)
 );
 
 CREATE INDEX IF NOT EXISTS idx_flashcards_type ON flashcards (type);
+
+-- 认知标签：记忆 / 理解 / 应用（常量可扩展）。
+CREATE TABLE IF NOT EXISTS item_tags (
+  item_type TEXT NOT NULL,
+  item_id   INTEGER NOT NULL,
+  tag       TEXT NOT NULL,
+  PRIMARY KEY (item_type, item_id, tag)
+);
+
+CREATE INDEX IF NOT EXISTS idx_item_tags_item ON item_tags (item_type, item_id);
 
 CREATE TABLE IF NOT EXISTS attempts (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -200,6 +214,7 @@ export function getDb(): SqliteDb {
   migrateQuestionsTable(db);
   migrateAttemptsTable(db);
   migrateReviewStateTable(db);
+  migrateSoftDeleteColumns(db);
   backfillReviewStates(db);
 
   globalForDb.__learnbaseDb = db;
@@ -295,6 +310,17 @@ function migrateReviewStateTable(db: SqliteDb): void {
   db.exec("DELETE FROM review_state WHERE item_type = 'wrong_question'");
 }
 
+/** 软删除列：旧库补齐 deleted_at（NULL 表示未删除）。 */
+function migrateSoftDeleteColumns(db: SqliteDb): void {
+  for (const table of ['documents', 'knowledge_points', 'questions', 'flashcards']) {
+    const columns = db.prepare(`PRAGMA table_info(${table})`).all() as Array<{ name: string }>;
+    if (columns.length === 0) continue;
+    if (!columns.some((column) => column.name === 'deleted_at')) {
+      db.exec(`ALTER TABLE ${table} ADD COLUMN deleted_at TEXT`);
+    }
+  }
+}
+
 /**
  * review_state 回填与清理：
  * - 旧库中已存在的闪卡补建复习状态；
@@ -308,7 +334,8 @@ function backfillReviewStates(db: SqliteDb): void {
     `INSERT INTO review_state (item_type, item_id, due_at)
      SELECT 'flashcard', f.id, ?
        FROM flashcards f
-      WHERE NOT EXISTS (
+      WHERE f.deleted_at IS NULL
+        AND NOT EXISTS (
         SELECT 1 FROM review_state r
          WHERE r.item_type = 'flashcard' AND r.item_id = f.id
       )`,
@@ -318,7 +345,9 @@ function backfillReviewStates(db: SqliteDb): void {
     `INSERT INTO review_state (item_type, item_id, due_at)
      SELECT 'question', w.question_id, ?
        FROM wrong_answers w
-      WHERE NOT EXISTS (
+       JOIN questions q ON q.id = w.question_id
+      WHERE q.deleted_at IS NULL
+        AND NOT EXISTS (
         SELECT 1 FROM review_state r
          WHERE r.item_type = 'question' AND r.item_id = w.question_id
       )`,

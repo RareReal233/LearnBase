@@ -76,14 +76,14 @@ function toItem(row: FlashcardRow): FlashcardItem {
 
 export function listFlashcards(): FlashcardItem[] {
   const rows = getDb()
-    .prepare(`${SELECT_FLASHCARDS} ORDER BY f.type ASC, f.id DESC`)
+    .prepare(`${SELECT_FLASHCARDS} WHERE f.deleted_at IS NULL ORDER BY f.type ASC, f.id DESC`)
     .all() as FlashcardRow[];
   return rows.map(toItem);
 }
 
 export function getFlashcard(id: number): FlashcardItem | null {
   const row = getDb()
-    .prepare(`${SELECT_FLASHCARDS} WHERE f.id = ?`)
+    .prepare(`${SELECT_FLASHCARDS} WHERE f.id = ? AND f.deleted_at IS NULL`)
     .get(id) as FlashcardRow | undefined;
   return row ? toItem(row) : null;
 }
@@ -93,7 +93,7 @@ export function findFlashcardBySource(
   sourceId: number,
 ): FlashcardItem | null {
   const row = getDb()
-    .prepare(`${SELECT_FLASHCARDS} WHERE f.source_kind = ? AND f.source_id = ?`)
+    .prepare(`${SELECT_FLASHCARDS} WHERE f.source_kind = ? AND f.source_id = ? AND f.deleted_at IS NULL`)
     .get(sourceKind, sourceId) as FlashcardRow | undefined;
   return row ? toItem(row) : null;
 }
@@ -102,7 +102,7 @@ export function findFlashcardBySource(
 export function listFlashcardSourceIds(sourceKind: FlashcardSourceKind): number[] {
   const rows = getDb()
     .prepare(
-      'SELECT source_id AS sourceId FROM flashcards WHERE source_kind = ? AND source_id IS NOT NULL',
+      'SELECT source_id AS sourceId FROM flashcards WHERE source_kind = ? AND source_id IS NOT NULL AND deleted_at IS NULL',
     )
     .all(sourceKind) as Array<{ sourceId: number }>;
   return rows.map((row) => row.sourceId);
@@ -120,6 +120,27 @@ export function createFlashcard(input: {
 
   return db.transaction(() => {
     const now = new Date().toISOString();
+
+    // 同来源的闪卡可能在回收站：重新生成时恢复并更新，避免唯一约束冲突。
+    if (input.sourceKind !== 'memory' && input.sourceId !== null) {
+      const existing = db
+        .prepare(
+          'SELECT id FROM flashcards WHERE source_kind = ? AND source_id = ?',
+        )
+        .get(input.sourceKind, input.sourceId) as { id: number } | undefined;
+      if (existing) {
+        db.prepare(
+          `UPDATE flashcards SET front = ?, back = ?, note = ?, deleted_at = NULL WHERE id = ?`,
+        ).run(input.front, input.back, input.note, existing.id);
+        db.prepare(
+          `INSERT INTO review_state (item_type, item_id, due_at)
+           VALUES ('flashcard', ?, ?)
+           ON CONFLICT(item_type, item_id) DO NOTHING`,
+        ).run(existing.id, now);
+        return existing.id;
+      }
+    }
+
     const info = db
       .prepare(
         `INSERT INTO flashcards (type, source_kind, source_id, front, back, note, created_at)
@@ -144,17 +165,15 @@ export function updateFlashcard(
   input: { front: string; back: string; note: string | null },
 ): boolean {
   const info = getDb()
-    .prepare('UPDATE flashcards SET front = ?, back = ?, note = ? WHERE id = ?')
+    .prepare('UPDATE flashcards SET front = ?, back = ?, note = ? WHERE id = ? AND deleted_at IS NULL')
     .run(input.front, input.back, input.note, id);
   return info.changes > 0;
 }
 
+/** 软删除闪卡（进回收站，复习调度暂停但保留）。 */
 export function deleteFlashcard(id: number): boolean {
-  const db = getDb();
-
-  return db.transaction(() => {
-    db.prepare("DELETE FROM review_state WHERE item_type = 'flashcard' AND item_id = ?").run(id);
-    const info = db.prepare('DELETE FROM flashcards WHERE id = ?').run(id);
-    return info.changes > 0;
-  })();
+  const info = getDb()
+    .prepare('UPDATE flashcards SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL')
+    .run(new Date().toISOString(), id);
+  return info.changes > 0;
 }

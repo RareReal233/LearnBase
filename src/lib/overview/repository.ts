@@ -58,13 +58,27 @@ export type Overview = {
   trend: OverviewTrendDay[];
 };
 
-function countRows(table: string): number {
-  return (getDb().prepare(`SELECT COUNT(1) AS c FROM ${table}`).get() as { c: number }).c;
+/** 概览统计只计入未删项，并排除来源文档已删除的内容。 */
+function countRows(table: 'documents' | 'raw_passages'): number {
+  const sql =
+    table === 'documents'
+      ? 'SELECT COUNT(1) AS c FROM documents WHERE deleted_at IS NULL'
+      : `SELECT COUNT(1) AS c
+           FROM raw_passages p
+           JOIN documents d ON d.id = p.document_id
+          WHERE d.deleted_at IS NULL`;
+  return (getDb().prepare(sql).get() as { c: number }).c;
 }
 
-function statusCounts(table: string): { draft: number; published: number } {
+function statusCounts(table: 'knowledge_points' | 'questions'): { draft: number; published: number } {
   const rows = getDb()
-    .prepare(`SELECT status, COUNT(1) AS c FROM ${table} GROUP BY status`)
+    .prepare(
+      `SELECT t.status, COUNT(1) AS c
+         FROM ${table} t
+         JOIN documents d ON d.id = t.document_id
+        WHERE t.deleted_at IS NULL AND d.deleted_at IS NULL
+        GROUP BY t.status`,
+    )
     .all() as Array<{ status: string; c: number }>;
 
   return {
@@ -75,7 +89,26 @@ function statusCounts(table: string): { draft: number; published: number } {
 
 function flashcardCounts(): { knowledge: number; wrong: number; memory: number } {
   const rows = getDb()
-    .prepare('SELECT type, COUNT(1) AS c FROM flashcards GROUP BY type')
+    .prepare(
+      `SELECT f.type, COUNT(1) AS c
+         FROM flashcards f
+        WHERE f.deleted_at IS NULL
+          AND (
+            f.source_kind = 'memory'
+            OR (f.source_kind = 'knowledge_point' AND EXISTS (
+              SELECT 1 FROM knowledge_points k
+                JOIN documents d ON d.id = k.document_id
+               WHERE k.id = f.source_id AND k.deleted_at IS NULL AND d.deleted_at IS NULL
+            ))
+            OR (f.source_kind = 'wrong_answer' AND EXISTS (
+              SELECT 1 FROM wrong_answers w
+                JOIN questions q ON q.id = w.question_id
+                JOIN documents d ON d.id = q.document_id
+               WHERE w.id = f.source_id AND q.deleted_at IS NULL AND d.deleted_at IS NULL
+            ))
+          )
+        GROUP BY f.type`,
+    )
     .all() as Array<{ type: string; c: number }>;
 
   return {
@@ -100,6 +133,31 @@ function emptyLogBucket(): ReviewLogBucket {
   return { forget: 0, fuzzy: 0, remember: 0, easy: 0, total: 0, remembered: 0 };
 }
 
+const ACTIVE_REVIEW_ITEM = `
+  (
+    (r.item_type = 'question' AND r.item_id IN (
+      SELECT q.id FROM questions q JOIN documents d ON d.id = q.document_id
+       WHERE q.deleted_at IS NULL AND d.deleted_at IS NULL
+    ))
+    OR
+    (r.item_type = 'flashcard' AND r.item_id IN (
+      SELECT f.id FROM flashcards f
+        LEFT JOIN knowledge_points k ON f.source_kind = 'knowledge_point' AND k.id = f.source_id
+        LEFT JOIN documents kd ON kd.id = k.document_id
+        LEFT JOIN wrong_answers w ON f.source_kind = 'wrong_answer' AND w.id = f.source_id
+        LEFT JOIN questions q ON q.id = w.question_id
+        LEFT JOIN documents qd ON qd.id = q.document_id
+       WHERE f.deleted_at IS NULL AND (
+         f.source_kind = 'memory'
+         OR (f.source_kind = 'knowledge_point' AND k.id IS NOT NULL AND k.deleted_at IS NULL
+             AND (kd.id IS NULL OR kd.deleted_at IS NULL))
+         OR (f.source_kind = 'wrong_answer' AND w.id IS NOT NULL AND q.id IS NOT NULL
+             AND q.deleted_at IS NULL AND (qd.id IS NULL OR qd.deleted_at IS NULL))
+       )
+    ))
+  )
+`;
+
 /** 学习概览：内容资产、今日复习与未来 7 天到期预测（不依赖图表库）。 */
 export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overview {
   const db = getDb();
@@ -112,7 +170,13 @@ export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overvi
   const flashcardByType = flashcardCounts();
 
   const attemptRow = db
-    .prepare('SELECT COUNT(1) AS total, COALESCE(SUM(is_correct), 0) AS correct FROM attempts')
+    .prepare(
+      `SELECT COUNT(1) AS total, COALESCE(SUM(a.is_correct), 0) AS correct
+         FROM attempts a
+         JOIN questions q ON q.id = a.question_id
+         JOIN documents d ON d.id = q.document_id
+        WHERE q.deleted_at IS NULL AND d.deleted_at IS NULL`,
+    )
     .get() as { total: number; correct: number };
 
   const forecastRows = db
@@ -122,6 +186,7 @@ export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overvi
          LEFT JOIN wrong_answers w
            ON r.item_type = 'question' AND w.question_id = r.item_id
         WHERE r.due_at >= ? AND r.due_at < ?
+          AND ${ACTIVE_REVIEW_ITEM}
           AND NOT (
             r.item_type = 'question'
             AND w.id IS NOT NULL
@@ -163,11 +228,19 @@ export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overvi
   });
 
   const attemptActivity = db
-    .prepare('SELECT created_at AS createdAt FROM attempts')
+    .prepare(
+      `SELECT a.created_at AS createdAt
+         FROM attempts a
+         JOIN questions q ON q.id = a.question_id
+         JOIN documents d ON d.id = q.document_id
+        WHERE q.deleted_at IS NULL AND d.deleted_at IS NULL`,
+    )
     .all() as Array<{ createdAt: string }>;
   const reviewActivity = db
     .prepare(
-      'SELECT last_reviewed_at AS lastReviewedAt FROM review_state WHERE last_reviewed_at IS NOT NULL',
+      `SELECT r.last_reviewed_at AS lastReviewedAt
+         FROM review_state r
+        WHERE r.last_reviewed_at IS NOT NULL AND ${ACTIVE_REVIEW_ITEM}`,
     )
     .all() as Array<{ lastReviewedAt: string }>;
 
@@ -215,9 +288,11 @@ export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overvi
   const startLogWindow = addLocalDays(startToday, -(days - 1));
   const logRows = db
     .prepare(
-      `SELECT grade, reviewed_at AS reviewedAt
-         FROM review_logs
-        WHERE reviewed_at >= ? AND reviewed_at < ?`,
+      `SELECT l.grade, l.reviewed_at AS reviewedAt
+         FROM review_logs l
+         JOIN review_state r ON r.item_type = l.item_type AND r.item_id = l.item_id
+        WHERE l.reviewed_at >= ? AND l.reviewed_at < ?
+          AND ${ACTIVE_REVIEW_ITEM}`,
     )
     .all(startLogWindow.toISOString(), addLocalDays(startToday, 1).toISOString()) as Array<{
     grade: number;
@@ -270,6 +345,7 @@ export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overvi
          FROM review_logs l
          JOIN questions q ON l.item_type = 'question' AND q.id = l.item_id
          JOIN documents d ON d.id = q.document_id
+        WHERE q.deleted_at IS NULL AND d.deleted_at IS NULL
         ORDER BY d.filename`,
     )
     .all() as Array<{ id: number; filename: string }>;
@@ -290,7 +366,16 @@ export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overvi
         ...flashcardByType,
         total: flashcardByType.knowledge + flashcardByType.wrong + flashcardByType.memory,
       },
-      wrongAnswers: countRows('wrong_answers'),
+      wrongAnswers: (
+        db
+          .prepare(
+            `SELECT COUNT(1) AS c FROM wrong_answers w
+               JOIN questions q ON q.id = w.question_id
+               JOIN documents d ON d.id = q.document_id
+              WHERE q.deleted_at IS NULL AND d.deleted_at IS NULL`,
+          )
+          .get() as { c: number }
+      ).c,
       attempts: attemptRow.total,
       correctAttempts: attemptRow.correct,
       accuracy:

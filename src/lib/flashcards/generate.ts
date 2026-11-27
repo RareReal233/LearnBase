@@ -39,7 +39,7 @@ export async function generateKnowledgeFlashcard(
       `SELECT k.id, k.title, k.content, k.location, d.filename
          FROM knowledge_points k
          JOIN documents d ON d.id = k.document_id
-        WHERE k.id = ?`,
+        WHERE k.id = ? AND k.deleted_at IS NULL AND d.deleted_at IS NULL`,
     )
     .get(knowledgePointId) as
     | { id: number; title: string; content: string; location: string; filename: string }
@@ -81,7 +81,8 @@ export function generateWrongFlashcard(
               q.explanation
          FROM wrong_answers w
          JOIN questions q ON q.id = w.question_id
-        WHERE w.id = ?`,
+        WHERE w.id = ? AND q.deleted_at IS NULL
+          AND q.document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL)`,
     )
     .get(wrongAnswerId) as
     | {

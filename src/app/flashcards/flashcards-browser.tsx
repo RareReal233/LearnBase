@@ -3,8 +3,10 @@
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { LatexText } from '@/components/latex-text';
+import { TagEditor, TagFilterBar, matchesTags, useItemTags } from '@/components/tag-controls';
 import type { FlashcardItem, FlashcardType } from '@/lib/flashcards/repository';
 import type { FlashcardDraft } from '@/lib/flashcards/types';
+import type { ItemTag } from '@/lib/tags/constants';
 
 type Props = {
   cards: FlashcardItem[];
@@ -38,6 +40,11 @@ export function FlashcardsBrowser({ cards }: Props) {
   const [editNote, setEditNote] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [selectedTags, setSelectedTags] = useState<ItemTag[]>([]);
+  const { tagsByItem, setItemTags } = useItemTags(
+    'flashcard',
+    cards.map((card) => card.id),
+  );
 
   const [manualFront, setManualFront] = useState('');
   const [manualBack, setManualBack] = useState('');
@@ -50,7 +57,13 @@ export function FlashcardsBrowser({ cards }: Props) {
   const [aiBusy, setAiBusy] = useState(false);
   const [draftBusy, setDraftBusy] = useState(false);
 
-  const tabCards = useMemo(() => cards.filter((card) => card.type === tab), [cards, tab]);
+  const tabCards = useMemo(
+    () =>
+      cards.filter(
+        (card) => card.type === tab && matchesTags(tagsByItem, card.id, selectedTags),
+      ),
+    [cards, tab, tagsByItem, selectedTags],
+  );
 
   const groups = useMemo<Group[]>(() => {
     if (tab === 'memory') {
@@ -258,6 +271,17 @@ export function FlashcardsBrowser({ cards }: Props) {
             </button>
           );
         })}
+      </div>
+      <div className="mt-3">
+        <TagFilterBar
+          selected={selectedTags}
+          onToggle={(tag) =>
+            setSelectedTags((current) =>
+              current.includes(tag) ? current.filter((value) => value !== tag) : [...current, tag],
+            )
+          }
+          onClear={() => setSelectedTags([])}
+        />
       </div>
 
       {tab === 'memory' ? (
@@ -526,6 +550,14 @@ export function FlashcardsBrowser({ cards }: Props) {
                             来源：{card.sourceTitle ?? '记忆闪卡'}
                             {card.filename ? ` · ${card.filename}` : ''}
                           </p>
+                          <div className="mt-2">
+                            <TagEditor
+                              itemType="flashcard"
+                              itemId={card.id}
+                              tags={tagsByItem[card.id] ?? []}
+                              onChange={(tags) => setItemTags(card.id, tags)}
+                            />
+                          </div>
                           <div className="mt-3 flex flex-wrap gap-2">
                             <button
                               type="button"

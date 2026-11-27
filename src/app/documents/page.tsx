@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { DeleteDocumentButton } from '@/components/delete-document-button';
 import { UploadForm } from '@/components/upload-form';
 import { listDocuments } from '@/lib/documents';
 import { formatBytes, formatDateTime } from '@/lib/format';
@@ -121,12 +122,15 @@ export default function DocumentsPage() {
                       </td>
                       <td className="px-4 py-3 app-muted">{formatDateTime(doc.createdAt)}</td>
                       <td className="px-4 py-3 text-right">
-                        <Link
-                          href={`/documents/${doc.id}`}
-                          className="rounded-control text-body font-medium text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                        >
-                          查看详情
-                        </Link>
+                        <div className="flex items-center justify-end gap-3">
+                          <Link
+                            href={`/documents/${doc.id}`}
+                            className="rounded-control text-body font-medium text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                          >
+                            查看详情
+                          </Link>
+                          <DeleteDocumentButton documentId={doc.id} filename={doc.filename} />
+                        </div>
                       </td>
                     </tr>
                   );

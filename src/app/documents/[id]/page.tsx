@@ -9,6 +9,7 @@ import { getPdfPageCount } from '@/lib/mineru/ingest';
 import { getPublicMineruSettings } from '@/lib/mineru/settings';
 import { buildDocumentPreview } from '@/lib/preview';
 import { DocumentSwitcher } from '@/components/document-switcher';
+import { DeleteDocumentButton } from '@/components/delete-document-button';
 import { MineruPanel } from './mineru-panel';
 import { PagedReader } from './paged-reader';
 import { PassageReader } from './passage-reader';
@@ -82,6 +83,11 @@ export default async function DocumentDetailPage({
               仅原文
             </span>
           ) : null}
+          <DeleteDocumentButton
+            documentId={document.id}
+            filename={document.filename}
+            redirectTo="/documents"
+          />
         </div>
         <p className="mt-1 text-body app-muted">
           {formatBytes(document.size)} · {formatDateTime(document.createdAt)} · {document.mime}

@@ -205,6 +205,14 @@ npm run ai:smoke
 - 去重由 `flashcards` 表的 `UNIQUE(source_kind, source_id)` 保证；记忆闪卡 `source_id` 为 `NULL`，允许重复创建。
 - 写接口均经同源校验；AI 错误信息统一 redact。复习调度与到期队列见下一节。
 
+## 删除与回收站 / 认知标签
+
+- 删除一律软删：`documents / knowledge_points / questions / flashcards` 增加 `deleted_at`（NULL 为未删），旧库启动时自动补列；所有列表、详情、搜索、统计、导出与备份查询排除已删项（含来源文档已删除的内容）。
+- 文档删除入口在资料库列表行与文档详情页；确认框先读取关联计数（知识点 / 习题 / 闪卡），可选「仅删除文档」（关联内容保留，知识库/题库/闪卡标注「文档已删除」，复习调度暂停）或「一并删除关联内容」（同一时间戳级联软删，恢复文档时成批恢复）。
+- `/trash` 回收站（侧栏设置旁）按文档 / 知识点 / 题目 / 闪卡分组，显示名称与删除时间；支持单张恢复、按类型整批恢复与清空回收站。清空需二次确认，确认后物理删除记录、依赖数据（作答/错题/复习状态/评分日志/标签）以及 `data/files/<id>` 原文件与 slides 资产；恢复后复习调度自动重新生效。
+- 认知标签：`item_tags(item_type, item_id, tag)` 绑定知识点 / 题目 / 闪卡，标签为「记忆 / 理解 / 应用」。卡面显示标签 chips，点击打开多选弹层即时保存；知识库、题库、错题本、闪卡页顶部提供标签筛选，多选为 AND（同时含所有选中标签），可与文档 / 题型 / 收藏筛选叠加。
+- 接口：`GET /api/trash`、`POST /api/trash/restore`、`POST /api/trash/purge`（清空需 `confirm: "purge"`）、`GET/PUT /api/tags`、`GET/DELETE /api/documents/[id]`，均经同源校验。
+
 ## 导出与备份
 
 - **Obsidian**：`/flashcards` 顶部「导出 Obsidian」生成 `#flashcards` 标签 + `> [!tip] 闪卡 N` callout 的 Markdown，正面、`==答案：…==`、解析三段式，可直接放入 Obsidian Vault（兼容 obsidian-spaced-repetition 插件）。
@@ -281,14 +289,15 @@ data/learnbase.db             # 运行时生成，已 gitignore
 ## 数据库表
 
 ```sql
-documents(id, filename, mime, size, file_path, status, group_alias, created_at)
+documents(id, filename, mime, size, file_path, status, group_alias, deleted_at, created_at)
 raw_passages(id, document_id, ordinal, content, location)
 settings(key, value)          -- AI 配置：provider/base_url/model/api_key/updated_at
-knowledge_points(id, document_id, ordinal, title, content, location, status, created_at)
-questions(id, document_id, knowledge_point_id, type, stem, options, answer, explanation, location, status, favorited, created_at)
+knowledge_points(id, document_id, ordinal, title, content, location, status, deleted_at, created_at)
+questions(id, document_id, knowledge_point_id, type, stem, options, answer, explanation, location, status, favorited, deleted_at, created_at)
 attempts(id, question_id, document_id, answer, is_correct, graded_by, idempotency_key, created_at)
 wrong_answers(id, question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at)
-flashcards(id, type, source_kind, source_id, front, back, note, created_at)
+flashcards(id, type, source_kind, source_id, front, back, note, deleted_at, created_at)
+item_tags(item_type, item_id, tag) -- 认知标签：记忆/理解/应用（多态，无外键）
 review_state(id, item_type, item_id, ease, interval_days, reps, lapses, due_at, last_reviewed_at, last_grade_key)
 review_logs(id, item_type, item_id, grade, was_new, ease_before, interval_before, reps_before, lapses_before, ease_after, interval_after, reps_after, lapses_after, due_after, reviewed_at)
 ai_tasks(id, document_id, kind, total_batches, next_batch, status, inserted, skipped, error, created_at, updated_at)

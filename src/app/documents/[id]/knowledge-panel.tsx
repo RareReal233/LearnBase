@@ -4,7 +4,9 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { LatexText } from '@/components/latex-text';
+import { TagEditor } from '@/components/tag-controls';
 import { locationToFocusToken } from '@/lib/source-location';
+import type { ItemTag } from '@/lib/tags/constants';
 
 type KnowledgePointItem = {
   id: number;
@@ -19,11 +21,19 @@ type Props = {
   documentId: number;
   points: KnowledgePointItem[];
   generatedFlashcardIds?: number[];
+  tagsByItem?: Record<number, ItemTag[]>;
+  onTagsChange?: (itemId: number, tags: ItemTag[]) => void;
 };
 
 type ApiResponse = { ok?: boolean; error?: string };
 
-export function KnowledgePanel({ documentId, points, generatedFlashcardIds = [] }: Props) {
+export function KnowledgePanel({
+  documentId,
+  points,
+  generatedFlashcardIds = [],
+  tagsByItem = {},
+  onTagsChange,
+}: Props) {
   const router = useRouter();
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -306,6 +316,12 @@ export function KnowledgePanel({ documentId, points, generatedFlashcardIds = [] 
                         >
                           {point.status === 'published' ? '已发布' : '草稿'}
                         </span>
+                        <TagEditor
+                          itemType="knowledge_point"
+                          itemId={point.id}
+                          tags={tagsByItem[point.id] ?? []}
+                          onChange={(tags) => onTagsChange?.(point.id, tags)}
+                        />
                       </div>
                     </div>
                     <p className="mt-2 text-body leading-6 text-slate-700">

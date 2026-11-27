@@ -1,6 +1,7 @@
 import { NextResponse } from 'next/server';
 import { getDocumentFileInfo, setDocumentGroupAlias } from '@/lib/documents';
 import { assertSameOrigin } from '@/lib/http/guard';
+import { getDocumentDeleteCounts, getTrash, softDeleteDocument } from '@/lib/trash/repository';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -52,4 +53,62 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   setDocumentGroupAlias(documentId, groupAlias);
 
   return NextResponse.json({ ok: true, groupAlias }, { headers: NO_STORE });
+}
+
+/** 删除确认框所需的三类关联计数。 */
+export async function GET(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const guard = assertSameOrigin(request);
+  if (!guard.ok) {
+    return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status, headers: NO_STORE });
+  }
+
+  const { id } = await context.params;
+  const documentId = Number.parseInt(id, 10);
+  if (!Number.isInteger(documentId) || documentId <= 0) {
+    return NextResponse.json({ ok: false, error: '无效的文档 ID。' }, { status: 400, headers: NO_STORE });
+  }
+  const info = getDocumentFileInfo(documentId);
+  if (!info) {
+    return NextResponse.json({ ok: false, error: '文档不存在。' }, { status: 404, headers: NO_STORE });
+  }
+
+  return NextResponse.json(
+    { ok: true, filename: info.filename, counts: getDocumentDeleteCounts(documentId) },
+    { headers: NO_STORE },
+  );
+}
+
+/** 软删除文档：mode=document 仅删文档，mode=cascade 连带知识点/习题/闪卡。 */
+export async function DELETE(
+  request: Request,
+  context: { params: Promise<{ id: string }> },
+) {
+  const guard = assertSameOrigin(request);
+  if (!guard.ok) {
+    return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status, headers: NO_STORE });
+  }
+
+  const { id } = await context.params;
+  const documentId = Number.parseInt(id, 10);
+  if (!Number.isInteger(documentId) || documentId <= 0) {
+    return NextResponse.json({ ok: false, error: '无效的文档 ID。' }, { status: 400, headers: NO_STORE });
+  }
+
+  const body = (await request.json().catch(() => null)) as { mode?: unknown } | null;
+  if (body?.mode !== 'document' && body?.mode !== 'cascade') {
+    return NextResponse.json(
+      { ok: false, error: 'mode 必须是 document 或 cascade。' },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+
+  const result = softDeleteDocument(documentId, body.mode === 'cascade');
+  if (!result.ok) {
+    return NextResponse.json({ ok: false, error: result.error }, { status: 404, headers: NO_STORE });
+  }
+
+  return NextResponse.json({ ok: true, trash: getTrash() }, { headers: NO_STORE });
 }

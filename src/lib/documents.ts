@@ -52,6 +52,28 @@ export function listDocuments(): DocumentSummary[] {
               COUNT(p.id) AS passage_count
          FROM documents d
          LEFT JOIN raw_passages p ON p.document_id = d.id
+        WHERE d.deleted_at IS NULL
+        GROUP BY d.id
+        ORDER BY d.id DESC`,
+    )
+    .all() as DocumentRow[];
+
+  return rows.map(toSummary);
+}
+
+/** 知识库分组：包含已删除但仍保留知识点的文档（用于标注「文档已删除」）。 */
+export function listDocumentsForKnowledge(): DocumentSummary[] {
+  const rows = getDb()
+    .prepare(
+      `SELECT d.id, d.filename, d.mime, d.size, d.file_path, d.status, d.group_alias, d.created_at,
+              COUNT(p.id) AS passage_count
+         FROM documents d
+         LEFT JOIN raw_passages p ON p.document_id = d.id
+        WHERE d.deleted_at IS NULL
+           OR EXISTS (
+             SELECT 1 FROM knowledge_points k
+              WHERE k.document_id = d.id AND k.deleted_at IS NULL
+           )
         GROUP BY d.id
         ORDER BY d.id DESC`,
     )
@@ -68,7 +90,7 @@ export function getDocumentDetail(id: number): DocumentDetail | null {
               COUNT(p.id) AS passage_count
          FROM documents d
          LEFT JOIN raw_passages p ON p.document_id = d.id
-        WHERE d.id = ?
+        WHERE d.id = ? AND d.deleted_at IS NULL
         GROUP BY d.id`,
     )
     .get(id) as DocumentRow | undefined;
@@ -131,7 +153,7 @@ export function updateDocumentFilePath(documentId: number, filePath: string): vo
 /** 仅修改知识库/题库的分组显示名，不改原文件名；null 表示恢复为文件名。 */
 export function setDocumentGroupAlias(documentId: number, groupAlias: string | null): boolean {
   const info = getDb()
-    .prepare('UPDATE documents SET group_alias = ? WHERE id = ?')
+    .prepare('UPDATE documents SET group_alias = ? WHERE id = ? AND deleted_at IS NULL')
     .run(groupAlias, documentId);
   return info.changes > 0;
 }
@@ -145,7 +167,7 @@ export function getDocumentFileInfo(
   documentId: number,
 ): { id: number; filename: string; filePath: string | null; status: DocumentParseStatus; size: number } | null {
   const row = getDb()
-    .prepare('SELECT id, filename, file_path, status, size FROM documents WHERE id = ?')
+    .prepare('SELECT id, filename, file_path, status, size FROM documents WHERE id = ? AND deleted_at IS NULL')
     .get(documentId) as
     | { id: number; filename: string; file_path: string | null; status: string; size: number }
     | undefined;

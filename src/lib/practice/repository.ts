@@ -72,6 +72,7 @@ const SELECT_PRACTICE = `
          k.title AS kpTitle
     FROM questions q
     LEFT JOIN knowledge_points k ON k.id = q.knowledge_point_id`;
+const ACTIVE_QUESTION = "q.deleted_at IS NULL AND q.document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL)";
 
 function toPractice(row: QuestionRow): PracticeQuestionDetail {
   return {
@@ -91,14 +92,14 @@ function toPractice(row: QuestionRow): PracticeQuestionDetail {
 /** 刷题只取已发布习题。 */
 export function listPracticeQuestions(documentId: number): PracticeQuestion[] {
   const rows = getDb()
-    .prepare(`${SELECT_PRACTICE} WHERE q.document_id = ? AND q.status = 'published' ORDER BY q.id ASC`)
+    .prepare(`${SELECT_PRACTICE} WHERE q.document_id = ? AND q.status = 'published' AND ${ACTIVE_QUESTION} ORDER BY q.id ASC`)
     .all(documentId) as QuestionRow[];
   return rows.map(toPractice);
 }
 
 export function getPracticeQuestion(questionId: number): PracticeQuestionDetail | null {
   const row = getDb()
-    .prepare(`${SELECT_PRACTICE} WHERE q.id = ?`)
+    .prepare(`${SELECT_PRACTICE} WHERE q.id = ? AND ${ACTIVE_QUESTION}`)
     .get(questionId) as QuestionRow | undefined;
   return row ? toPractice(row) : null;
 }
@@ -230,7 +231,8 @@ const SELECT_WRONG = `
          d.group_alias AS groupAlias
     FROM wrong_answers w
     JOIN questions q ON q.id = w.question_id
-    JOIN documents d ON d.id = w.document_id`;
+    JOIN documents d ON d.id = w.document_id
+   WHERE q.deleted_at IS NULL`;
 
 export function listWrongAnswers(): WrongAnswerRow[] {
   const rows = getDb()
@@ -295,7 +297,7 @@ export function listWrongPracticeQuestions(): WrongPracticeQuestion[] {
          JOIN questions q ON q.id = w.question_id
          JOIN documents d ON d.id = w.document_id
          LEFT JOIN knowledge_points k ON k.id = q.knowledge_point_id
-        WHERE q.status = 'published'
+        WHERE q.status = 'published' AND q.deleted_at IS NULL AND d.deleted_at IS NULL
         ORDER BY w.last_wrong_at DESC, w.id DESC`,
     )
     .all() as Array<QuestionRow & { filename: string }>;

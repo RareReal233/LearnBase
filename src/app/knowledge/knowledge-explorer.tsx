@@ -3,7 +3,9 @@
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { KnowledgePanel } from '@/app/documents/[id]/knowledge-panel';
+import { TagFilterBar, matchesTags, useItemTags } from '@/components/tag-controls';
 import { BATCH_SIZE } from '@/lib/extract/types';
+import type { ItemTag } from '@/lib/tags/constants';
 
 type KnowledgePointItem = {
   id: number;
@@ -14,6 +16,7 @@ type KnowledgePointItem = {
   location: string;
   status: string;
   createdAt: string;
+  documentDeleted: boolean;
 };
 
 type DocumentItem = {
@@ -50,6 +53,7 @@ export function KnowledgeExplorer({
   const router = useRouter();
   const [query, setQuery] = useState('');
   const [documentFilter, setDocumentFilter] = useState(initialDocument);
+  const [selectedTags, setSelectedTags] = useState<ItemTag[]>([]);
   const [collapsed, setCollapsed] = useState<number[]>([]);
   const [editingId, setEditingId] = useState<number | null>(null);
   const [aliasValue, setAliasValue] = useState('');
@@ -71,6 +75,10 @@ export function KnowledgeExplorer({
   const [flashcardError, setFlashcardError] = useState<string | null>(null);
 
   const keyword = query.trim().toLowerCase();
+  const { tagsByItem, setItemTags } = useItemTags(
+    'knowledge_point',
+    points.map((point) => point.id),
+  );
 
   const generatedFlashcardSet = useMemo(() => new Set(flashcardSourceIds), [flashcardSourceIds]);
   const pendingFlashcardPoints = useMemo(
@@ -91,7 +99,7 @@ export function KnowledgeExplorer({
           keyword.length > 0 &&
           (document.filename.toLowerCase().includes(keyword) ||
             displayName(document).toLowerCase().includes(keyword));
-        const items =
+        const items = (
           keyword.length === 0
             ? documentPoints
             : documentPoints.filter(
@@ -99,12 +107,13 @@ export function KnowledgeExplorer({
                   filenameMatches ||
                   point.title.toLowerCase().includes(keyword) ||
                   point.content.toLowerCase().includes(keyword),
-              );
+              )
+        ).filter((point) => matchesTags(tagsByItem, point.id, selectedTags));
 
         return { document, items, filenameMatches };
       })
       .filter((group) => keyword.length === 0 || group.filenameMatches || group.items.length > 0);
-  }, [documents, points, documentFilter, keyword]);
+  }, [documents, points, documentFilter, keyword, tagsByItem, selectedTags]);
 
   const visibleCount = groups.reduce((sum, group) => sum + group.items.length, 0);
   const selectedDocument = documents.find((document) => String(document.id) === generatorDoc);
@@ -405,6 +414,17 @@ export function KnowledgeExplorer({
             />
           </div>
         </div>
+        <div className="mt-3">
+          <TagFilterBar
+            selected={selectedTags}
+            onToggle={(tag) =>
+              setSelectedTags((current) =>
+                current.includes(tag) ? current.filter((value) => value !== tag) : [...current, tag],
+              )
+            }
+            onClear={() => setSelectedTags([])}
+          />
+        </div>
         <p className="mt-3 text-meta app-subtle">
           共 {points.length} 条知识点，当前显示 {visibleCount} 条
         </p>
@@ -489,6 +509,11 @@ export function KnowledgeExplorer({
                     {group.items.length} 条
                     {group.document.status === 'original_only' ? ' · 仅原文' : ''}
                   </span>
+                  {group.document.id > 0 && group.items.some((item) => item.documentDeleted) ? (
+                    <span className="rounded-full border border-warning-line bg-warning-surface px-3 py-1 text-meta text-warning">
+                      文档已删除
+                    </span>
+                  ) : null}
                 </div>
               </div>
 
@@ -510,6 +535,8 @@ export function KnowledgeExplorer({
                     documentId={group.document.id}
                     points={group.items}
                     generatedFlashcardIds={flashcardSourceIds}
+                    tagsByItem={tagsByItem}
+                    onTagsChange={setItemTags}
                   />
                 </div>
               ) : null}

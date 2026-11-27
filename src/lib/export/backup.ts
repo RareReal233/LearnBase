@@ -11,55 +11,109 @@ export function buildLearningBackup(now: Date = new Date()) {
     .prepare(
       `SELECT id, filename, mime, size, file_path AS filePath, status, group_alias AS groupAlias,
               created_at AS createdAt
-         FROM documents ORDER BY id`,
+         FROM documents WHERE deleted_at IS NULL ORDER BY id`,
     )
     .all();
   const rawPassages = db
     .prepare(
       `SELECT id, document_id AS documentId, ordinal, content, location
-         FROM raw_passages ORDER BY id`,
+         FROM raw_passages
+        WHERE document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL)
+        ORDER BY id`,
     )
     .all();
   const knowledgePoints = db
     .prepare(
       `SELECT id, document_id AS documentId, ordinal, title, content, location, status,
               created_at AS createdAt
-         FROM knowledge_points ORDER BY id`,
+         FROM knowledge_points
+        WHERE deleted_at IS NULL
+          AND document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL)
+        ORDER BY id`,
     )
     .all();
   const questions = db
     .prepare(
       `SELECT id, document_id AS documentId, knowledge_point_id AS knowledgePointId, type, stem,
               options, answer, explanation, location, status, favorited, created_at AS createdAt
-         FROM questions ORDER BY id`,
+         FROM questions
+        WHERE deleted_at IS NULL
+          AND document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL)
+        ORDER BY id`,
     )
     .all();
   const flashcards = db
     .prepare(
       `SELECT id, type, source_kind AS sourceKind, source_id AS sourceId, front, back, note,
               created_at AS createdAt
-         FROM flashcards ORDER BY id`,
+         FROM flashcards f
+        WHERE f.deleted_at IS NULL AND (
+          f.source_kind = 'memory'
+          OR (f.source_kind = 'knowledge_point' AND f.source_id IN (
+            SELECT k.id FROM knowledge_points k JOIN documents d ON d.id = k.document_id
+             WHERE k.deleted_at IS NULL AND d.deleted_at IS NULL
+          ))
+          OR (f.source_kind = 'wrong_answer' AND f.source_id IN (
+            SELECT w.id FROM wrong_answers w
+              JOIN questions q ON q.id = w.question_id
+              JOIN documents d ON d.id = q.document_id
+             WHERE q.deleted_at IS NULL AND d.deleted_at IS NULL
+          ))
+        )
+        ORDER BY f.id`,
     )
     .all();
   const attempts = db
     .prepare(
       `SELECT id, question_id AS questionId, document_id AS documentId, answer, is_correct AS isCorrect,
               graded_by AS gradedBy, created_at AS createdAt
-         FROM attempts ORDER BY id`,
+         FROM attempts a
+        WHERE a.question_id IN (
+          SELECT q.id FROM questions q JOIN documents d ON d.id = q.document_id
+           WHERE q.deleted_at IS NULL AND d.deleted_at IS NULL
+        )
+        ORDER BY a.id`,
     )
     .all();
   const wrongAnswers = db
     .prepare(
       `SELECT id, question_id AS questionId, document_id AS documentId, wrong_count AS wrongCount,
               last_answer AS lastAnswer, first_wrong_at AS firstWrongAt, last_wrong_at AS lastWrongAt
-         FROM wrong_answers ORDER BY id`,
+         FROM wrong_answers w
+        WHERE w.question_id IN (
+          SELECT q.id FROM questions q JOIN documents d ON d.id = q.document_id
+           WHERE q.deleted_at IS NULL AND d.deleted_at IS NULL
+        )
+        ORDER BY w.id`,
     )
     .all();
   const reviewState = db
     .prepare(
       `SELECT id, item_type AS itemType, item_id AS itemId, ease, interval_days AS intervalDays,
               reps, lapses, due_at AS dueAt, last_reviewed_at AS lastReviewedAt
-         FROM review_state ORDER BY id`,
+         FROM review_state r
+        WHERE (
+          (r.item_type = 'question' AND r.item_id IN (
+            SELECT q.id FROM questions q JOIN documents d ON d.id = q.document_id
+             WHERE q.deleted_at IS NULL AND d.deleted_at IS NULL
+          ))
+          OR (r.item_type = 'flashcard' AND r.item_id IN (
+            SELECT f.id FROM flashcards f
+              LEFT JOIN knowledge_points k ON f.source_kind = 'knowledge_point' AND k.id = f.source_id
+              LEFT JOIN documents kd ON kd.id = k.document_id
+              LEFT JOIN wrong_answers w ON f.source_kind = 'wrong_answer' AND w.id = f.source_id
+              LEFT JOIN questions q ON q.id = w.question_id
+              LEFT JOIN documents qd ON qd.id = q.document_id
+             WHERE f.deleted_at IS NULL AND (
+               f.source_kind = 'memory'
+               OR (f.source_kind = 'knowledge_point' AND k.id IS NOT NULL AND k.deleted_at IS NULL
+                   AND (kd.id IS NULL OR kd.deleted_at IS NULL))
+               OR (f.source_kind = 'wrong_answer' AND w.id IS NOT NULL AND q.id IS NOT NULL
+                   AND q.deleted_at IS NULL AND (qd.id IS NULL OR qd.deleted_at IS NULL))
+             )
+          ))
+        )
+        ORDER BY r.id`,
     )
     .all();
   const reviewLogs = db
@@ -70,14 +124,36 @@ export function buildLearningBackup(now: Date = new Date()) {
               ease_after AS easeAfter, interval_after AS intervalAfter,
               reps_after AS repsAfter, lapses_after AS lapsesAfter,
               due_after AS dueAfter, reviewed_at AS reviewedAt
-         FROM review_logs ORDER BY id`,
+         FROM review_logs l
+        WHERE (l.item_type = 'question' AND l.item_id IN (
+          SELECT q.id FROM questions q JOIN documents d ON d.id = q.document_id
+           WHERE q.deleted_at IS NULL AND d.deleted_at IS NULL
+        ))
+        OR (l.item_type = 'flashcard' AND l.item_id IN (
+          SELECT f.id FROM flashcards f
+            LEFT JOIN knowledge_points k ON f.source_kind = 'knowledge_point' AND k.id = f.source_id
+            LEFT JOIN documents kd ON kd.id = k.document_id
+            LEFT JOIN wrong_answers w ON f.source_kind = 'wrong_answer' AND w.id = f.source_id
+            LEFT JOIN questions q ON q.id = w.question_id
+            LEFT JOIN documents qd ON qd.id = q.document_id
+           WHERE f.deleted_at IS NULL AND (
+             f.source_kind = 'memory'
+             OR (f.source_kind = 'knowledge_point' AND k.id IS NOT NULL AND k.deleted_at IS NULL
+                 AND (kd.id IS NULL OR kd.deleted_at IS NULL))
+             OR (f.source_kind = 'wrong_answer' AND w.id IS NOT NULL AND q.id IS NOT NULL
+                 AND q.deleted_at IS NULL AND (qd.id IS NULL OR qd.deleted_at IS NULL))
+           )
+        ))
+        ORDER BY l.id`,
     )
     .all();
   const documentAssets = db
     .prepare(
       `SELECT id, document_id AS documentId, slide, name, file_path AS filePath, bbox,
               created_at AS createdAt
-         FROM document_assets ORDER BY id`,
+         FROM document_assets
+        WHERE document_id IN (SELECT id FROM documents WHERE deleted_at IS NULL)
+        ORDER BY id`,
     )
     .all();
   const settings = db

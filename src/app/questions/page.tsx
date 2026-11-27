@@ -36,7 +36,20 @@ export default async function QuestionsPage({
     id: document.id,
     filename: document.filename,
     groupAlias: document.groupAlias,
+    deleted: false,
   }));
+
+  // 「仅删除文档」模式下习题仍保留，需要能按该文档筛选（生成入口不展示已删文档）。
+  for (const question of questions) {
+    if (question.documentDeleted && !documents.some((item) => item.id === question.documentId)) {
+      documents.push({
+        id: question.documentId,
+        filename: question.filename,
+        groupAlias: null,
+        deleted: true,
+      });
+    }
+  }
   const knowledgeCounts = getPublishedKnowledgeCounts();
 
   const tabClass = (active: boolean) =>

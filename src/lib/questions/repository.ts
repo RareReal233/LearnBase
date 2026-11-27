@@ -1,4 +1,5 @@
 import { getDb } from '../db';
+import { softDeleteItem } from '../trash/repository';
 import type { QuestionAnswer, QuestionDraft, QuestionView } from './types';
 
 type QuestionDbRow = {
@@ -29,6 +30,7 @@ export type QuestionListItem = QuestionView & {
   documentId: number;
   filename: string;
   favorited: boolean;
+  documentDeleted: boolean;
 };
 
 /** 习题页：全库习题（带文档名），按文档分组展示。 */
@@ -48,18 +50,23 @@ export function listAllQuestions(): QuestionListItem[] {
               q.status,
               q.favorited,
               q.created_at AS createdAt,
-              k.title AS kpTitle
+              k.title AS kpTitle,
+              d.deleted_at AS documentDeleted
          FROM questions q
          JOIN documents d ON d.id = q.document_id
          LEFT JOIN knowledge_points k ON k.id = q.knowledge_point_id
+        WHERE q.deleted_at IS NULL
         ORDER BY q.document_id DESC, q.id ASC`,
     )
-    .all() as Array<QuestionDbRow & { documentId: number; filename: string }>;
+    .all() as Array<
+    QuestionDbRow & { documentId: number; filename: string; documentDeleted: string | null }
+  >;
 
   return rows.map((row) => ({
     id: row.id,
     documentId: row.documentId,
     filename: row.filename,
+    documentDeleted: Boolean(row.documentDeleted),
     knowledgePointId: row.knowledgePointId ?? 0,
     type: row.type as QuestionView['type'],
     stem: row.stem,
@@ -90,7 +97,7 @@ export function listQuestions(documentId: number): QuestionView[] {
               k.title AS kpTitle
          FROM questions q
          LEFT JOIN knowledge_points k ON k.id = q.knowledge_point_id
-        WHERE q.document_id = ?
+        WHERE q.document_id = ? AND q.deleted_at IS NULL
         ORDER BY q.id ASC`,
     )
     .all(documentId) as QuestionDbRow[];
@@ -118,7 +125,7 @@ export function insertQuestions(
   const db = getDb();
 
   const exists = db.prepare(
-    'SELECT 1 FROM questions WHERE document_id = ? AND knowledge_point_id = ? AND stem = ? LIMIT 1',
+    'SELECT 1 FROM questions WHERE document_id = ? AND knowledge_point_id = ? AND stem = ? AND deleted_at IS NULL LIMIT 1',
   );
   const insert = db.prepare(
     `INSERT INTO questions
@@ -157,21 +164,23 @@ export function insertQuestions(
 }
 
 export function setQuestionStatus(id: number, status: 'draft' | 'published'): boolean {
-  const info = getDb().prepare('UPDATE questions SET status = ? WHERE id = ?').run(status, id);
+  const info = getDb()
+    .prepare('UPDATE questions SET status = ? WHERE id = ? AND deleted_at IS NULL')
+    .run(status, id);
   return info.changes > 0;
 }
 
 /** 收藏是题目属性，题库与错题本共享同一标记。 */
 export function setQuestionFavorited(id: number, favorited: boolean): boolean {
   const info = getDb()
-    .prepare('UPDATE questions SET favorited = ? WHERE id = ?')
+    .prepare('UPDATE questions SET favorited = ? WHERE id = ? AND deleted_at IS NULL')
     .run(favorited ? 1 : 0, id);
   return info.changes > 0;
 }
 
+/** 软删除题目（进回收站，错题闪卡同步暂停）。 */
 export function deleteQuestion(id: number): boolean {
-  const info = getDb().prepare('DELETE FROM questions WHERE id = ?').run(id);
-  return info.changes > 0;
+  return softDeleteItem('question', id).ok;
 }
 
 /** 批量发布 / 退回。 */
@@ -179,17 +188,16 @@ export function setQuestionsStatus(ids: number[], status: 'draft' | 'published')
   if (ids.length === 0) return 0;
   const placeholders = ids.map(() => '?').join(', ');
   const info = getDb()
-    .prepare(`UPDATE questions SET status = ? WHERE id IN (${placeholders})`)
+    .prepare(`UPDATE questions SET status = ? WHERE id IN (${placeholders}) AND deleted_at IS NULL`)
     .run(status, ...ids);
   return info.changes;
 }
 
-/** 批量删除。 */
+/** 批量软删除。 */
 export function deleteQuestions(ids: number[]): number {
-  if (ids.length === 0) return 0;
-  const placeholders = ids.map(() => '?').join(', ');
-  const info = getDb()
-    .prepare(`DELETE FROM questions WHERE id IN (${placeholders})`)
-    .run(...ids);
-  return info.changes;
+  let deleted = 0;
+  for (const id of ids) {
+    if (softDeleteItem('question', id).ok) deleted += 1;
+  }
+  return deleted;
 }

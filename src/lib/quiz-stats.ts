@@ -31,15 +31,18 @@ export function listQuizStats(): QuizDocumentStats[] {
       `SELECT d.id,
               d.filename,
               d.status,
-              (SELECT COUNT(*) FROM questions q WHERE q.document_id = d.id) AS questionCount,
-              (SELECT COUNT(*) FROM questions q WHERE q.document_id = d.id AND q.status = 'published') AS publishedCount,
+              (SELECT COUNT(*) FROM questions q WHERE q.document_id = d.id AND q.deleted_at IS NULL) AS questionCount,
+              (SELECT COUNT(*) FROM questions q WHERE q.document_id = d.id AND q.status = 'published' AND q.deleted_at IS NULL) AS publishedCount,
               (SELECT COUNT(DISTINCT a.question_id)
                  FROM attempts a
                  JOIN questions q ON q.id = a.question_id
-                WHERE a.document_id = d.id AND q.status = 'published') AS answeredPublished,
-              (SELECT COUNT(*) FROM attempts a WHERE a.document_id = d.id) AS attemptCount,
-              (SELECT COUNT(*) FROM attempts a WHERE a.document_id = d.id AND a.is_correct = 1) AS correctAttempts
+                WHERE a.document_id = d.id AND q.status = 'published' AND q.deleted_at IS NULL) AS answeredPublished,
+              (SELECT COUNT(*) FROM attempts a JOIN questions q ON q.id = a.question_id
+                WHERE a.document_id = d.id AND q.deleted_at IS NULL) AS attemptCount,
+              (SELECT COUNT(*) FROM attempts a JOIN questions q ON q.id = a.question_id
+                WHERE a.document_id = d.id AND a.is_correct = 1 AND q.deleted_at IS NULL) AS correctAttempts
          FROM documents d
+        WHERE d.deleted_at IS NULL
         ORDER BY d.id DESC`,
     )
     .all() as StatsRow[];

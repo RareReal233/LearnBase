@@ -4,8 +4,10 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { LatexText } from '@/components/latex-text';
+import { TagEditor, TagFilterBar, matchesTags, useItemTags } from '@/components/tag-controls';
 import { BATCH_SIZE } from '@/lib/extract/types';
 import type { QuestionListItem } from '@/lib/questions/repository';
+import type { ItemTag } from '@/lib/tags/constants';
 import {
   QUESTION_TYPE_LABELS,
   QUESTION_TYPES,
@@ -17,6 +19,8 @@ type DocumentItem = {
   id: number;
   filename: string;
   groupAlias: string | null;
+  /** 文档已软删（仅删文档模式）：仍可用于筛选，但不参与生成。 */
+  deleted?: boolean;
 };
 
 type Props = {
@@ -61,6 +65,11 @@ export function QuestionsBrowser({
   const [favoriteFilter, setFavoriteFilter] = useState<'all' | 'favorited'>('all');
   const [favorites, setFavorites] = useState<Record<number, boolean>>({});
   const [favoriteBusyId, setFavoriteBusyId] = useState<number | null>(null);
+  const [selectedTags, setSelectedTags] = useState<ItemTag[]>([]);
+  const { tagsByItem, setItemTags } = useItemTags(
+    'question',
+    questions.map((question) => question.id),
+  );
 
   const [generatorOpen, setGeneratorOpen] = useState(false);
   const [generatorDoc, setGeneratorDoc] = useState('');
@@ -91,10 +100,11 @@ export function QuestionsBrowser({
         if (favoriteFilter === 'favorited' && !isFavorited(question)) return false;
         if (documentFilter !== 'all' && question.documentId !== Number(documentFilter)) return false;
         if (typeFilter !== 'all' && question.type !== typeFilter) return false;
+        if (!matchesTags(tagsByItem, question.id, selectedTags)) return false;
         return true;
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [questions, documentFilter, typeFilter, favoriteFilter, favorites],
+    [questions, documentFilter, typeFilter, favoriteFilter, favorites, tagsByItem, selectedTags],
   );
 
   const favoriteCount = questions.filter((question) => isFavorited(question)).length;
@@ -108,7 +118,13 @@ export function QuestionsBrowser({
   const groups = useMemo(() => {
     const map = new Map<
       number,
-      { documentId: number; filename: string; displayName: string; items: QuestionListItem[] }
+      {
+        documentId: number;
+        filename: string;
+        displayName: string;
+        documentDeleted: boolean;
+        items: QuestionListItem[];
+      }
     >();
 
     for (const question of filtered) {
@@ -117,6 +133,7 @@ export function QuestionsBrowser({
         documentId: question.documentId,
         filename: question.filename,
         displayName: document ? displayName(document) : question.filename,
+        documentDeleted: question.documentDeleted,
         items: [],
       };
       group.items.push(question);
@@ -366,11 +383,13 @@ export function QuestionsBrowser({
                   className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
                 >
                   <option value="">请选择文档</option>
-                  {documents.map((document) => (
-                    <option key={document.id} value={String(document.id)}>
-                      {displayName(document)} · 已发布知识点 {knowledgeCounts[document.id] ?? 0} 条
-                    </option>
-                  ))}
+                  {documents
+                    .filter((document) => !document.deleted)
+                    .map((document) => (
+                      <option key={document.id} value={String(document.id)}>
+                        {displayName(document)} · 已发布知识点 {knowledgeCounts[document.id] ?? 0} 条
+                      </option>
+                    ))}
                 </select>
               </div>
               <button
@@ -465,6 +484,19 @@ export function QuestionsBrowser({
                 ))}
               </select>
             </div>
+            <div className="sm:col-span-2">
+              <TagFilterBar
+                selected={selectedTags}
+                onToggle={(tag) =>
+                  setSelectedTags((current) =>
+                    current.includes(tag)
+                      ? current.filter((value) => value !== tag)
+                      : [...current, tag],
+                  )
+                }
+                onClear={() => setSelectedTags([])}
+              />
+            </div>
           </div>
         ) : null}
       </div>
@@ -544,13 +576,20 @@ export function QuestionsBrowser({
                   <span className="rounded-full border border-line bg-surface px-3 py-1 text-meta app-subtle">
                     {group.items.length} 道 · 已发布 {groupPublished} 道
                   </span>
+                  {group.documentDeleted ? (
+                    <span className="rounded-full border border-warning-line bg-warning-surface px-2 py-0.5 text-meta text-warning">
+                      文档已删除
+                    </span>
+                  ) : null}
                 </div>
-                <Link
-                  href={`/documents/${group.documentId}/practice`}
-                  className="inline-flex h-8 items-center rounded-control bg-brand px-3 text-meta font-medium text-brand-contrast hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-                >
-                  进入答题
-                </Link>
+                {group.documentDeleted ? null : (
+                  <Link
+                    href={`/documents/${group.documentId}/practice`}
+                    className="inline-flex h-8 items-center rounded-control bg-brand px-3 text-meta font-medium text-brand-contrast hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                  >
+                    进入答题
+                  </Link>
+                )}
               </div>
 
               {!isCollapsed ? (
@@ -588,6 +627,12 @@ export function QuestionsBrowser({
                           >
                             {question.location}
                           </Link>
+                          <TagEditor
+                            itemType="question"
+                            itemId={question.id}
+                            tags={tagsByItem[question.id] ?? []}
+                            onChange={(tags) => setItemTags(question.id, tags)}
+                          />
                         </div>
 
                         <p className="mt-2 text-body leading-6 text-ink">
