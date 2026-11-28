@@ -203,7 +203,7 @@ export function BackupRestoreForm({ initialSnapshotCount }: Props) {
   }
 
   return (
-    <section className="app-card app-card-pad mt-6" aria-labelledby="restore-heading">
+    <section className="app-card app-card-pad mt-4" aria-labelledby="restore-heading">
       <div>
         <h2 id="restore-heading" className="app-subheading">
           数据恢复
@@ -219,10 +219,10 @@ export function BackupRestoreForm({ initialSnapshotCount }: Props) {
           type="button"
           aria-pressed={mode === 'replace'}
           onClick={() => handleModeChange('replace')}
-          className={`inline-flex h-9 items-center rounded-control border px-4 text-body ${
+          className={`app-btn control-md border ${
             mode === 'replace'
               ? 'border-danger-line bg-danger-surface text-danger'
-              : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+              : 'app-btn-secondary'
           }`}
         >
           覆盖恢复
@@ -231,10 +231,10 @@ export function BackupRestoreForm({ initialSnapshotCount }: Props) {
           type="button"
           aria-pressed={mode === 'merge'}
           onClick={() => handleModeChange('merge')}
-          className={`inline-flex h-9 items-center rounded-control border px-4 text-body ${
+          className={`app-btn control-md border ${
             mode === 'merge'
               ? 'border-brand bg-brand text-brand-contrast'
-              : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+              : 'app-btn-secondary'
           }`}
         >
           合并追加
@@ -251,7 +251,7 @@ export function BackupRestoreForm({ initialSnapshotCount }: Props) {
           type="button"
           onClick={() => void handleCleanupSnapshots()}
           disabled={cleaning || snapshotCount === 0}
-          className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:cursor-not-allowed disabled:opacity-60"
+          className="app-btn app-btn-secondary control-sm"
         >
           {cleaning ? '清理中…' : '清理旧快照'}
         </button>
@@ -267,7 +267,7 @@ export function BackupRestoreForm({ initialSnapshotCount }: Props) {
           accept=".json,application/json"
           onChange={(event) => void handleFile(event)}
           disabled={pending}
-          className="mt-2 block w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-body text-ink file:mr-3 file:rounded-control file:border-0 file:bg-brand file:px-3 file:py-1.5 file:text-body file:font-medium file:text-brand-contrast"
+          className="control-lg mt-2 block w-full rounded-control border border-line-strong bg-surface px-3 text-ink file:mr-3 file:rounded-control file:border-0 file:bg-brand file:px-3 file:py-1.5 file:text-body file:font-medium file:text-brand-contrast"
         />
         {fileName ? <p className="mt-1 text-meta app-subtle">已选择：{fileName}</p> : null}
       </div>
@@ -358,9 +358,9 @@ export function BackupRestoreForm({ initialSnapshotCount }: Props) {
             type="button"
             disabled={!confirmed || pending}
             onClick={() => void handleRestore()}
-            className={`inline-flex h-10 items-center rounded-control border px-5 text-body font-medium disabled:cursor-not-allowed disabled:opacity-60 ${
+            className={`app-btn control-lg border ${
               mode === 'replace'
-                ? 'border-danger-line text-danger hover:bg-danger-surface'
+                ? 'border-danger-line text-danger hover:bg-danger-hover'
                 : 'border-brand text-brand hover:bg-brand/5'
             }`}
           >

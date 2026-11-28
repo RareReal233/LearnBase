@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { AppLink } from '@/components/app-link';
 import { listWrongAnswers } from '@/lib/practice/repository';
 import { listFlashcardSourceIds } from '@/lib/flashcards/repository';
 import { parseTagsParam } from '@/lib/tags/constants';
@@ -30,25 +30,25 @@ export default async function ReviewPage({
           </p>
         </div>
         {items.length > 0 ? (
-          <Link
+          <AppLink
             href="/wrong-answers/practice"
-            className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85"
+            className="app-btn app-btn-primary control-lg"
           >
             错题重练
-          </Link>
+          </AppLink>
         ) : null}
       </header>
 
       {items.length === 0 ? (
-        <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
+        <div className="mt-4 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
           <p className="text-body font-medium text-ink">错题本是空的</p>
           <p className="mt-1 text-body app-subtle">去文档详情页发布习题并开始刷题吧。</p>
-          <Link
+          <AppLink
             href="/documents"
-            className="mt-4 inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+            className="app-btn app-btn-secondary control-md mt-4"
           >
             返回资料库
-          </Link>
+          </AppLink>
         </div>
       ) : (
         <ReviewList

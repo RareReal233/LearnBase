@@ -26,6 +26,7 @@
   --color-accent-surface: #f0f9ff;
   --color-accent-line: #bae6fd;
   --color-success: #047857;
+  --color-success-hover: #065f46;
   --color-success-surface: #ecfdf5;
   --color-success-line: #a7f3d0;
   --color-warning: #b45309;
@@ -219,6 +220,17 @@
   .app-btn-danger:hover:not(:disabled) {
     border-color: var(--color-danger);
     background-color: var(--color-danger-hover);
+    box-shadow: var(--shadow-card);
+  }
+
+  .app-btn-success {
+    border: 1px solid var(--color-success);
+    background-color: var(--color-success);
+    color: #ffffff;
+  }
+
+  .app-btn-success:hover:not(:disabled) {
+    background-color: var(--color-success-hover);
     box-shadow: var(--shadow-card);
   }
 

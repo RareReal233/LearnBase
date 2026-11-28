@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import { Badge } from '@/components/badge';
 
 type Props = {
   initialDueLimit: number;
@@ -57,7 +58,7 @@ export function ReviewSettingsForm({ initialDueLimit, initialNewLimit }: Props) 
   }
 
   return (
-    <section className="app-card app-card-pad mt-6" aria-labelledby="review-limit-heading">
+    <section className="app-card app-card-pad mt-4" aria-labelledby="review-limit-heading">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 id="review-limit-heading" className="app-subheading">
@@ -67,9 +68,7 @@ export function ReviewSettingsForm({ initialDueLimit, initialNewLimit }: Props) 
             分别设置每天最多复习多少张到期卡与新卡；任一配额用尽后，该类别今日暂停出题，另一类别不受影响。
           </p>
         </div>
-        <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
-          当前 到期 {saved.due} · 新卡 {saved.new}
-        </span>
+        <Badge tone="neutral">当前 到期 {saved.due} · 新卡 {saved.new}</Badge>
       </div>
 
       <form onSubmit={handleSubmit} className="mt-4 flex flex-col gap-3 sm:flex-row sm:items-end">
@@ -85,7 +84,7 @@ export function ReviewSettingsForm({ initialDueLimit, initialNewLimit }: Props) 
             step={1}
             value={dueLimit}
             onChange={(event) => setDueLimit(event.target.value)}
-            className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            className="control-lg mt-2 block w-full rounded-control border border-line-strong bg-surface px-3 text-ink"
           />
         </div>
         <div className="w-full sm:w-44">
@@ -100,13 +99,13 @@ export function ReviewSettingsForm({ initialDueLimit, initialNewLimit }: Props) 
             step={1}
             value={newLimit}
             onChange={(event) => setNewLimit(event.target.value)}
-            className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            className="control-lg mt-2 block w-full rounded-control border border-line-strong bg-surface px-3 text-ink"
           />
         </div>
         <button
           type="submit"
           disabled={pending}
-          className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:cursor-not-allowed disabled:opacity-60"
+          className="app-btn app-btn-primary control-lg"
         >
           {pending ? '保存中…' : '保存上限'}
         </button>

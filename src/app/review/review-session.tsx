@@ -353,7 +353,7 @@ export function ReviewSession({ initial }: Props) {
                 <LatexText text={current.stem} />
               </p>
               {current.options ? (
-                <ul className="mt-2 space-y-1 text-body text-slate-700">
+                <ul className="mt-2 space-y-1 text-body app-muted">
                   {current.options.map((option, index) => (
                     <li key={`${current.reviewId}-${index}`}>
                       {String.fromCharCode(65 + index)}. <LatexText text={option} />
@@ -386,7 +386,7 @@ export function ReviewSession({ initial }: Props) {
               {revealed ? (
                 <div className="mt-3 space-y-1 rounded-control border border-line bg-canvas px-3 py-2 text-body">
                   <p className="app-muted">
-                    <span className="font-medium text-slate-800">你上次的答案：</span>
+                    <span className="font-medium text-ink">你上次的答案：</span>
                     <LatexText
                       text={formatAnswer({
                         type: current.questionType,
@@ -395,7 +395,7 @@ export function ReviewSession({ initial }: Props) {
                       })}
                     />
                   </p>
-                  <p className="text-slate-700">
+                  <p className="app-muted">
                     <span className="font-medium text-ink">正确答案：</span>
                     <LatexText
                       text={formatAnswer({
@@ -407,7 +407,7 @@ export function ReviewSession({ initial }: Props) {
                   </p>
                   {current.explanation ? (
                     <p className="app-muted">
-                      <span className="font-medium text-slate-800">解析：</span>
+                      <span className="font-medium text-ink">解析：</span>
                       <LatexText text={current.explanation} />
                     </p>
                   ) : null}

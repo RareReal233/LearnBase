@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
+import { Badge } from '@/components/badge';
 import { LatexText } from '@/components/latex-text';
 import { WRONG_AUTO_REMOVE_STREAK } from '@/lib/practice/constants';
 import {
@@ -266,16 +267,16 @@ export function PracticeRunner({
 
   if (questions.length === 0) {
     return (
-      <div className="rounded-card border border-dashed border-slate-300 bg-surface px-6 py-12 text-center">
-        <p className="text-body font-medium text-slate-700">
+      <div className="rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
+        <p className="text-body font-medium text-ink">
           {sessionKey ? '错题本里还没有可重练的题' : '还没有已发布的习题'}
         </p>
-        <p className="mt-1 text-body text-slate-500">
+        <p className="mt-1 text-body app-subtle">
           {sessionKey ? '先去刷题，答错的题会自动进入错题本。' : '回到文档页生成习题并发布后再来刷题。'}
         </p>
         <Link
           href={resolvedBackHref}
-          className="mt-4 inline-flex h-9 items-center rounded-lg border border-slate-300 px-4 text-body text-slate-700 hover:bg-slate-50"
+          className="app-btn app-btn-secondary control-md mt-4"
         >
           {resolvedBackLabel}
         </Link>
@@ -441,8 +442,8 @@ export function PracticeRunner({
 
     if (stage === 'idle' || stage === 'resumable') {
       return (
-        <section className="rounded-card border border-slate-200 bg-surface p-6 shadow-card" aria-labelledby="wrong-practice-heading">
-          <h2 id="wrong-practice-heading" className="text-lg font-semibold">
+        <section className="app-card app-card-pad" aria-labelledby="wrong-practice-heading">
+          <h2 id="wrong-practice-heading" className="app-subheading">
             {sessionTitle}
           </h2>
           <p className="mt-2 text-body app-muted">
@@ -452,7 +453,7 @@ export function PracticeRunner({
 
           {stage === 'resumable' ? (
             <>
-              <p className="mt-3 rounded-lg border border-sky-200 bg-sky-50 px-3 py-2 text-body text-sky-800">
+              <p className="mt-3 rounded-control border border-accent-line bg-accent-surface px-3 py-2 text-body text-accent">
                 上次练到第 {Math.min(index + 1, orderedQuestions.length)} / {orderedQuestions.length}{' '}
                 题，继续练习不会重复已作答题。
               </p>
@@ -463,14 +464,14 @@ export function PracticeRunner({
                     setStage('active');
                     resetForNext();
                   }}
-                  className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white hover:bg-slate-700"
+                  className="app-btn app-btn-primary control-lg"
                 >
                   继续练习
                 </button>
                 <button
                   type="button"
                   onClick={restartSession}
-                  className="inline-flex h-10 items-center rounded-lg border border-slate-300 px-5 text-body text-slate-700 hover:bg-slate-50"
+                  className="app-btn app-btn-secondary control-lg"
                 >
                   重新开始
                 </button>
@@ -485,10 +486,10 @@ export function PracticeRunner({
                     type="button"
                     aria-pressed={order === 'random'}
                     onClick={() => setOrder('random')}
-                    className={`inline-flex h-8 items-center rounded-control border px-3 text-meta ${
+                    className={`app-btn control-sm border ${
                       order === 'random'
                         ? 'border-brand bg-brand text-brand-contrast'
-                        : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+                        : 'app-btn-secondary'
                     }`}
                   >
                     随机顺序
@@ -497,10 +498,10 @@ export function PracticeRunner({
                     type="button"
                     aria-pressed={order === 'original'}
                     onClick={() => setOrder('original')}
-                    className={`inline-flex h-8 items-center rounded-control border px-3 text-meta ${
+                    className={`app-btn control-sm border ${
                       order === 'original'
                         ? 'border-brand bg-brand text-brand-contrast'
-                        : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+                        : 'app-btn-secondary'
                     }`}
                   >
                     {originalOrderLabel}
@@ -511,7 +512,7 @@ export function PracticeRunner({
                 <button
                   type="button"
                   onClick={() => startSession(order)}
-                  className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white hover:bg-slate-700"
+                  className="app-btn app-btn-primary control-lg"
                 >
                   开始练习
                 </button>
@@ -539,8 +540,8 @@ export function PracticeRunner({
 
   if (finished) {
     return (
-      <div className="rounded-card border border-slate-200 bg-surface p-8 text-center shadow-card">
-        <h2 className="text-lg font-semibold">本轮完成</h2>
+      <div className="app-card app-card-pad text-center">
+        <h2 className="app-subheading">本轮完成</h2>
         <p className="mt-2 text-body app-muted">
           共作答 {answered} 题，答对 {correctCount} 题，正确率{' '}
           {answered === 0 ? 0 : Math.round((correctCount / answered) * 100)}%。
@@ -548,7 +549,7 @@ export function PracticeRunner({
         <div className="mt-5 flex flex-wrap justify-center gap-3">
           <Link
             href={completedPrimaryHref}
-            className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white hover:bg-slate-700"
+            className="app-btn app-btn-primary control-lg"
           >
             {completedPrimaryLabel}
           </Link>
@@ -556,14 +557,14 @@ export function PracticeRunner({
             <button
               type="button"
               onClick={restartSession}
-              className="inline-flex h-10 items-center rounded-lg border border-slate-300 px-5 text-body text-slate-700 hover:bg-slate-50"
+              className="app-btn app-btn-secondary control-lg"
             >
               再练一轮
             </button>
           ) : (
             <Link
               href={resolvedBackHref}
-              className="inline-flex h-10 items-center rounded-lg border border-slate-300 px-5 text-body text-slate-700 hover:bg-slate-50"
+              className="app-btn app-btn-secondary control-lg"
             >
               {resolvedBackLabel}
             </Link>
@@ -574,18 +575,16 @@ export function PracticeRunner({
   }
 
   return (
-    <section className="rounded-card border border-slate-200 bg-surface p-6 shadow-card" aria-labelledby="practice-heading">
+    <section className="app-card app-card-pad" aria-labelledby="practice-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 id="practice-heading" className="text-body font-semibold text-ink">
           第 {index + 1}/{orderedQuestions.length} 题
         </h2>
         <div className="flex items-center gap-2">
-          <span className="rounded-md border border-sky-200 bg-sky-50 px-2 py-0.5 text-meta text-sky-800">
-            {QUESTION_TYPE_LABELS[question.type]}
-          </span>
-          <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-meta app-muted">
+          <Badge tone="accent">{QUESTION_TYPE_LABELS[question.type]}</Badge>
+          <Badge tone="neutral">
             {question.filename ? `${question.filename} · ${question.location}` : question.location}
-          </span>
+          </Badge>
         </div>
       </div>
 
@@ -598,7 +597,7 @@ export function PracticeRunner({
           ? question.options.map((option, optionIndex) => (
               <label
                 key={optionIndex}
-                className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-body text-slate-800 hover:bg-slate-50"
+                className="flex cursor-pointer items-start gap-2 rounded-control border border-line px-3 py-2 text-body text-ink hover:bg-canvas"
               >
                 <input
                   type="radio"
@@ -619,7 +618,7 @@ export function PracticeRunner({
           ? question.options.map((option, optionIndex) => (
               <label
                 key={optionIndex}
-                className="flex cursor-pointer items-start gap-2 rounded-lg border border-slate-200 px-3 py-2 text-body text-slate-800 hover:bg-slate-50"
+                className="flex cursor-pointer items-start gap-2 rounded-control border border-line px-3 py-2 text-body text-ink hover:bg-canvas"
               >
                 <input
                   type="checkbox"
@@ -648,7 +647,7 @@ export function PracticeRunner({
             ].map((item) => (
               <label
                 key={String(item.value)}
-                className="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 px-3 py-2 text-body text-slate-800 hover:bg-slate-50"
+                className="flex cursor-pointer items-center gap-2 rounded-control border border-line px-3 py-2 text-body text-ink hover:bg-canvas"
               >
                 <input
                   type="radio"
@@ -668,7 +667,7 @@ export function PracticeRunner({
             onChange={(event) => setText(event.target.value)}
             disabled={Boolean(result)}
             placeholder="填写答案，多个空用「；」分隔"
-            className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-body focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+            className="block w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-body text-ink"
           />
         ) : null}
 
@@ -679,14 +678,14 @@ export function PracticeRunner({
             rows={4}
             disabled={Boolean(result)}
             placeholder="写下你的答案，提交后对照参考答案自评"
-            className="block w-full rounded-lg border border-slate-300 px-3 py-2 text-body focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+            className="block w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-body text-ink"
           />
         ) : null}
       </div>
 
       <div aria-live="polite" className="mt-3 space-y-2 empty:mt-0">
         {error ? (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-body text-red-800">
+          <p role="alert" className="rounded-control border border-danger-line bg-danger-surface px-3 py-2 text-body text-danger">
             {error}
           </p>
         ) : null}
@@ -701,7 +700,7 @@ export function PracticeRunner({
                   type="button"
                   disabled={submitting}
                   onClick={() => submit({ answer: text.trim(), selfCorrect: true })}
-                  className="inline-flex h-10 items-center rounded-lg bg-emerald-600 px-5 text-body font-medium text-white hover:bg-emerald-500 disabled:opacity-60"
+                  className="app-btn app-btn-success control-lg"
                 >
                   我答对了
                 </button>
@@ -709,7 +708,7 @@ export function PracticeRunner({
                   type="button"
                   disabled={submitting}
                   onClick={() => submit({ answer: text.trim(), selfCorrect: false })}
-                  className="inline-flex h-10 items-center rounded-lg border border-red-300 px-5 text-body text-red-700 hover:bg-red-50 disabled:opacity-60"
+                  className="app-btn app-btn-danger control-lg"
                 >
                   我答错了
                 </button>
@@ -718,7 +717,7 @@ export function PracticeRunner({
               <button
                 type="button"
                 onClick={() => setRevealed(true)}
-                className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white hover:bg-slate-700"
+                className="app-btn app-btn-primary control-lg"
               >
                 查看参考答案
               </button>
@@ -728,7 +727,7 @@ export function PracticeRunner({
               type="button"
               disabled={submitting}
               onClick={handleAutoSubmit}
-              className="inline-flex h-10 items-center rounded-lg bg-slate-900 px-5 text-body font-medium text-white hover:bg-slate-700 disabled:opacity-60"
+              className="app-btn app-btn-primary control-lg"
             >
               {submitting ? '提交中…' : '提交答案'}
             </button>
@@ -737,7 +736,7 @@ export function PracticeRunner({
       ) : null}
 
       {isManual && revealed && !result ? (
-        <div className="mt-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-body text-slate-700">
+        <div className="mt-4 rounded-control border border-line bg-canvas px-4 py-3 text-body app-muted">
           <p>
             <span className="font-medium text-ink">参考答案：</span>
             <LatexText text={formatAnswer(question)} />
@@ -754,8 +753,8 @@ export function PracticeRunner({
         <div
           className={
             result.correct
-              ? 'mt-4 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-body text-emerald-900'
-              : 'mt-4 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-body text-red-900'
+              ? 'mt-4 rounded-control border border-success-line bg-success-surface px-4 py-3 text-body text-success'
+              : 'mt-4 rounded-control border border-danger-line bg-danger-surface px-4 py-3 text-body text-danger'
           }
         >
           <p className="font-medium">
@@ -781,7 +780,7 @@ export function PracticeRunner({
           <button
             type="button"
             onClick={goNext}
-            className="mt-3 inline-flex h-9 items-center rounded-lg bg-slate-900 px-4 text-body font-medium text-white hover:bg-slate-700"
+            className="app-btn app-btn-primary control-md mt-3"
           >
             {index + 1 >= orderedQuestions.length ? '完成本轮' : '下一题'}
           </button>

@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { Badge } from '@/components/badge';
 
 type PublicMineru = {
   enabled: boolean;
@@ -59,7 +60,7 @@ export function MineruSettingsForm({ initial }: Props) {
   }
 
   return (
-    <section className="app-card app-card-pad mt-6" aria-labelledby="mineru-heading">
+    <section className="app-card app-card-pad mt-4" aria-labelledby="mineru-heading">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 id="mineru-heading" className="app-subheading">
@@ -70,9 +71,7 @@ export function MineruSettingsForm({ initial }: Props) {
           </p>
         </div>
         {saved.hasToken ? (
-          <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
-            已保存：{saved.mineru_token}
-          </span>
+          <Badge tone="neutral">已保存：{saved.mineru_token}</Badge>
         ) : null}
       </div>
 
@@ -98,7 +97,7 @@ export function MineruSettingsForm({ initial }: Props) {
             value={token}
             onChange={(event) => setToken(event.target.value)}
             placeholder={saved.hasToken ? `已保存：${saved.mineru_token}（留空则沿用）` : '粘贴 MinerU Token'}
-            className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-body text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            className="control-lg mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 text-ink placeholder:text-subtle"
           />
           <p className="mt-1 text-meta app-subtle">Token 加密保存在本机 SQLite，接口只返回掩码。</p>
         </div>
@@ -110,7 +109,7 @@ export function MineruSettingsForm({ initial }: Props) {
         <button
           type="submit"
           disabled={pending}
-          className="inline-flex h-10 items-center justify-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast transition-colors hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-60"
+          className="app-btn app-btn-primary control-lg"
         >
           {pending ? '保存中…' : '保存 MinerU 配置'}
         </button>

@@ -1,9 +1,10 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { AiTagButton } from '@/components/ai-tag-button';
+import { AppLink } from '@/components/app-link';
+import { Badge } from '@/components/badge';
 import { LatexText } from '@/components/latex-text';
 import { TagEditor, TagFilterBar, matchesTags, useItemTags } from '@/components/tag-controls';
 import type { ItemTag } from '@/lib/tags/constants';
@@ -257,10 +258,10 @@ export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: P
   }
 
   const optionClass = (active: boolean) =>
-    `inline-flex h-8 items-center rounded-control border px-3 text-meta transition-colors ${
+    `app-btn control-sm border ${
       active
         ? 'border-brand bg-brand text-brand-contrast'
-        : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+        : 'app-btn-secondary'
     }`;
 
   return (
@@ -313,9 +314,7 @@ export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: P
               错得最多
             </button>
           </div>
-          <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
-            当前 {filteredItems.length} 题
-          </span>
+          <Badge tone="neutral">当前 {filteredItems.length} 题</Badge>
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
@@ -388,7 +387,7 @@ export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: P
                     type="button"
                     aria-expanded={!isCollapsed}
                     onClick={() => toggleCollapsed(group.key)}
-                    className="inline-flex h-8 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-meta text-muted hover:bg-canvas hover:text-ink"
+                    className="app-btn app-btn-secondary control-sm px-2"
                   >
                     <span aria-hidden>{isCollapsed ? '▸' : '▾'}</span>
                     {isCollapsed ? '展开' : '收起'}
@@ -399,9 +398,7 @@ export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: P
                       （{group.hint}）
                     </span>
                   ) : null}
-                  <span className="rounded-full border border-line bg-surface px-3 py-1 text-meta app-subtle">
-                    {group.items.length} 题
-                  </span>
+                  <Badge tone="neutral">{group.items.length} 题</Badge>
                 </div>
               </div>
 
@@ -418,19 +415,13 @@ export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: P
                       >
                         <div className="flex flex-wrap items-start justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
-                            <span className="rounded border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent">
-                              {typeLabel(item.type)}
-                            </span>
-                            <span className="rounded border border-danger-line bg-danger-surface px-2 py-0.5 text-meta text-danger">
-                              错 {item.wrongCount} 次
-                            </span>
+                            <Badge tone="accent">{typeLabel(item.type)}</Badge>
+                            <Badge tone="danger">错 {item.wrongCount} 次</Badge>
                             <span className="text-meta app-subtle">
                               最近答错：{new Date(item.lastWrongAt).toLocaleString('zh-CN')}
                             </span>
                           </div>
-                          <span className="rounded border border-line bg-canvas px-2 py-0.5 text-meta app-muted">
-                            {item.location}
-                          </span>
+                          <Badge tone="neutral">{item.location}</Badge>
                           <TagEditor
                             itemType="question"
                             itemId={item.questionId}
@@ -444,7 +435,7 @@ export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: P
                         </p>
 
                         {item.options ? (
-                          <ul className="mt-2 space-y-1 text-body text-slate-700">
+                          <ul className="mt-2 space-y-1 text-body app-muted">
                             {item.options.map((option, index) => (
                               <li key={`${item.id}-${index}`}>
                                 {String.fromCharCode(65 + index)}. <LatexText text={option} />
@@ -455,7 +446,7 @@ export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: P
 
                         <div className="mt-2 space-y-1 text-body">
                           <p className="app-muted">
-                            <span className="font-medium text-slate-800">你的答案：</span>
+                            <span className="font-medium text-ink">你的答案：</span>
                             <LatexText
                               text={formatAnswer({
                                 type: item.type,
@@ -464,7 +455,7 @@ export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: P
                               })}
                             />
                           </p>
-                          <p className="text-slate-700">
+                          <p className="app-muted">
                             <span className="font-medium text-ink">正确答案：</span>
                             <LatexText
                               text={formatAnswer({
@@ -476,7 +467,7 @@ export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: P
                           </p>
                           {item.explanation ? (
                             <p className="app-muted">
-                              <span className="font-medium text-slate-800">解析：</span>
+                              <span className="font-medium text-ink">解析：</span>
                               <LatexText text={item.explanation} />
                             </p>
                           ) : null}
@@ -492,8 +483,8 @@ export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: P
                             onClick={() => void toggleFavorite(item)}
                             className={
                               favorited
-                                ? 'inline-flex h-8 items-center rounded-control border border-warning-line bg-warning-surface px-3 text-meta text-warning disabled:opacity-60'
-                                : 'inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60'
+                                ? 'app-btn control-sm border border-warning-line bg-warning-surface text-warning'
+                                : 'app-btn app-btn-secondary control-sm'
                             }
                           >
                             {favorited ? '★ 已收藏' : '☆ 收藏'}
@@ -504,8 +495,8 @@ export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: P
                             onClick={() => void generateFlashcard(item)}
                             className={
                               flashcardGenerated
-                                ? 'inline-flex h-8 items-center rounded-control border border-success-line bg-success-surface px-3 text-meta text-success disabled:opacity-100'
-                                : 'inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60'
+                                ? 'app-btn control-sm border border-success-line bg-success-surface text-success disabled:opacity-100'
+                                : 'app-btn app-btn-secondary control-sm'
                             }
                           >
                             {flashcardGenerated
@@ -514,17 +505,17 @@ export function ReviewList({ items, initialTags, generatedFlashcardIds = [] }: P
                                 ? '生成中…'
                                 : '生成闪卡'}
                           </button>
-                          <Link
+                          <AppLink
                             href={`/documents/${item.documentId}/practice`}
-                            className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+                            className="app-btn app-btn-secondary control-sm"
                           >
                             去刷题
-                          </Link>
+                          </AppLink>
                           <button
                             type="button"
                             disabled={busyId === item.id}
                             onClick={() => void remove(item.id)}
-                            className="inline-flex h-8 items-center rounded-control border border-danger-line px-3 text-meta text-danger hover:bg-danger-surface disabled:opacity-60"
+                            className="app-btn app-btn-danger control-sm"
                           >
                             移出错题本
                           </button>

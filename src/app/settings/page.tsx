@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { AppLink } from '@/components/app-link';
 import { getPublicAISettings } from '@/lib/ai/provider';
 import { PROVIDER_PRESETS } from '@/lib/ai/providers';
 import { getPublicMineruSettings } from '@/lib/mineru/settings';
@@ -27,22 +27,19 @@ export default function SettingsPage() {
 
   return (
     <main className="app-page">
-      <Link
-        href="/documents"
-        className="inline-flex items-center gap-1 rounded-control text-body app-muted hover:text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-      >
+      <AppLink href="/documents" className="inline-flex items-center gap-1 text-body app-muted">
         ← 返回资料库
-      </Link>
+      </AppLink>
 
       <header className="mt-4">
         <h1 className="app-heading">模型配置</h1>
         <p className="mt-1 text-body app-muted">
-          选择服务商并保存 API 配置，替代手工编辑 <code className="rounded bg-slate-100 px-1">.env</code>。
-          配置存储在本机 <code className="rounded bg-slate-100 px-1">data/learnbase.db</code>，读取顺序为「数据库 → .env → 报错」。
+          选择服务商并保存 API 配置，替代手工编辑 <code className="rounded-badge bg-canvas px-1">.env</code>。
+          配置存储在本机 <code className="rounded-badge bg-canvas px-1">data/learnbase.db</code>，读取顺序为「数据库 → .env → 报错」。
         </p>
       </header>
 
-      <div className="mt-6">
+      <div className="mt-4">
         <SettingsForm presets={PROVIDER_PRESETS} initial={initial} />
       </div>
 
@@ -52,7 +49,7 @@ export default function SettingsPage() {
 
       <ReviewSettingsForm initialDueLimit={reviewLimits.due} initialNewLimit={reviewLimits.new} />
 
-      <section className="app-card app-card-pad mt-6" aria-labelledby="export-heading">
+      <section className="app-card app-card-pad mt-4" aria-labelledby="export-heading">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id="export-heading" className="app-subheading">
@@ -66,7 +63,7 @@ export default function SettingsPage() {
           <a
             href="/api/export/backup"
             download
-            className="inline-flex h-10 items-center rounded-control border border-line-strong bg-surface px-5 text-body text-muted hover:bg-canvas hover:text-ink"
+            className="app-btn app-btn-secondary control-lg"
           >
             下载 JSON 备份
           </a>
@@ -75,7 +72,7 @@ export default function SettingsPage() {
 
       <BackupRestoreForm initialSnapshotCount={snapshotCount} />
 
-      <section className="app-card app-card-pad mt-6" aria-labelledby="security-heading">
+      <section className="app-card app-card-pad mt-4" aria-labelledby="security-heading">
         <h2 id="security-heading" className="app-subheading">
           存储与安全
         </h2>

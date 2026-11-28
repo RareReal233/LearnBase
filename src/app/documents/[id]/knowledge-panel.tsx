@@ -1,8 +1,9 @@
 'use client';
 
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { AppLink } from '@/components/app-link';
+import { Badge } from '@/components/badge';
 import { LatexText } from '@/components/latex-text';
 import { TagEditor } from '@/components/tag-controls';
 import { locationToFocusToken } from '@/lib/source-location';
@@ -158,29 +159,27 @@ export function KnowledgePanel({
   return (
     <section aria-labelledby={`kp-heading-${documentId}`}>
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <h2 id={`kp-heading-${documentId}`} className="text-base font-semibold">
+        <h2 id={`kp-heading-${documentId}`} className="app-subheading-sm">
           知识点审核
         </h2>
-        <span className="rounded-full border border-slate-200 bg-surface px-3 py-1 text-meta app-muted">
-          共 {points.length} 条 · 已发布 {publishedCount} 条
-        </span>
+        <Badge tone="neutral">共 {points.length} 条 · 已发布 {publishedCount} 条</Badge>
       </div>
 
       <div aria-live="polite" className="mt-3 space-y-2 empty:mt-0">
         {error ? (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-body text-red-800">
+          <p role="alert" className="rounded-control border border-danger-line bg-danger-surface px-3 py-2 text-body text-danger">
             {error}
           </p>
         ) : null}
         {notice ? (
-          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-body text-emerald-800">
+          <p className="rounded-control border border-success-line bg-success-surface px-3 py-2 text-body text-success">
             {notice}
           </p>
         ) : null}
       </div>
 
       {points.length > 0 ? (
-        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-lg border border-slate-200 bg-surface px-3 py-2 text-meta app-muted">
+        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
           <label className="flex items-center gap-2">
             <input
               type="checkbox"
@@ -196,7 +195,7 @@ export function KnowledgePanel({
             type="button"
             disabled={selected.length === 0 || batchBusy}
             onClick={() => void runBatch('publish')}
-            className="inline-flex control-sm items-center rounded-md border border-slate-300 px-2 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="app-btn app-btn-secondary control-sm px-2"
           >
             批量发布
           </button>
@@ -204,7 +203,7 @@ export function KnowledgePanel({
             type="button"
             disabled={selected.length === 0 || batchBusy}
             onClick={() => void runBatch('draft')}
-            className="inline-flex control-sm items-center rounded-md border border-slate-300 px-2 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="app-btn app-btn-secondary control-sm px-2"
           >
             批量退回
           </button>
@@ -212,7 +211,7 @@ export function KnowledgePanel({
             type="button"
             disabled={selected.length === 0 || batchBusy}
             onClick={() => void runBatch('delete')}
-            className="inline-flex control-sm items-center rounded-md border border-red-200 px-2 text-meta text-red-700 hover:bg-red-50 disabled:opacity-50"
+            className="app-btn app-btn-danger control-sm px-2"
           >
             批量删除
           </button>
@@ -220,9 +219,9 @@ export function KnowledgePanel({
       ) : null}
 
       {points.length === 0 ? (
-        <div className="mt-3 rounded-card border border-dashed border-slate-300 bg-surface px-6 py-10 text-center">
-          <p className="text-body font-medium text-slate-700">还没有知识点</p>
-          <p className="mt-1 text-body text-slate-500">点击上方「AI 抽取知识点」，按原文分批生成草稿。</p>
+        <div className="mt-3 rounded-card border border-dashed border-line-strong bg-surface px-6 py-10 text-center">
+          <p className="text-body font-medium text-ink">还没有知识点</p>
+          <p className="mt-1 text-body app-subtle">点击上方「AI 抽取知识点」，按原文分批生成草稿。</p>
         </div>
       ) : (
         <ul className="mt-3 space-y-3">
@@ -233,7 +232,7 @@ export function KnowledgePanel({
             const focusToken = locationToFocusToken(point.location);
 
             return (
-              <li key={point.id} className="rounded-card border border-slate-200 bg-surface p-5 shadow-card">
+              <li key={point.id} className="app-card app-card-pad">
                 {editing ? (
                   <div className="space-y-3">
                     <div>
@@ -244,7 +243,7 @@ export function KnowledgePanel({
                         id={`kp-title-${point.id}`}
                         value={editTitle}
                         onChange={(event) => setEditTitle(event.target.value)}
-                        className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-body focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                        className="control-lg mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 text-ink"
                       />
                     </div>
                     <div>
@@ -257,7 +256,7 @@ export function KnowledgePanel({
                         maxLength={300}
                         value={editContent}
                         onChange={(event) => setEditContent(event.target.value)}
-                        className="mt-1 block w-full rounded-lg border border-slate-300 px-3 py-2 text-body focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+                        className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-body text-ink"
                       />
                     </div>
                     <div className="flex gap-2">
@@ -265,14 +264,14 @@ export function KnowledgePanel({
                         type="button"
                         disabled={busy}
                         onClick={() => void saveEdit(point)}
-                        className="inline-flex h-9 items-center rounded-lg bg-slate-900 px-4 text-body font-medium text-white hover:bg-slate-700 disabled:opacity-60"
+                        className="app-btn app-btn-primary control-md"
                       >
                         保存
                       </button>
                       <button
                         type="button"
                         onClick={() => setEditingId(null)}
-                        className="inline-flex h-9 items-center rounded-lg border border-slate-300 px-4 text-body text-slate-700 hover:bg-slate-50"
+                        className="app-btn app-btn-secondary control-md"
                       >
                         取消
                       </button>
@@ -295,27 +294,19 @@ export function KnowledgePanel({
                       </div>
                       <div className="flex items-center gap-2">
                         {focusToken ? (
-                          <Link
+                          <AppLink
                             href={`/documents/${documentId}?focus=${encodeURIComponent(focusToken)}`}
                             title="在原文中定位"
-                            className="rounded-md border border-line-strong bg-surface px-2 py-0.5 text-meta text-muted underline decoration-line-strong underline-offset-2 hover:bg-canvas hover:text-ink"
+                            className="app-badge border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink"
                           >
                             {point.location}
-                          </Link>
+                          </AppLink>
                         ) : (
-                          <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-0.5 text-meta app-muted">
-                            {point.location}
-                          </span>
+                          <Badge tone="neutral">{point.location}</Badge>
                         )}
-                        <span
-                          className={
-                            point.status === 'published'
-                              ? 'rounded-md border border-emerald-200 bg-emerald-50 px-2 py-0.5 text-meta text-emerald-800'
-                              : 'rounded-md border border-amber-200 bg-amber-50 px-2 py-0.5 text-meta text-amber-800'
-                          }
-                        >
+                        <Badge tone={point.status === 'published' ? 'success' : 'warning'}>
                           {point.status === 'published' ? '已发布' : '草稿'}
-                        </span>
+                        </Badge>
                         <TagEditor
                           itemType="knowledge_point"
                           itemId={point.id}
@@ -324,7 +315,7 @@ export function KnowledgePanel({
                         />
                       </div>
                     </div>
-                    <p className="mt-2 text-body leading-6 text-slate-700">
+                    <p className="mt-2 text-body leading-6 text-muted">
                       <LatexText text={point.content} />
                     </p>
                     <div className="mt-3 flex flex-wrap gap-2">
@@ -332,7 +323,7 @@ export function KnowledgePanel({
                         type="button"
                         disabled={busy || flashcardGenerated || flashcardBusyId === point.id}
                         onClick={() => void generateFlashcard(point)}
-                        className="inline-flex h-8 items-center rounded-md border border-slate-300 px-3 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                        className="app-btn app-btn-secondary control-sm"
                       >
                         {flashcardGenerated
                           ? '已生成闪卡'
@@ -344,7 +335,7 @@ export function KnowledgePanel({
                         type="button"
                         disabled={busy}
                         onClick={() => startEdit(point)}
-                        className="inline-flex h-8 items-center rounded-md border border-slate-300 px-3 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                        className="app-btn app-btn-secondary control-sm"
                       >
                         编辑
                       </button>
@@ -356,7 +347,7 @@ export function KnowledgePanel({
                             status: point.status === 'published' ? 'draft' : 'published',
                           })
                         }
-                        className="inline-flex h-8 items-center rounded-md border border-slate-300 px-3 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-60"
+                        className="app-btn app-btn-secondary control-sm"
                       >
                         {point.status === 'published' ? '退回草稿' : '发布'}
                       </button>
@@ -368,7 +359,7 @@ export function KnowledgePanel({
                             void send(point.id, 'DELETE');
                           }
                         }}
-                        className="inline-flex h-8 items-center rounded-md border border-red-200 px-3 text-meta text-red-700 hover:bg-red-50 disabled:opacity-60"
+                        className="app-btn app-btn-danger control-sm"
                       >
                         删除
                       </button>

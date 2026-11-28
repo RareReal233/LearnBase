@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
+import { Badge } from '@/components/badge';
 
 type PublicSearch = {
   enabled: boolean;
@@ -59,7 +60,7 @@ export function SearchSettingsForm({ initial }: Props) {
   }
 
   return (
-    <section className="app-card app-card-pad mt-6" aria-labelledby="search-heading">
+    <section className="app-card app-card-pad mt-4" aria-labelledby="search-heading">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <h2 id="search-heading" className="app-subheading">
@@ -70,9 +71,7 @@ export function SearchSettingsForm({ initial }: Props) {
           </p>
         </div>
         {saved.hasApiKey ? (
-          <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
-            已保存：{saved.apiKey}
-          </span>
+          <Badge tone="neutral">已保存：{saved.apiKey}</Badge>
         ) : null}
       </div>
 
@@ -98,7 +97,7 @@ export function SearchSettingsForm({ initial }: Props) {
             value={apiKey}
             onChange={(event) => setApiKey(event.target.value)}
             placeholder={saved.hasApiKey ? `已保存：${saved.apiKey}（留空则沿用）` : '粘贴 Tavily API Key'}
-            className="mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-body text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            className="control-lg mt-1 block w-full rounded-control border border-line-strong bg-surface px-3 text-ink placeholder:text-subtle"
           />
           <p className="mt-1 text-meta app-subtle">
             Key 加密保存在本机 SQLite，接口只返回掩码；检索请求只发送科目名与章节标题等派生文本。
@@ -112,7 +111,7 @@ export function SearchSettingsForm({ initial }: Props) {
         <button
           type="submit"
           disabled={pending}
-          className="inline-flex h-10 items-center justify-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast transition-colors hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-60"
+          className="app-btn app-btn-primary control-lg"
         >
           {pending ? '保存中…' : '保存联网检索配置'}
         </button>

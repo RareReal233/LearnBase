@@ -377,7 +377,7 @@ export default async function OverviewPage({
                 <div className="h-2 overflow-hidden rounded-full bg-track">
                   <div className="flex h-full">
                     <div className="bg-danger" style={{ width: `${(day.distribution.forget / maxLog) * 100}%` }} />
-                    <div className="bg-slate-400" style={{ width: `${(day.distribution.fuzzy / maxLog) * 100}%` }} />
+                    <div className="bg-subtle" style={{ width: `${(day.distribution.fuzzy / maxLog) * 100}%` }} />
                     <div className="bg-success" style={{ width: `${(day.distribution.remember / maxLog) * 100}%` }} />
                     <div className="bg-accent" style={{ width: `${(day.distribution.easy / maxLog) * 100}%` }} />
                   </div>

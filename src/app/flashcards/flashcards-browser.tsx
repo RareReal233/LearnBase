@@ -611,7 +611,7 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                           <p className="text-body font-medium leading-6 text-ink">
                             <LatexText text={card.front} />
                           </p>
-                          <p className="mt-2 text-body leading-6 text-slate-700">
+                          <p className="mt-2 text-body leading-6 app-muted">
                             <LatexText text={card.back} />
                           </p>
                           {card.note ? (
