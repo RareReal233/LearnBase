@@ -21,6 +21,7 @@ export type NodeResource = {
   source: NodeResourceSource;
   note: string;
   broken: boolean;
+  pinned: boolean;
   createdAt: string;
 };
 
@@ -161,11 +162,11 @@ export function getLearningMap(mapId: number): LearningMap | null {
   const resourceRows = db
     .prepare(
       `SELECT r.id, r.node_id AS nodeId, r.title, r.url, r.kind, r.source, r.note, r.broken,
-              r.created_at AS createdAt
+              r.pinned, r.created_at AS createdAt
          FROM node_resources r
          JOIN map_nodes n ON n.id = r.node_id
         WHERE n.map_id = ?
-        ORDER BY r.id ASC`,
+        ORDER BY r.pinned DESC, r.id ASC`,
     )
     .all(mapId) as Array<{ nodeId: number } & NodeResource>;
 
@@ -180,6 +181,7 @@ export function getLearningMap(mapId: number): LearningMap | null {
       source: row.source === 'manual' ? 'manual' : row.source === 'ai_pick' ? 'ai_pick' : 'search',
       note: row.note ?? '',
       broken: Boolean(row.broken),
+      pinned: Boolean(row.pinned),
       createdAt: row.createdAt,
     });
     resourcesByNode.set(row.nodeId, list);
@@ -304,7 +306,7 @@ export function addManualNodeResource(
 
   const row = db
     .prepare(
-      `SELECT id, title, url, kind, source, note, broken, created_at AS createdAt
+      `SELECT id, title, url, kind, source, note, broken, pinned, created_at AS createdAt
          FROM node_resources WHERE id = ?`,
     )
     .get(Number(info.lastInsertRowid)) as NodeResource;
@@ -317,6 +319,7 @@ export function addManualNodeResource(
     source: 'manual',
     note: row.note,
     broken: Boolean(row.broken),
+    pinned: Boolean(row.pinned),
     createdAt: row.createdAt,
   };
 }
@@ -369,11 +372,11 @@ export function deleteNodeResource(mapId: number, resourceId: number): boolean {
   return info.changes > 0;
 }
 
-/** 编辑外部资源的标题/备注/失效标记；只允许修改本图内的资源。 */
+/** 编辑外部资源的标题/备注/失效标记/置顶；只允许修改本图内的资源。 */
 export function updateNodeResource(
   mapId: number,
   resourceId: number,
-  patch: { title?: string; note?: string; broken?: boolean },
+  patch: { title?: string; note?: string; broken?: boolean; pinned?: boolean },
 ): boolean {
   const sets: string[] = [];
   const values: Array<string | number> = [];
@@ -389,6 +392,10 @@ export function updateNodeResource(
     sets.push('broken = ?');
     values.push(patch.broken ? 1 : 0);
   }
+  if (patch.pinned !== undefined) {
+    sets.push('pinned = ?');
+    values.push(patch.pinned ? 1 : 0);
+  }
   if (sets.length === 0) return false;
 
   const info = getDb()
@@ -399,6 +406,24 @@ export function updateNodeResource(
     )
     .run(...values, resourceId, mapId);
   return info.changes > 0;
+}
+
+/** 批量标记/恢复资源失效状态，返回实际更新条数。 */
+export function setNodeResourcesBroken(
+  mapId: number,
+  resourceIds: number[],
+  broken: boolean,
+): number {
+  if (resourceIds.length === 0) return 0;
+  const placeholders = resourceIds.map(() => '?').join(', ');
+  const info = getDb()
+    .prepare(
+      `UPDATE node_resources SET broken = ?
+        WHERE id IN (${placeholders})
+          AND node_id IN (SELECT id FROM map_nodes WHERE map_id = ?)`,
+    )
+    .run(broken ? 1 : 0, ...resourceIds, mapId);
+  return info.changes;
 }
 
 /** 节点下是否存在指定原文位置（用于校验手工绑定）。 */

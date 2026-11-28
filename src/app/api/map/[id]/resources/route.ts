@@ -5,6 +5,7 @@ import {
   addNodeResourceEntries,
   deleteNodeResource,
   getLearningMap,
+  setNodeResourcesBroken,
   updateNodeResource,
 } from '@/lib/map/repository';
 
@@ -154,14 +155,47 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
 
   const body = (await request.json().catch(() => null)) as
-    | { resourceId?: unknown; title?: unknown; note?: unknown; broken?: unknown }
+    | {
+        resourceId?: unknown;
+        resourceIds?: unknown;
+        title?: unknown;
+        note?: unknown;
+        broken?: unknown;
+        pinned?: unknown;
+      }
     | null;
+
+  // 批量标记 / 恢复失效。
+  if (Array.isArray(body?.resourceIds)) {
+    const ids = body.resourceIds.map((value) => Number(value));
+    if (ids.length === 0 || ids.length > MAX_ITEMS || ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+      return NextResponse.json(
+        { ok: false, error: `resourceIds 必须是 1–${MAX_ITEMS} 个有效资源 ID。` },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+    if (typeof body.broken !== 'boolean') {
+      return NextResponse.json(
+        { ok: false, error: '批量操作需要提供 broken 布尔值。' },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+    const updated = setNodeResourcesBroken(mapId, ids, body.broken);
+    if (updated === 0) {
+      return NextResponse.json(
+        { ok: false, error: '没有可更新的资源。' },
+        { status: 404, headers: NO_STORE },
+      );
+    }
+    return NextResponse.json({ ok: true, updated }, { headers: NO_STORE });
+  }
+
   const resourceId = Number(body?.resourceId);
   if (!Number.isInteger(resourceId) || resourceId <= 0) {
     return NextResponse.json({ ok: false, error: '无效的资源 ID。' }, { status: 400, headers: NO_STORE });
   }
 
-  const patch: { title?: string; note?: string; broken?: boolean } = {};
+  const patch: { title?: string; note?: string; broken?: boolean; pinned?: boolean } = {};
   if (body && Object.prototype.hasOwnProperty.call(body, 'title')) {
     const title = normalizeText(body.title, MAX_TITLE_LENGTH);
     if (!title) {
@@ -174,6 +208,9 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
   if (body && Object.prototype.hasOwnProperty.call(body, 'broken')) {
     patch.broken = Boolean(body.broken);
+  }
+  if (body && Object.prototype.hasOwnProperty.call(body, 'pinned')) {
+    patch.pinned = Boolean(body.pinned);
   }
 
   if (Object.keys(patch).length === 0) {

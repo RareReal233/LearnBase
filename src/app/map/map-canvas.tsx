@@ -277,6 +277,11 @@ function difficultyClass(value: number): string {
   return 'border-danger-line bg-danger-surface text-danger';
 }
 
+/** 资源排序：置顶优先，其余按 id 升序。 */
+function sortResourceItems(items: NodeResource[]): NodeResource[] {
+  return [...items].sort((a, b) => Number(b.pinned) - Number(a.pinned) || a.id - b.id);
+}
+
 export function MapCanvas({
   map,
   notes: initialNotes,
@@ -299,6 +304,9 @@ export function MapCanvas({
   const [candidateSaving, setCandidateSaving] = useState(false);
   const [candidateNote, setCandidateNote] = useState<string | null>(null);
   const [candidateFilter, setCandidateFilter] = useState<CandidateFilter>('all');
+  const [candidateKeyword, setCandidateKeyword] = useState('');
+  const [collapsedGroups, setCollapsedGroups] = useState<number[]>([]);
+  const [skipCrossDuplicates, setSkipCrossDuplicates] = useState(true);
 
   const [resourcePage, setResourcePage] = useState(1);
   const [resourceEditId, setResourceEditId] = useState<number | null>(null);
@@ -306,6 +314,8 @@ export function MapCanvas({
   const [resourceEditNote, setResourceEditNote] = useState('');
   const [resourceEditBusy, setResourceEditBusy] = useState(false);
   const [resourceBusyId, setResourceBusyId] = useState<number | null>(null);
+  const [resourceSelected, setResourceSelected] = useState<number[]>([]);
+  const [resourceBulkBusy, setResourceBulkBusy] = useState(false);
   const [resourceError, setResourceError] = useState<string | null>(null);
 
   const [editTarget, setEditTarget] = useState<MapNodeRecord | null>(null);
@@ -467,16 +477,44 @@ export function MapCanvas({
   );
 
   /** 按来源筛选后的候选（index 保留原始下标，用于更新草稿）。 */
+  /** 全图已有资源按 URL 建索引，用于候选跨节点重复提示。 */
+  const resourceUrlIndex = useMemo(() => {
+    const index = new Map<string, { nodeId: number; nodeTitle: string }>();
+    for (const node of nodes) {
+      for (const resource of node.resources) {
+        const key = resource.url.trim().toLowerCase();
+        if (!key || index.has(key)) continue;
+        index.set(key, { nodeId: node.id, nodeTitle: node.title });
+      }
+    }
+    return index;
+  }, [nodes]);
+
+  const duplicateForCandidate = useCallback(
+    (candidate: ResourceCandidate, targetNodeId: number): { nodeId: number; nodeTitle: string } | null => {
+      const key = candidate.url.trim().toLowerCase();
+      if (!key) return null;
+      const hit = resourceUrlIndex.get(key);
+      return hit && hit.nodeId !== targetNodeId ? hit : null;
+    },
+    [resourceUrlIndex],
+  );
+
   const filteredCandidates = useMemo(() => {
     if (!candidateDrafts) return [];
+    const keyword = candidateKeyword.trim().toLowerCase();
     const result: Array<{ draft: CandidateDraft; index: number }> = [];
     candidateDrafts.forEach((draft, index) => {
-      if (candidateFilter === 'all' || draft.candidate.source === candidateFilter) {
-        result.push({ draft, index });
+      if (candidateFilter !== 'all' && draft.candidate.source !== candidateFilter) return;
+      if (keyword) {
+        const nodeTitle = nodeById.get(draft.candidate.nodeId)?.title ?? '';
+        const haystack = `${draft.candidate.title} ${draft.candidate.kind} ${draft.candidate.note ?? ''} ${nodeTitle}`.toLowerCase();
+        if (!haystack.includes(keyword)) return;
       }
+      result.push({ draft, index });
     });
     return result;
-  }, [candidateDrafts, candidateFilter]);
+  }, [candidateDrafts, candidateFilter, candidateKeyword, nodeById]);
 
   const candidateGroups = useMemo(() => {
     const groups = new Map<
@@ -511,6 +549,14 @@ export function MapCanvas({
   const candidateCheckedCount = useMemo(
     () => (candidateDrafts ?? []).filter((draft) => draft.checked).length,
     [candidateDrafts],
+  );
+
+  const candidateCrossDuplicateCount = useMemo(
+    () =>
+      (candidateDrafts ?? []).filter(
+        (draft) => draft.checked && duplicateForCandidate(draft.candidate, draft.targetNodeId),
+      ).length,
+    [candidateDrafts, duplicateForCandidate],
   );
 
   const resourceItems = resourceTarget?.resources ?? [];
@@ -1673,6 +1719,9 @@ export function MapCanvas({
       }
 
       setCandidateFilter('all');
+      setCandidateKeyword('');
+      setCollapsedGroups([]);
+      setSkipCrossDuplicates(true);
       setCandidateDrafts(
         data.candidates.map((candidate) => ({
           candidate,
@@ -1730,6 +1779,17 @@ export function MapCanvas({
       return;
     }
 
+    const crossSkipped = skipCrossDuplicates
+      ? selected.filter((draft) => duplicateForCandidate(draft.candidate, draft.targetNodeId)).length
+      : 0;
+    const finalSelected = skipCrossDuplicates
+      ? selected.filter((draft) => !duplicateForCandidate(draft.candidate, draft.targetNodeId))
+      : selected;
+    if (finalSelected.length === 0) {
+      setCandidateNote('勾选的资源都已在其他小节存在，已全部跳过；可关闭「跳过跨节点重复」后重试。');
+      return;
+    }
+
     setCandidateSaving(true);
     setCandidateNote(null);
     try {
@@ -1737,7 +1797,7 @@ export function MapCanvas({
         method: 'POST',
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({
-          items: selected.map((draft) => ({
+          items: finalSelected.map((draft) => ({
             nodeId: draft.targetNodeId,
             title: draft.candidate.title,
             url: draft.candidate.url,
@@ -1758,7 +1818,9 @@ export function MapCanvas({
 
       setCandidateDrafts(null);
       setResourceNotice(
-        `已新增 ${data.added ?? 0} 条外部资源${data.skipped ? `，跳过 ${data.skipped} 条` : ''}。`,
+        `已新增 ${data.added ?? 0} 条外部资源${data.skipped ? `，跳过 ${data.skipped} 条重复` : ''}${
+          crossSkipped ? `，跳过 ${crossSkipped} 条跨节点重复` : ''
+        }。`,
       );
       router.refresh();
     } catch {
@@ -1773,12 +1835,14 @@ export function MapCanvas({
     setResourcePage(1);
     setResourceEditId(null);
     setResourceError(null);
+    setResourceSelected([]);
   }
 
   function closeResourceTarget() {
     setResourceTarget(null);
     setResourceEditId(null);
     setResourceError(null);
+    setResourceSelected([]);
   }
 
   async function removeResource(resourceId: number) {
@@ -1803,6 +1867,7 @@ export function MapCanvas({
           ? { ...current, resources: current.resources.filter((item) => item.id !== resourceId) }
           : current,
       );
+      setResourceSelected((current) => current.filter((id) => id !== resourceId));
       router.refresh();
     } catch {
       setResourceError('请求失败，请确认本地服务仍在运行。');
@@ -1896,10 +1961,104 @@ export function MapCanvas({
     }
   }
 
+  function toggleResourceSelected(resourceId: number) {
+    setResourceSelected((current) =>
+      current.includes(resourceId)
+        ? current.filter((id) => id !== resourceId)
+        : [...current, resourceId],
+    );
+  }
+
+  function toggleVisibleResourcesSelected(checked: boolean) {
+    const visible = resourceVisibleItems.map((item) => item.id);
+    setResourceSelected((current) => {
+      if (!checked) return current.filter((id) => !visible.includes(id));
+      const merged = new Set([...current, ...visible]);
+      return [...merged];
+    });
+  }
+
+  async function toggleResourcePinned(resource: NodeResource) {
+    if (!map) return;
+    const nextPinned = !resource.pinned;
+    setResourceBusyId(resource.id);
+    setResourceError(null);
+    try {
+      const response = await fetch(`/api/map/${map.id}/resources`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ resourceId: resource.id, pinned: nextPinned }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; error?: string }
+        | null;
+      if (!response.ok || !data?.ok) {
+        setResourceError(data?.error ?? `更新失败（HTTP ${response.status}）。`);
+        return;
+      }
+      setResourceTarget((current) =>
+        current
+          ? {
+              ...current,
+              resources: sortResourceItems(
+                current.resources.map((item) =>
+                  item.id === resource.id ? { ...item, pinned: nextPinned } : item,
+                ),
+              ),
+            }
+          : current,
+      );
+      router.refresh();
+    } catch {
+      setResourceError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setResourceBusyId(null);
+    }
+  }
+
+  async function markSelectedResourcesBroken(broken: boolean) {
+    if (!map || resourceSelected.length === 0) return;
+    setResourceBulkBusy(true);
+    setResourceError(null);
+    try {
+      const response = await fetch(`/api/map/${map.id}/resources`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ resourceIds: resourceSelected, broken }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; updated?: number; error?: string }
+        | null;
+      if (!response.ok || !data?.ok) {
+        setResourceError(data?.error ?? `批量更新失败（HTTP ${response.status}）。`);
+        return;
+      }
+      const selected = new Set(resourceSelected);
+      setResourceTarget((current) =>
+        current
+          ? {
+              ...current,
+              resources: current.resources.map((item) =>
+                selected.has(item.id) ? { ...item, broken } : item,
+              ),
+            }
+          : current,
+      );
+      setResourceSelected([]);
+      router.refresh();
+    } catch {
+      setResourceError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setResourceBulkBusy(false);
+    }
+  }
+
   /** 手动添加成功后立即更新当前弹层列表，并刷新地图数据。 */
   function handleManualResourceAdded(resource: NodeResource) {
     setResourceTarget((current) =>
-      current ? { ...current, resources: [...current.resources, resource] } : current,
+      current
+        ? { ...current, resources: sortResourceItems([...current.resources, resource]) }
+        : current,
     );
     const nextCount = (resourceTarget?.resources.length ?? 0) + 1;
     setResourcePage(Math.ceil(nextCount / RESOURCE_PAGE_SIZE));
@@ -2177,6 +2336,12 @@ export function MapCanvas({
           >
             AI 挑资源
           </button>
+          <Link
+            href={`/map/${map.id}/resources`}
+            className="inline-flex control-sm items-center rounded-control border border-line-strong bg-surface px-3 text-muted hover:bg-canvas hover:text-ink"
+          >
+            资源汇总
+          </Link>
           {!searchAvailable ? (
             <span className="text-meta app-subtle">
               联网检索未配置：{SEARCH_CHANNEL_HINT}。
@@ -3067,20 +3232,56 @@ export function MapCanvas({
               </label>
             </div>
 
+            <div className="mt-2 flex flex-wrap items-center gap-3">
+              <input
+                value={candidateKeyword}
+                onChange={(event) => setCandidateKeyword(event.target.value)}
+                placeholder="搜索候选标题 / 类型 / 备注"
+                className="control-sm w-64 max-w-full rounded-control border border-line-strong bg-surface px-2 text-ink"
+              />
+              <label className="flex items-center gap-1.5 text-meta app-subtle">
+                <input
+                  type="checkbox"
+                  checked={skipCrossDuplicates}
+                  onChange={(event) => setSkipCrossDuplicates(event.target.checked)}
+                />
+                跳过跨节点重复
+                {candidateCrossDuplicateCount > 0 ? `（${candidateCrossDuplicateCount}）` : ''}
+              </label>
+            </div>
+
             <div className="mt-3 max-h-[52vh] space-y-3 overflow-y-auto">
               {candidateGroups.length === 0 ? (
                 <p className="rounded-control border border-dashed border-line-strong px-3 py-6 text-center text-body app-subtle">
                   当前筛选下没有候选资源。
                 </p>
               ) : null}
-              {candidateGroups.map((group) => (
-                <div key={group.nodeId} className="rounded-control border border-line bg-canvas p-3">
-                  <p className="text-meta font-medium text-ink">
-                    {group.title}
-                    <span className="ml-2 font-normal app-subtle">
-                      来源节点 · {LEVEL_LABELS[group.level]}
-                    </span>
-                  </p>
+              {candidateGroups.map((group) => {
+                const collapsed = collapsedGroups.includes(group.nodeId);
+                return (
+                  <div key={group.nodeId} className="rounded-control border border-line bg-canvas p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        aria-expanded={!collapsed}
+                        onClick={() =>
+                          setCollapsedGroups((current) =>
+                            current.includes(group.nodeId)
+                              ? current.filter((id) => id !== group.nodeId)
+                              : [...current, group.nodeId],
+                          )
+                        }
+                        className="flex min-w-0 items-center gap-1.5 text-left text-meta font-medium text-ink"
+                      >
+                        <span aria-hidden>{collapsed ? '▸' : '▾'}</span>
+                        <span className="truncate">{group.title}</span>
+                        <span className="shrink-0 font-normal app-subtle">
+                          来源节点 · {LEVEL_LABELS[group.level]}
+                        </span>
+                      </button>
+                      <span className="shrink-0 text-meta app-subtle">{group.items.length} 条</span>
+                    </div>
+                    {collapsed ? null : (
                   <ul className="mt-2 space-y-2">
                     {group.items.map(({ draft, index }) => (
                       <li
@@ -3119,6 +3320,11 @@ export function MapCanvas({
                                 {draft.candidate.source === 'ai_pick' ? 'AI 推荐' : 'AI 搜索'}
                               </Badge>
                               <span className="text-meta app-subtle">{draft.candidate.kind}</span>
+                              {duplicateForCandidate(draft.candidate, draft.targetNodeId) ? (
+                                <Badge tone="warning">
+                                  重复：{duplicateForCandidate(draft.candidate, draft.targetNodeId)?.nodeTitle}
+                                </Badge>
+                              ) : null}
                             </div>
                             {draft.candidate.note ? (
                               <p className="mt-1 text-meta app-muted">{draft.candidate.note}</p>
@@ -3147,8 +3353,10 @@ export function MapCanvas({
                       </li>
                     ))}
                   </ul>
-                </div>
-              ))}
+                    )}
+                  </div>
+                );
+              })}
             </div>
 
             {candidateNote ? <p className="mt-2 text-meta text-danger">{candidateNote}</p> : null}
@@ -3166,6 +3374,8 @@ export function MapCanvas({
                   setCandidateDrafts(null);
                   setCandidateNote(null);
                   setCandidateFilter('all');
+                  setCandidateKeyword('');
+                  setCollapsedGroups([]);
                 }}
                 className="app-btn app-btn-secondary control-md"
               >
@@ -3189,7 +3399,10 @@ export function MapCanvas({
           <div className="app-pop w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-overlay">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-body font-semibold text-ink">外部资源</h3>
-              <Badge tone="neutral">{resourceTarget.resources.length} 条</Badge>
+              <Badge tone="neutral">
+                {resourceTarget.resources.length} 条
+                {resourceSelected.length > 0 ? ` · 已选 ${resourceSelected.length}` : ''}
+              </Badge>
             </div>
             <p className="mt-1 break-all text-meta app-subtle">{resourceTarget.title}</p>
 
@@ -3207,7 +3420,39 @@ export function MapCanvas({
               </p>
             ) : (
               <>
-                <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto">
+                <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => toggleVisibleResourcesSelected(true)}
+                    className="app-btn app-btn-secondary control-sm"
+                  >
+                    全选本页
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setResourceSelected([])}
+                    className="app-btn app-btn-secondary control-sm"
+                  >
+                    取消选择
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resourceSelected.length === 0 || resourceBulkBusy}
+                    onClick={() => void markSelectedResourcesBroken(true)}
+                    className="app-btn app-btn-secondary control-sm"
+                  >
+                    {resourceBulkBusy ? '更新中…' : '批量标记失效'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={resourceSelected.length === 0 || resourceBulkBusy}
+                    onClick={() => void markSelectedResourcesBroken(false)}
+                    className="app-btn app-btn-secondary control-sm"
+                  >
+                    批量恢复
+                  </button>
+                </div>
+                <ul className="mt-2 max-h-80 space-y-2 overflow-y-auto">
                   {resourceVisibleItems.map((resource) => (
                     <li
                       key={resource.id}
@@ -3255,6 +3500,13 @@ export function MapCanvas({
                         </div>
                       ) : (
                         <div className="flex items-start gap-2">
+                          <input
+                            type="checkbox"
+                            checked={resourceSelected.includes(resource.id)}
+                            onChange={() => toggleResourceSelected(resource.id)}
+                            aria-label={`选择资源 ${resource.title}`}
+                            className="mt-1"
+                          />
                           <div className="min-w-0 flex-1">
                             {resource.url ? (
                               <a
@@ -3283,6 +3535,7 @@ export function MapCanvas({
                               <span className="text-meta app-subtle">来源：{resource.kind}</span>
                               {resource.broken ? <Badge tone="danger">链接失效</Badge> : null}
                               {!resource.url ? <Badge tone="warning">无链接</Badge> : null}
+                              {resource.pinned ? <Badge tone="brand">置顶</Badge> : null}
                             </div>
                             {resource.note ? (
                               <p className="mt-1 break-words text-meta app-muted">{resource.note}</p>
@@ -3290,6 +3543,14 @@ export function MapCanvas({
                           </div>
                           <div className="flex shrink-0 flex-col items-end gap-1">
                             <div className="flex gap-1">
+                              <button
+                                type="button"
+                                disabled={resourceBusyId === resource.id}
+                                onClick={() => void toggleResourcePinned(resource)}
+                                className="app-btn app-btn-secondary control-sm"
+                              >
+                                {resource.pinned ? '取消置顶' : '置顶'}
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => startEditResource(resource)}
@@ -3331,7 +3592,11 @@ export function MapCanvas({
                     <button
                       type="button"
                       disabled={resourceCurrentPage <= 1}
-                      onClick={() => setResourcePage(resourceCurrentPage - 1)}
+                      onClick={() => {
+                        setResourceEditId(null);
+                        setResourceSelected([]);
+                        setResourcePage(resourceCurrentPage - 1);
+                      }}
                       className="app-btn app-btn-secondary control-sm"
                     >
                       上一页
@@ -3342,7 +3607,11 @@ export function MapCanvas({
                     <button
                       type="button"
                       disabled={resourceCurrentPage >= resourcePageCount}
-                      onClick={() => setResourcePage(resourceCurrentPage + 1)}
+                      onClick={() => {
+                        setResourceEditId(null);
+                        setResourceSelected([]);
+                        setResourcePage(resourceCurrentPage + 1);
+                      }}
                       className="app-btn app-btn-secondary control-sm"
                     >
                       下一页

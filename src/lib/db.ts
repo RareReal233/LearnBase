@@ -247,6 +247,7 @@ CREATE TABLE IF NOT EXISTS node_resources (
   source     TEXT    NOT NULL DEFAULT 'search',
   note       TEXT    NOT NULL DEFAULT '',
   broken     INTEGER NOT NULL DEFAULT 0,
+  pinned     INTEGER NOT NULL DEFAULT 0,
   created_at TEXT    NOT NULL
 );
 
@@ -429,6 +430,9 @@ function migrateNodeResourceColumns(db: SqliteDb): void {
   }
   if (!names.has('broken')) {
     db.exec('ALTER TABLE node_resources ADD COLUMN broken INTEGER NOT NULL DEFAULT 0');
+  }
+  if (!names.has('pinned')) {
+    db.exec('ALTER TABLE node_resources ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0');
   }
   // AI 推荐可能没有 URL：空 URL 不参与唯一去重，非空 URL 仍按 (node_id, url) 唯一。
   db.exec('DROP INDEX IF EXISTS idx_node_resources_unique');
