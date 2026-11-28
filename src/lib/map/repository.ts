@@ -386,11 +386,17 @@ export function deleteNodeResources(mapId: number, resourceIds: number[]): numbe
   return info.changes;
 }
 
-/** 编辑外部资源的标题/备注/失效标记/置顶；只允许修改本图内的资源。 */
+/** 编辑外部资源的标题/备注/失效标记/置顶/来源；只允许修改本图内的资源。 */
 export function updateNodeResource(
   mapId: number,
   resourceId: number,
-  patch: { title?: string; note?: string; broken?: boolean; pinned?: boolean },
+  patch: {
+    title?: string;
+    note?: string;
+    broken?: boolean;
+    pinned?: boolean;
+    source?: NodeResourceSource;
+  },
 ): boolean {
   const sets: string[] = [];
   const values: Array<string | number> = [];
@@ -410,6 +416,10 @@ export function updateNodeResource(
     sets.push('pinned = ?');
     values.push(patch.pinned ? 1 : 0);
   }
+  if (patch.source !== undefined) {
+    sets.push('source = ?');
+    values.push(patch.source);
+  }
   if (sets.length === 0) return false;
 
   const info = getDb()
@@ -422,22 +432,35 @@ export function updateNodeResource(
   return info.changes > 0;
 }
 
-/** 批量设置资源的失效/置顶状态，返回实际更新条数。 */
-export function setNodeResourcesFlags(
+/** 批量编辑资源状态/备注/来源，返回实际更新条数。 */
+export function updateNodeResources(
   mapId: number,
   resourceIds: number[],
-  flags: { broken?: boolean; pinned?: boolean },
+  patch: {
+    broken?: boolean;
+    pinned?: boolean;
+    source?: NodeResourceSource;
+    note?: string;
+  },
 ): number {
   if (resourceIds.length === 0) return 0;
   const sets: string[] = [];
   const values: Array<string | number> = [];
-  if (flags.broken !== undefined) {
+  if (patch.broken !== undefined) {
     sets.push('broken = ?');
-    values.push(flags.broken ? 1 : 0);
+    values.push(patch.broken ? 1 : 0);
   }
-  if (flags.pinned !== undefined) {
+  if (patch.pinned !== undefined) {
     sets.push('pinned = ?');
-    values.push(flags.pinned ? 1 : 0);
+    values.push(patch.pinned ? 1 : 0);
+  }
+  if (patch.source !== undefined) {
+    sets.push('source = ?');
+    values.push(patch.source);
+  }
+  if (patch.note !== undefined) {
+    sets.push('note = ?');
+    values.push(patch.note);
   }
   if (sets.length === 0) return 0;
 
@@ -450,6 +473,58 @@ export function setNodeResourcesFlags(
     )
     .run(...values, ...resourceIds, mapId);
   return info.changes;
+}
+
+export type NodeResourceRestoreInput = {
+  id: number;
+  nodeId: number;
+  title: string;
+  url: string;
+  kind: string;
+  source: NodeResourceSource;
+  note: string;
+  broken: boolean;
+  pinned: boolean;
+  createdAt: string;
+};
+
+/** 撤销删除：按原 id 与字段恢复资源；节点不属于本图或 id 已存在时忽略。 */
+export function restoreNodeResources(
+  mapId: number,
+  entries: NodeResourceRestoreInput[],
+): number {
+  if (entries.length === 0) return 0;
+  const db = getDb();
+  const nodeIds = new Set(
+    (
+      db.prepare('SELECT id FROM map_nodes WHERE map_id = ?').all(mapId) as Array<{ id: number }>
+    ).map((row) => row.id),
+  );
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO node_resources
+       (id, node_id, title, url, kind, source, note, broken, pinned, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  let added = 0;
+  const run = db.transaction(() => {
+    for (const entry of entries) {
+      if (!nodeIds.has(entry.nodeId)) continue;
+      added += insert.run(
+        entry.id,
+        entry.nodeId,
+        entry.title,
+        entry.url,
+        entry.kind,
+        entry.source,
+        entry.note,
+        entry.broken ? 1 : 0,
+        entry.pinned ? 1 : 0,
+        entry.createdAt,
+      ).changes;
+    }
+  });
+  run();
+  return added;
 }
 
 /** 节点下是否存在指定原文位置（用于校验手工绑定）。 */

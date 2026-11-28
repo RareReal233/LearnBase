@@ -1,7 +1,14 @@
 'use client';
 
 import Link from 'next/link';
-import { useEffect, useMemo, useState } from 'react';
+import {
+  Fragment,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+} from 'react';
 import { Badge, type BadgeTone } from '@/components/badge';
 import type {
   LearningMap,
@@ -39,6 +46,45 @@ type SortMode = 'node' | 'title' | 'source' | 'recent' | 'status';
 type SortDir = 'asc' | 'desc';
 type ViewMode = 'card' | 'table';
 type ExportFormat = 'csv' | 'markdown' | 'json';
+type ColumnKey = 'node' | 'title' | 'source' | 'kind' | 'status' | 'createdAt' | 'note';
+
+const COLUMN_KEYS: ColumnKey[] = ['node', 'title', 'source', 'kind', 'status', 'createdAt', 'note'];
+
+const COLUMN_LABELS: Record<ColumnKey, string> = {
+  node: '节点',
+  title: '标题',
+  source: '来源',
+  kind: '类型',
+  status: '状态',
+  createdAt: '创建时间',
+  note: '备注',
+};
+
+const DEFAULT_VISIBLE_COLUMNS: Record<ColumnKey, boolean> = {
+  node: true,
+  title: true,
+  source: true,
+  kind: true,
+  status: true,
+  createdAt: true,
+  note: false,
+};
+
+const DEFAULT_COLUMN_WIDTHS: Record<ColumnKey, number> = {
+  node: 200,
+  title: 320,
+  source: 100,
+  kind: 80,
+  status: 130,
+  createdAt: 110,
+  note: 200,
+};
+
+const SELECT_COLUMN_WIDTH = 40;
+const ACTION_COLUMN_WIDTH = 260;
+const TABLE_SETTINGS_KEY = 'learnbase.map.resources.table';
+const HISTORY_KEY_PREFIX = 'learnbase.map.resources.history.';
+const HISTORY_LIMIT = 20;
 
 export type SummaryInitialState = {
   q: string;
@@ -65,6 +111,77 @@ type SummaryGroup = {
   nodeId?: number;
   rows: ResourceRow[];
 };
+
+type ExportPart = { title: string; rows: ResourceRow[] };
+
+type ExportState = {
+  format: ExportFormat;
+  total: number;
+  done: number;
+  failed: ExportPart[];
+};
+
+type HistorySnapshot = {
+  resourceId: number;
+  title: string;
+  note: string;
+  broken: boolean;
+  pinned: boolean;
+  source: NodeResourceSource;
+};
+
+type HistoryEntry =
+  | {
+      id: string;
+      at: string;
+      kind: 'fields';
+      label: string;
+      items: HistorySnapshot[];
+    }
+  | {
+      id: string;
+      at: string;
+      kind: 'delete';
+      label: string;
+      rows: ResourceRow[];
+    };
+
+function newHistoryId(): string {
+  return typeof crypto !== 'undefined' && 'randomUUID' in crypto
+    ? crypto.randomUUID()
+    : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+function snapshotOf(row: ResourceRow): HistorySnapshot {
+  return {
+    resourceId: row.resource.id,
+    title: row.resource.title,
+    note: row.resource.note,
+    broken: row.resource.broken,
+    pinned: row.resource.pinned,
+    source: row.resource.source,
+  };
+}
+
+/** 字符级前后缀 diff，用于合并预览高亮。 */
+function diffParts(a: string, b: string): { prefix: string; aMid: string; bMid: string; suffix: string } {
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < a.length - prefix &&
+    suffix < b.length - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  return {
+    prefix: a.slice(0, prefix),
+    aMid: a.slice(prefix, a.length - suffix),
+    bMid: b.slice(prefix, b.length - suffix),
+    suffix: suffix > 0 ? a.slice(a.length - suffix) : '',
+  };
+}
 
 function normalizeSource(value: string): 'all' | NodeResourceSource {
   return value === 'search' || value === 'ai_pick' || value === 'manual' ? value : 'all';
@@ -187,6 +304,21 @@ export function MapResourceSummary({
 
   const [exportOnlySelected, setExportOnlySelected] = useState(false);
   const [exportSplit, setExportSplit] = useState(false);
+  const [exportState, setExportState] = useState<ExportState | null>(null);
+
+  const [visibleColumns, setVisibleColumns] = useState<Record<ColumnKey, boolean>>(() => ({
+    ...DEFAULT_VISIBLE_COLUMNS,
+  }));
+  const [columnWidths, setColumnWidths] = useState<Record<ColumnKey, number>>(() => ({
+    ...DEFAULT_COLUMN_WIDTHS,
+  }));
+  const settingsLoadedRef = useRef(false);
+
+  const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const historyLoadedRef = useRef(false);
+  const [undoBusyId, setUndoBusyId] = useState<string | null>(null);
+  const [batchNote, setBatchNote] = useState('');
+  const [batchSource, setBatchSource] = useState<NodeResourceSource>('search');
 
   const [editingId, setEditingId] = useState<number | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -210,6 +342,71 @@ export function MapResourceSummary({
       window.history.replaceState(null, '', next);
     }
   }, [keyword, source, status, groupMode, sortMode, sortDir, viewMode]);
+
+  // 表格列宽/显示列与变更历史存 localStorage。
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem(TABLE_SETTINGS_KEY);
+      if (raw) {
+        const parsed = JSON.parse(raw) as {
+          visible?: Partial<Record<ColumnKey, boolean>>;
+          widths?: Partial<Record<ColumnKey, number>>;
+        };
+        if (parsed.visible) {
+          setVisibleColumns((current) => {
+            const next = { ...current };
+            for (const key of COLUMN_KEYS) {
+              if (typeof parsed.visible?.[key] === 'boolean') next[key] = parsed.visible[key]!;
+            }
+            return next;
+          });
+        }
+        if (parsed.widths) {
+          setColumnWidths((current) => {
+            const next = { ...current };
+            for (const key of COLUMN_KEYS) {
+              const value = Number(parsed.widths?.[key]);
+              if (Number.isFinite(value) && value >= 60) next[key] = value;
+            }
+            return next;
+          });
+        }
+      }
+    } catch {
+      // 忽略损坏的本地设置。
+    }
+    settingsLoadedRef.current = true;
+
+    try {
+      const raw = localStorage.getItem(`${HISTORY_KEY_PREFIX}${map.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as unknown;
+        if (Array.isArray(parsed)) {
+          setHistory(
+            (parsed as HistoryEntry[])
+              .filter((entry) => entry && (entry.kind === 'fields' || entry.kind === 'delete'))
+              .slice(0, HISTORY_LIMIT),
+          );
+        }
+      }
+    } catch {
+      // 忽略损坏的历史记录。
+    }
+    historyLoadedRef.current = true;
+  }, [map.id]);
+
+  useEffect(() => {
+    if (!settingsLoadedRef.current) return;
+    localStorage.setItem(
+      TABLE_SETTINGS_KEY,
+      JSON.stringify({ visible: visibleColumns, widths: columnWidths }),
+    );
+  }, [visibleColumns, columnWidths]);
+
+  useEffect(() => {
+    if (!historyLoadedRef.current) return;
+    localStorage.setItem(`${HISTORY_KEY_PREFIX}${map.id}`, JSON.stringify(history));
+  }, [history, map.id]);
 
   const nodeOrder = useMemo(() => {
     const order = new Map<number, number>();
@@ -291,8 +488,36 @@ export function MapResourceSummary({
     );
   }
 
-  async function patchSelected(flags: { broken?: boolean; pinned?: boolean }) {
+  function pushHistory(entry: HistoryEntry) {
+    setHistory((current) => [entry, ...current].slice(0, HISTORY_LIMIT));
+  }
+
+  function startResize(event: ReactMouseEvent<HTMLSpanElement>, key: ColumnKey) {
+    event.preventDefault();
+    event.stopPropagation();
+    const startX = event.clientX;
+    const startWidth = columnWidths[key];
+    const onMove = (moveEvent: MouseEvent) => {
+      const next = Math.max(60, startWidth + moveEvent.clientX - startX);
+      setColumnWidths((current) => ({ ...current, [key]: next }));
+    };
+    const onUp = () => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }
+
+  async function patchSelected(patch: {
+    broken?: boolean;
+    pinned?: boolean;
+    note?: string;
+    source?: NodeResourceSource;
+  }) {
     if (selectedIds.length === 0) return;
+    const targets = rows.filter((row) => selectedIds.includes(row.resource.id));
+    const before = targets.map(snapshotOf);
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -300,7 +525,7 @@ export function MapResourceSummary({
       const response = await fetch(`/api/map/${map.id}/resources`, {
         method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ resourceIds: selectedIds, ...flags }),
+        body: JSON.stringify({ resourceIds: selectedIds, ...patch }),
       });
       const data = (await response.json().catch(() => null)) as
         | { ok?: boolean; updated?: number; error?: string }
@@ -313,10 +538,29 @@ export function MapResourceSummary({
       setRows((current) =>
         current.map((row) =>
           selected.has(row.resource.id)
-            ? { ...row, resource: { ...row.resource, ...flags } }
+            ? { ...row, resource: { ...row.resource, ...patch } }
             : row,
         ),
       );
+      const label =
+        patch.note !== undefined
+          ? '批量编辑备注'
+          : patch.source !== undefined
+            ? '批量修改来源'
+            : patch.pinned !== undefined
+              ? patch.pinned
+                ? '批量置顶'
+                : '批量取消置顶'
+              : patch.broken
+                ? '批量标记失效'
+                : '批量恢复';
+      pushHistory({
+        id: newHistoryId(),
+        at: new Date().toISOString(),
+        kind: 'fields',
+        label,
+        items: before,
+      });
       setSelectedIds([]);
       setNotice(`已更新 ${data.updated ?? selected.size} 条资源。`);
     } catch {
@@ -328,7 +572,8 @@ export function MapResourceSummary({
 
   async function deleteSelected() {
     if (selectedIds.length === 0) return;
-    if (!window.confirm(`删除选中的 ${selectedIds.length} 条外部资源？删除后不可恢复。`)) return;
+    if (!window.confirm(`删除选中的 ${selectedIds.length} 条外部资源？撤销将尝试恢复。`)) return;
+    const targets = rows.filter((row) => selectedIds.includes(row.resource.id));
     setBusy(true);
     setError(null);
     setNotice(null);
@@ -347,6 +592,13 @@ export function MapResourceSummary({
       }
       const selected = new Set(selectedIds);
       setRows((current) => current.filter((row) => !selected.has(row.resource.id)));
+      pushHistory({
+        id: newHistoryId(),
+        at: new Date().toISOString(),
+        kind: 'delete',
+        label: `批量删除 ${data.deleted ?? selected.size} 条`,
+        rows: targets,
+      });
       setSelectedIds([]);
       setNotice(`已删除 ${data.deleted ?? selected.size} 条资源。`);
     } catch {
@@ -357,6 +609,8 @@ export function MapResourceSummary({
   }
 
   async function patchOne(resourceId: number, flags: { broken?: boolean; pinned?: boolean }) {
+    const target = rows.find((row) => row.resource.id === resourceId);
+    const before = target ? snapshotOf(target) : null;
     setRowBusyId(resourceId);
     setError(null);
     setNotice(null);
@@ -380,6 +634,23 @@ export function MapResourceSummary({
             : row,
         ),
       );
+      if (before) {
+        const label =
+          flags.pinned !== undefined
+            ? flags.pinned
+              ? '置顶 1 条'
+              : '取消置顶 1 条'
+            : flags.broken
+              ? '标记失效 1 条'
+              : '恢复 1 条';
+        pushHistory({
+          id: newHistoryId(),
+          at: new Date().toISOString(),
+          kind: 'fields',
+          label,
+          items: [before],
+        });
+      }
     } catch {
       setError('请求失败，请确认本地服务仍在运行。');
     } finally {
@@ -400,6 +671,8 @@ export function MapResourceSummary({
       setError('标题不能为空。');
       return;
     }
+    const target = rows.find((row) => row.resource.id === resourceId);
+    const before = target ? snapshotOf(target) : null;
     const note = editNote.trim();
     setEditBusy(true);
     setError(null);
@@ -423,6 +696,15 @@ export function MapResourceSummary({
             : row,
         ),
       );
+      if (before) {
+        pushHistory({
+          id: newHistoryId(),
+          at: new Date().toISOString(),
+          kind: 'fields',
+          label: '编辑标题/备注',
+          items: [before],
+        });
+      }
       setEditingId(null);
     } catch {
       setError('请求失败，请确认本地服务仍在运行。');
@@ -432,7 +714,8 @@ export function MapResourceSummary({
   }
 
   async function deleteOne(resource: NodeResource) {
-    if (!window.confirm(`删除资源「${resource.title}」？删除后不可恢复。`)) return;
+    if (!window.confirm(`删除资源「${resource.title}」？撤销将尝试恢复。`)) return;
+    const target = rows.find((row) => row.resource.id === resource.id);
     setRowBusyId(resource.id);
     setError(null);
     setNotice(null);
@@ -452,6 +735,15 @@ export function MapResourceSummary({
       setRows((current) => current.filter((row) => row.resource.id !== resource.id));
       setSelectedIds((current) => current.filter((id) => id !== resource.id));
       if (editingId === resource.id) setEditingId(null);
+      if (target) {
+        pushHistory({
+          id: newHistoryId(),
+          at: new Date().toISOString(),
+          kind: 'delete',
+          label: `删除「${resource.title}」`,
+          rows: [target],
+        });
+      }
       setNotice('已删除 1 条资源。');
     } catch {
       setError('请求失败，请确认本地服务仍在运行。');
@@ -460,80 +752,193 @@ export function MapResourceSummary({
     }
   }
 
-  function exportOne(format: ExportFormat, items: ResourceRow[], suffix = '') {
-    const base = `学习地图资源-${safeName(map)}${suffix}`;
-    if (format === 'csv') {
-      const header = ['层级', '节点', '标题', 'URL', '类型', '来源', '备注', '失效', '置顶', '创建时间'];
-      const lines = items.map((row) => [
-        LEVEL_LABELS[row.level],
-        row.nodeTitle,
-        row.resource.title,
-        row.resource.url,
-        row.resource.kind,
-        SOURCE_LABELS[row.resource.source],
-        row.resource.note,
-        row.resource.broken ? '是' : '否',
-        row.resource.pinned ? '是' : '否',
-        row.resource.createdAt,
-      ]);
-      const csv = [header, ...lines]
-        .map((columns) => columns.map((value) => escapeCsv(String(value ?? ''))).join(','))
-        .join('\r\n');
-      downloadFile(`${base}.csv`, `\ufeff${csv}`, 'text/csv;charset=utf-8');
-      return;
-    }
-    if (format === 'markdown') {
-      const lines = [`# 资源汇总 · ${map.subject || map.filename}`, ''];
-      const byNode = new Map<string, NodeResource[]>();
-      for (const row of items) {
-        const key = `${LEVEL_LABELS[row.level]} ${row.nodeTitle}`;
-        const list = byNode.get(key) ?? [];
-        list.push(row.resource);
-        byNode.set(key, list);
-      }
-      for (const [title, resources] of byNode) {
-        lines.push(`## ${title}`, '');
-        for (const resource of resources) {
-          const link = resource.url ? `[${resource.title}](${resource.url})` : resource.title;
-          const marks = [
-            SOURCE_LABELS[resource.source],
-            resource.kind,
-            resource.broken ? '链接失效' : '',
-            resource.pinned ? '置顶' : '',
-            resource.note,
-          ].filter(Boolean);
-          lines.push(`- ${link} — ${marks.join(' · ')}`);
+  async function undoEntry(entry: HistoryEntry) {
+    setUndoBusyId(entry.id);
+    setError(null);
+    setNotice(null);
+    try {
+      if (entry.kind === 'fields') {
+        const updates: HistorySnapshot[] = [];
+        for (const item of entry.items) {
+          const response = await fetch(`/api/map/${map.id}/resources`, {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+              resourceId: item.resourceId,
+              title: item.title,
+              note: item.note,
+              broken: item.broken,
+              pinned: item.pinned,
+              source: item.source,
+            }),
+          });
+          const data = (await response.json().catch(() => null)) as
+            | { ok?: boolean; error?: string }
+            | null;
+          if (!response.ok || !data?.ok) {
+            setError(data?.error ?? `撤销失败（HTTP ${response.status}）。`);
+            return;
+          }
+          updates.push(item);
         }
-        lines.push('');
+        const byId = new Map(updates.map((item) => [item.resourceId, item]));
+        setRows((current) =>
+          current.map((row) => {
+            const item = byId.get(row.resource.id);
+            return item
+              ? {
+                  ...row,
+                  resource: {
+                    ...row.resource,
+                    title: item.title,
+                    note: item.note,
+                    broken: item.broken,
+                    pinned: item.pinned,
+                    source: item.source,
+                  },
+                }
+              : row;
+          }),
+        );
+        setNotice(`已撤销：${entry.label}`);
+      } else {
+        const response = await fetch(`/api/map/${map.id}/resources`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            restoreItems: entry.rows.map((row) => ({ ...row.resource, nodeId: row.nodeId })),
+          }),
+        });
+        const data = (await response.json().catch(() => null)) as
+          | { ok?: boolean; restored?: number; skipped?: number; error?: string }
+          | null;
+        if (!response.ok || !data?.ok) {
+          setError(data?.error ?? `恢复失败（HTTP ${response.status}）。`);
+          return;
+        }
+        setRows((current) => {
+          const existing = new Set(current.map((row) => row.resource.id));
+          return [...current, ...entry.rows.filter((row) => !existing.has(row.resource.id))];
+        });
+        setNotice(
+          `已恢复 ${data.restored ?? 0} 条资源${data.skipped ? `，跳过 ${data.skipped} 条` : ''}。`,
+        );
       }
-      downloadFile(`${base}.md`, lines.join('\n'), 'text/markdown;charset=utf-8');
-      return;
+      setHistory((current) => current.filter((item) => item.id !== entry.id));
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setUndoBusyId(null);
     }
-    const payload = {
-      mapId: map.id,
-      subject: map.subject,
-      filename: map.filename,
-      exportedAt: new Date().toISOString(),
-      items: items.map((row) => ({
-        level: row.level,
-        nodeId: row.nodeId,
-        nodeTitle: row.nodeTitle,
-        ...row.resource,
-      })),
-    };
-    downloadFile(`${base}.json`, JSON.stringify(payload, null, 2), 'application/json;charset=utf-8');
+  }
+
+  function exportOne(format: ExportFormat, items: ResourceRow[], suffix = ''): boolean {
+    try {
+      const base = `学习地图资源-${safeName(map)}${suffix}`;
+      if (format === 'csv') {
+        const header = ['层级', '节点', '标题', 'URL', '类型', '来源', '备注', '失效', '置顶', '创建时间'];
+        const lines = items.map((row) => [
+          LEVEL_LABELS[row.level],
+          row.nodeTitle,
+          row.resource.title,
+          row.resource.url,
+          row.resource.kind,
+          SOURCE_LABELS[row.resource.source],
+          row.resource.note,
+          row.resource.broken ? '是' : '否',
+          row.resource.pinned ? '是' : '否',
+          row.resource.createdAt,
+        ]);
+        const csv = [header, ...lines]
+          .map((columns) => columns.map((value) => escapeCsv(String(value ?? ''))).join(','))
+          .join('\r\n');
+        downloadFile(`${base}.csv`, `\ufeff${csv}`, 'text/csv;charset=utf-8');
+        return true;
+      }
+      if (format === 'markdown') {
+        const lines = [`# 资源汇总 · ${map.subject || map.filename}`, ''];
+        const byNode = new Map<string, NodeResource[]>();
+        for (const row of items) {
+          const key = `${LEVEL_LABELS[row.level]} ${row.nodeTitle}`;
+          const list = byNode.get(key) ?? [];
+          list.push(row.resource);
+          byNode.set(key, list);
+        }
+        for (const [title, resources] of byNode) {
+          lines.push(`## ${title}`, '');
+          for (const resource of resources) {
+            const link = resource.url ? `[${resource.title}](${resource.url})` : resource.title;
+            const marks = [
+              SOURCE_LABELS[resource.source],
+              resource.kind,
+              resource.broken ? '链接失效' : '',
+              resource.pinned ? '置顶' : '',
+              resource.note,
+            ].filter(Boolean);
+            lines.push(`- ${link} — ${marks.join(' · ')}`);
+          }
+          lines.push('');
+        }
+        downloadFile(`${base}.md`, lines.join('\n'), 'text/markdown;charset=utf-8');
+        return true;
+      }
+      const payload = {
+        mapId: map.id,
+        subject: map.subject,
+        filename: map.filename,
+        exportedAt: new Date().toISOString(),
+        items: items.map((row) => ({
+          level: row.level,
+          nodeId: row.nodeId,
+          nodeTitle: row.nodeTitle,
+          ...row.resource,
+        })),
+      };
+      downloadFile(
+        `${base}.json`,
+        JSON.stringify(payload, null, 2),
+        'application/json;charset=utf-8',
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async function runExport(format: ExportFormat, parts: ExportPart[]) {
+    if (parts.length === 0) return;
+    setError(null);
+    setNotice(null);
+    setExportState({ format, total: parts.length, done: 0, failed: [] });
+    const failed: ExportPart[] = [];
+    for (let index = 0; index < parts.length; index += 1) {
+      const part = parts[index];
+      const ok = exportOne(
+        format,
+        part.rows,
+        parts.length > 1 ? `-${safeSegment(part.title)}` : '',
+      );
+      if (!ok) failed.push(part);
+      setExportState({ format, total: parts.length, done: index + 1, failed: [...failed] });
+      // 给浏览器与 UI 留出处理时间，避免连续下载被吞。
+      await new Promise((resolve) => setTimeout(resolve, 150));
+    }
+    setNotice(
+      failed.length > 0
+        ? `导出完成：${parts.length - failed.length} 个成功，${failed.length} 个失败，可重试。`
+        : `已导出 ${parts.length} 个文件。`,
+    );
   }
 
   function handleExport(format: ExportFormat) {
     if (exportRows.length === 0) return;
-    if (!exportSplit) {
-      exportOne(format, exportRows);
-      return;
-    }
-    const parts = buildGroups(exportRows, groupMode, map.nodes);
-    for (const part of parts) {
-      exportOne(format, part.rows, `-${safeSegment(part.title)}`);
-    }
+    const parts = exportSplit
+      ? buildGroups(exportRows, groupMode, map.nodes).map((group) => ({
+          title: group.title,
+          rows: group.rows,
+        }))
+      : [{ title: '', rows: exportRows }];
+    void runExport(format, parts);
   }
 
   function renderEditForm(resource: NodeResource) {
@@ -617,6 +1022,12 @@ export function MapResourceSummary({
       </div>
     );
   }
+
+  const visibleColumnKeys = COLUMN_KEYS.filter((key) => visibleColumns[key]);
+  const tableWidth =
+    SELECT_COLUMN_WIDTH +
+    ACTION_COLUMN_WIDTH +
+    visibleColumnKeys.reduce((sum, key) => sum + columnWidths[key], 0);
 
   return (
     <div className="space-y-4">
@@ -742,6 +1153,28 @@ export function MapResourceSummary({
               <option value="table">表格</option>
             </select>
           </label>
+          <details className="relative">
+            <summary className="app-btn app-btn-secondary control-md cursor-pointer select-none">
+              列设置
+            </summary>
+            <div className="absolute right-0 z-30 mt-1 w-44 rounded-card border border-line bg-surface p-2 shadow-popover">
+              {COLUMN_KEYS.map((key) => (
+                <label
+                  key={key}
+                  className="flex items-center gap-2 rounded-control px-1 py-1 text-meta text-ink hover:bg-canvas"
+                >
+                  <input
+                    type="checkbox"
+                    checked={visibleColumns[key]}
+                    onChange={() =>
+                      setVisibleColumns((current) => ({ ...current, [key]: !current[key] }))
+                    }
+                  />
+                  {COLUMN_LABELS[key]}
+                </label>
+              ))}
+            </div>
+          </details>
           <button
             type="button"
             onClick={() => {
@@ -824,6 +1257,44 @@ export function MapResourceSummary({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+          <span className="text-meta app-subtle">批量编辑</span>
+          <input
+            value={batchNote}
+            onChange={(event) => setBatchNote(event.target.value)}
+            placeholder="统一备注（留空则清空）"
+            className="control-sm w-56 max-w-full rounded-control border border-line-strong bg-surface px-2 text-ink"
+          />
+          <button
+            type="button"
+            disabled={selectedCount === 0 || busy}
+            onClick={() => void patchSelected({ note: batchNote.trim() })}
+            className="app-btn app-btn-secondary control-sm"
+          >
+            设置备注
+          </button>
+          <label className="flex items-center gap-1.5 text-meta app-subtle">
+            来源
+            <select
+              value={batchSource}
+              onChange={(event) => setBatchSource(event.target.value as NodeResourceSource)}
+              className="control-sm rounded-control border border-line-strong bg-surface px-2 text-ink"
+            >
+              <option value="search">AI 搜索</option>
+              <option value="ai_pick">AI 推荐</option>
+              <option value="manual">手动添加</option>
+            </select>
+          </label>
+          <button
+            type="button"
+            disabled={selectedCount === 0 || busy}
+            onClick={() => void patchSelected({ source: batchSource })}
+            className="app-btn app-btn-secondary control-sm"
+          >
+            设置来源
+          </button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
           <label className="flex items-center gap-1.5 text-meta app-subtle">
             导出范围
             <select
@@ -870,8 +1341,67 @@ export function MapResourceSummary({
           <span className="text-meta app-subtle">将导出 {exportRows.length} 条</span>
         </div>
 
+        {exportState ? (
+          <div className="flex flex-wrap items-center gap-2 text-meta app-subtle">
+            <span>
+              {exportState.done < exportState.total
+                ? `正在导出 ${exportState.done}/${exportState.total}…`
+                : `导出完成：${exportState.total - exportState.failed.length}/${exportState.total}`}
+            </span>
+            {exportState.failed.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => void runExport(exportState.format, exportState.failed)}
+                className="app-btn app-btn-secondary control-sm"
+              >
+                重试失败项（{exportState.failed.length}）
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={() => setExportState(null)}
+              className="text-meta app-subtle underline decoration-line-strong underline-offset-2 hover:text-ink"
+            >
+              清除进度
+            </button>
+          </div>
+        ) : null}
+
         {error ? <p className="text-meta text-danger">{error}</p> : null}
         {notice ? <p className="text-meta text-success">{notice}</p> : null}
+      </div>
+
+      <div className="app-card app-card-pad">
+        <details>
+          <summary className="cursor-pointer select-none text-section font-semibold text-ink">
+            变更历史（{history.length}）
+          </summary>
+          {history.length === 0 ? (
+            <p className="mt-2 text-meta app-subtle">暂无变更记录。</p>
+          ) : (
+            <ul className="mt-2 space-y-1">
+              {history.map((entry) => (
+                <li
+                  key={entry.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-canvas px-3 py-1.5 text-meta"
+                >
+                  <span className="min-w-0 break-all text-ink">{entry.label}</span>
+                  <span className="shrink-0 app-subtle">
+                    {new Date(entry.at).toLocaleString('zh-CN')}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={undoBusyId === entry.id || busy || exportState !== null}
+                    onClick={() => void undoEntry(entry)}
+                    className="app-btn app-btn-secondary control-sm shrink-0"
+                  >
+                    {undoBusyId === entry.id ? '撤销中…' : '撤销'}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </details>
       </div>
 
       {filtered.length === 0 ? (
@@ -880,10 +1410,17 @@ export function MapResourceSummary({
         </p>
       ) : viewMode === 'table' ? (
         <div className="app-card overflow-x-auto">
-          <table className="w-full table-fixed text-body">
+          <table className="table-fixed text-body" style={{ width: `${tableWidth}px` }}>
+            <colgroup>
+              <col style={{ width: `${SELECT_COLUMN_WIDTH}px` }} />
+              {visibleColumnKeys.map((key) => (
+                <col key={key} style={{ width: `${columnWidths[key]}px` }} />
+              ))}
+              <col style={{ width: `${ACTION_COLUMN_WIDTH}px` }} />
+            </colgroup>
             <thead className="border-b border-line bg-canvas text-meta app-subtle">
               <tr>
-                <th className="w-10 px-3 py-2 text-left">
+                <th className="px-3 py-2 text-left">
                   <input
                     type="checkbox"
                     checked={filteredIds.length > 0 && filteredIds.every((id) => selectedIds.includes(id))}
@@ -897,105 +1434,148 @@ export function MapResourceSummary({
                     aria-label="全选当前筛选"
                   />
                 </th>
-                <th className="px-3 py-2 text-left">
-                  <button type="button" onClick={() => changeSort('node')} className="hover:text-ink">
-                    节点{sortMode === 'node' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
-                  </button>
-                </th>
-                <th className="px-3 py-2 text-left">
-                  <button type="button" onClick={() => changeSort('title')} className="hover:text-ink">
-                    标题{sortMode === 'title' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
-                  </button>
-                </th>
-                <th className="w-24 px-3 py-2 text-left">
-                  <button
-                    type="button"
-                    onClick={() => changeSort('source')}
-                    className="hover:text-ink"
-                  >
-                    来源{sortMode === 'source' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
-                  </button>
-                </th>
-                <th className="w-20 px-3 py-2 text-left">类型</th>
-                <th className="w-28 px-3 py-2 text-left">
-                  <button
-                    type="button"
-                    onClick={() => changeSort('status')}
-                    className="hover:text-ink"
-                  >
-                    状态{sortMode === 'status' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
-                  </button>
-                </th>
-                <th className="w-28 px-3 py-2 text-left">
-                  <button
-                    type="button"
-                    onClick={() => changeSort('recent')}
-                    className="hover:text-ink"
-                  >
-                    创建时间{sortMode === 'recent' ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
-                  </button>
-                </th>
-                <th className="w-60 px-3 py-2 text-left">操作</th>
+                {visibleColumnKeys.map((key) => {
+                  const sortKey: SortMode | null =
+                    key === 'node'
+                      ? 'node'
+                      : key === 'title'
+                        ? 'title'
+                        : key === 'source'
+                          ? 'source'
+                          : key === 'status'
+                            ? 'status'
+                            : key === 'createdAt'
+                              ? 'recent'
+                              : null;
+                  return (
+                    <th key={key} className="relative px-3 py-2 text-left">
+                      {sortKey ? (
+                        <button
+                          type="button"
+                          onClick={() => changeSort(sortKey)}
+                          className="hover:text-ink"
+                        >
+                          {COLUMN_LABELS[key]}
+                          {sortMode === sortKey ? (sortDir === 'asc' ? ' ↑' : ' ↓') : ''}
+                        </button>
+                      ) : (
+                        COLUMN_LABELS[key]
+                      )}
+                      <span
+                        role="separator"
+                        aria-orientation="vertical"
+                        onMouseDown={(event) => startResize(event, key)}
+                        className="absolute right-0 top-0 z-10 h-full w-1 cursor-col-resize hover:bg-brand/40"
+                      />
+                    </th>
+                  );
+                })}
+                <th className="px-3 py-2 text-left">操作</th>
               </tr>
             </thead>
             <tbody>
               {filtered.map((row) => (
-                <tr key={row.resource.id} className="border-b border-line last:border-b-0 align-top">
-                  <td className="px-3 py-2">
-                    <input
-                      type="checkbox"
-                      checked={selectedIds.includes(row.resource.id)}
-                      onChange={() => toggleSelected(row.resource.id)}
-                      aria-label={`选择资源 ${row.resource.title}`}
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    <span className="text-meta app-subtle">{LEVEL_LABELS[row.level]}</span>
-                    <p className="break-all text-meta text-ink">{row.nodeTitle}</p>
-                  </td>
-                  <td className="px-3 py-2">
-                    {editingId === row.resource.id ? (
-                      <div className="rounded-control border border-line bg-canvas p-2">
-                        {renderEditForm(row.resource)}
-                      </div>
-                    ) : row.resource.url ? (
-                      <a
-                        href={row.resource.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className={`break-all text-body underline decoration-line-strong underline-offset-4 hover:decoration-ink ${
-                          row.resource.broken ? 'text-muted line-through' : 'text-ink'
-                        }`}
-                      >
-                        {row.resource.title}
-                      </a>
-                    ) : (
-                      <span className="break-all text-body font-medium text-ink">
-                        {row.resource.title}
-                      </span>
-                    )}
-                    {row.resource.note ? (
-                      <p className="mt-1 break-words text-meta app-muted">{row.resource.note}</p>
-                    ) : null}
-                  </td>
-                  <td className="px-3 py-2">
-                    <Badge tone={SOURCE_TONES[row.resource.source]}>
-                      {SOURCE_LABELS[row.resource.source]}
-                    </Badge>
-                  </td>
-                  <td className="px-3 py-2 text-meta app-subtle">{row.resource.kind}</td>
-                  <td className="px-3 py-2">
-                    <div className="flex flex-wrap gap-1">
-                      {row.resource.broken ? <Badge tone="danger">失效</Badge> : null}
-                      {row.resource.pinned ? <Badge tone="brand">置顶</Badge> : null}
-                      {!row.resource.url ? <Badge tone="warning">无链接</Badge> : null}
-                    </div>
-                  </td>
-                  <td className="px-3 py-2 text-meta app-subtle">
-                    {formatDate(row.resource.createdAt)}
-                  </td>
-                  <td className="px-3 py-2">{renderRowActions(row.resource)}</td>
-                </tr>
+                <Fragment key={row.resource.id}>
+                  <tr className="border-b border-line align-top last:border-b-0">
+                    <td className="px-3 py-2">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(row.resource.id)}
+                        onChange={() => toggleSelected(row.resource.id)}
+                        aria-label={`选择资源 ${row.resource.title}`}
+                      />
+                    </td>
+                    {visibleColumnKeys.map((key) => {
+                      if (key === 'node') {
+                        return (
+                          <td key={key} className="px-3 py-2">
+                            <span className="text-meta app-subtle">{LEVEL_LABELS[row.level]}</span>
+                            <p className="break-all text-meta text-ink">{row.nodeTitle}</p>
+                          </td>
+                        );
+                      }
+                      if (key === 'title') {
+                        return (
+                          <td key={key} className="px-3 py-2">
+                            {row.resource.url ? (
+                              <a
+                                href={row.resource.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className={`break-all text-body underline decoration-line-strong underline-offset-4 hover:decoration-ink ${
+                                  row.resource.broken ? 'text-muted line-through' : 'text-ink'
+                                }`}
+                              >
+                                {row.resource.title}
+                              </a>
+                            ) : (
+                              <span className="break-all text-body font-medium text-ink">
+                                {row.resource.title}
+                              </span>
+                            )}
+                            {!visibleColumns.note && row.resource.note ? (
+                              <p className="mt-1 break-words text-meta app-muted">
+                                {row.resource.note}
+                              </p>
+                            ) : null}
+                          </td>
+                        );
+                      }
+                      if (key === 'source') {
+                        return (
+                          <td key={key} className="px-3 py-2">
+                            <Badge tone={SOURCE_TONES[row.resource.source]}>
+                              {SOURCE_LABELS[row.resource.source]}
+                            </Badge>
+                          </td>
+                        );
+                      }
+                      if (key === 'kind') {
+                        return (
+                          <td key={key} className="px-3 py-2 text-meta app-subtle">
+                            {row.resource.kind}
+                          </td>
+                        );
+                      }
+                      if (key === 'status') {
+                        const empty =
+                          !row.resource.broken && !row.resource.pinned && Boolean(row.resource.url);
+                        return (
+                          <td key={key} className="px-3 py-2">
+                            <div className="flex flex-wrap gap-1">
+                              {row.resource.broken ? <Badge tone="danger">失效</Badge> : null}
+                              {row.resource.pinned ? <Badge tone="brand">置顶</Badge> : null}
+                              {!row.resource.url ? <Badge tone="warning">无链接</Badge> : null}
+                              {empty ? <span className="text-meta app-subtle">正常</span> : null}
+                            </div>
+                          </td>
+                        );
+                      }
+                      if (key === 'createdAt') {
+                        return (
+                          <td key={key} className="px-3 py-2 text-meta app-subtle">
+                            {formatDate(row.resource.createdAt)}
+                          </td>
+                        );
+                      }
+                      return (
+                        <td key={key} className="px-3 py-2 text-meta app-muted">
+                          {row.resource.note || '—'}
+                        </td>
+                      );
+                    })}
+                    <td className="px-3 py-2">{renderRowActions(row.resource)}</td>
+                  </tr>
+                  {editingId === row.resource.id ? (
+                    <tr className="border-b border-line bg-canvas/60 last:border-b-0">
+                      <td colSpan={visibleColumnKeys.length + 2} className="px-3 py-2">
+                        <div className="max-w-2xl rounded-control border border-line bg-surface p-3">
+                          {renderEditForm(row.resource)}
+                        </div>
+                      </td>
+                    </tr>
+                  ) : null}
+                </Fragment>
               ))}
             </tbody>
           </table>

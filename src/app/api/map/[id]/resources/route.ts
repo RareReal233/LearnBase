@@ -6,8 +6,9 @@ import {
   deleteNodeResource,
   deleteNodeResources,
   getLearningMap,
-  setNodeResourcesFlags,
+  restoreNodeResources,
   updateNodeResource,
+  updateNodeResources,
 } from '@/lib/map/repository';
 
 export const runtime = 'nodejs';
@@ -19,6 +20,14 @@ const MAX_TITLE_LENGTH = 160;
 const MAX_URL_LENGTH = 500;
 const MAX_KIND_LENGTH = 80;
 const MAX_NOTE_LENGTH = 240;
+const SOURCES = ['search', 'manual', 'ai_pick'] as const;
+
+function normalizeSource(value: unknown): (typeof SOURCES)[number] | null {
+  const source = String(value ?? '');
+  return (SOURCES as readonly string[]).includes(source)
+    ? (source as (typeof SOURCES)[number])
+    : null;
+}
 
 /** 资源确认写入：只接收用户在预览弹层勾选后的条目。 */
 const resourceLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
@@ -73,7 +82,80 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ ok: false, error: '地图不存在。' }, { status: 404, headers: NO_STORE });
   }
 
-  const body = (await request.json().catch(() => null)) as { items?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as
+    | { items?: unknown; restoreItems?: unknown }
+    | null;
+
+  // 撤销删除：按原记录恢复。
+  if (Array.isArray(body?.restoreItems)) {
+    if (body.restoreItems.length === 0 || body.restoreItems.length > MAX_ITEMS) {
+      return NextResponse.json(
+        { ok: false, error: `restoreItems 必须是 1–${MAX_ITEMS} 条资源。` },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+    const entries: Array<{
+      id: number;
+      nodeId: number;
+      title: string;
+      url: string;
+      kind: string;
+      source: (typeof SOURCES)[number];
+      note: string;
+      broken: boolean;
+      pinned: boolean;
+      createdAt: string;
+    }> = [];
+    let skipped = 0;
+    for (const raw of body.restoreItems) {
+      if (!raw || typeof raw !== 'object') {
+        skipped += 1;
+        continue;
+      }
+      const record = raw as Record<string, unknown>;
+      const id = Number(record.id);
+      const nodeId = Number(record.nodeId);
+      const title = normalizeText(record.title, MAX_TITLE_LENGTH);
+      const url = normalizeText(record.url, MAX_URL_LENGTH);
+      const source = normalizeSource(record.source);
+      if (
+        !Number.isInteger(id) ||
+        id <= 0 ||
+        !Number.isInteger(nodeId) ||
+        nodeId <= 0 ||
+        !title ||
+        !source ||
+        (url && !isValidHttpUrl(url))
+      ) {
+        skipped += 1;
+        continue;
+      }
+      entries.push({
+        id,
+        nodeId,
+        title,
+        url,
+        kind: normalizeText(record.kind, MAX_KIND_LENGTH) || 'web',
+        source,
+        note: normalizeText(record.note, MAX_NOTE_LENGTH),
+        broken: Boolean(record.broken),
+        pinned: Boolean(record.pinned),
+        createdAt:
+          typeof record.createdAt === 'string' && record.createdAt
+            ? record.createdAt
+            : new Date().toISOString(),
+      });
+    }
+    if (entries.length === 0) {
+      return NextResponse.json(
+        { ok: false, error: '没有可恢复的资源。' },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+    const restored = restoreNodeResources(mapId, entries);
+    return NextResponse.json({ ok: true, restored, skipped }, { headers: NO_STORE });
+  }
+
   if (!Array.isArray(body?.items) || body.items.length === 0 || body.items.length > MAX_ITEMS) {
     return NextResponse.json(
       { ok: false, error: `items 必须是 1–${MAX_ITEMS} 条资源。` },
@@ -163,10 +245,11 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         note?: unknown;
         broken?: unknown;
         pinned?: unknown;
+        source?: unknown;
       }
     | null;
 
-  // 批量设置失效 / 置顶。
+  // 批量设置失效 / 置顶 / 来源 / 备注。
   if (Array.isArray(body?.resourceIds)) {
     const ids = body.resourceIds.map((value) => Number(value));
     if (ids.length === 0 || ids.length > MAX_ITEMS || ids.some((id) => !Number.isInteger(id) || id <= 0)) {
@@ -175,16 +258,34 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         { status: 400, headers: NO_STORE },
       );
     }
-    const flags: { broken?: boolean; pinned?: boolean } = {};
-    if (typeof body.broken === 'boolean') flags.broken = body.broken;
-    if (typeof body.pinned === 'boolean') flags.pinned = body.pinned;
-    if (Object.keys(flags).length === 0) {
+    const patch: {
+      broken?: boolean;
+      pinned?: boolean;
+      source?: (typeof SOURCES)[number];
+      note?: string;
+    } = {};
+    if (typeof body.broken === 'boolean') patch.broken = body.broken;
+    if (typeof body.pinned === 'boolean') patch.pinned = body.pinned;
+    if (body && Object.prototype.hasOwnProperty.call(body, 'source')) {
+      const source = normalizeSource(body.source);
+      if (!source) {
+        return NextResponse.json(
+          { ok: false, error: '来源无效。' },
+          { status: 400, headers: NO_STORE },
+        );
+      }
+      patch.source = source;
+    }
+    if (body && Object.prototype.hasOwnProperty.call(body, 'note')) {
+      patch.note = normalizeText(body.note, MAX_NOTE_LENGTH);
+    }
+    if (Object.keys(patch).length === 0) {
       return NextResponse.json(
-        { ok: false, error: '批量操作需要提供 broken 或 pinned 布尔值。' },
+        { ok: false, error: '批量操作需要提供 broken、pinned、source 或 note。' },
         { status: 400, headers: NO_STORE },
       );
     }
-    const updated = setNodeResourcesFlags(mapId, ids, flags);
+    const updated = updateNodeResources(mapId, ids, patch);
     if (updated === 0) {
       return NextResponse.json(
         { ok: false, error: '没有可更新的资源。' },
@@ -199,7 +300,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     return NextResponse.json({ ok: false, error: '无效的资源 ID。' }, { status: 400, headers: NO_STORE });
   }
 
-  const patch: { title?: string; note?: string; broken?: boolean; pinned?: boolean } = {};
+  const patch: {
+    title?: string;
+    note?: string;
+    broken?: boolean;
+    pinned?: boolean;
+    source?: (typeof SOURCES)[number];
+  } = {};
   if (body && Object.prototype.hasOwnProperty.call(body, 'title')) {
     const title = normalizeText(body.title, MAX_TITLE_LENGTH);
     if (!title) {
@@ -215,6 +322,13 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
   if (body && Object.prototype.hasOwnProperty.call(body, 'pinned')) {
     patch.pinned = Boolean(body.pinned);
+  }
+  if (body && Object.prototype.hasOwnProperty.call(body, 'source')) {
+    const source = normalizeSource(body.source);
+    if (!source) {
+      return NextResponse.json({ ok: false, error: '来源无效。' }, { status: 400, headers: NO_STORE });
+    }
+    patch.source = source;
   }
 
   if (Object.keys(patch).length === 0) {

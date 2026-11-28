@@ -76,6 +76,29 @@ function candidateMergeKey(candidate: ResourceCandidate, targetNodeId: number): 
   return `${candidate.url.trim().toLowerCase()}|${targetNodeId}`;
 }
 
+/** 字符级前后缀 diff，用于合并预览高亮。 */
+function diffNoteParts(
+  a: string,
+  b: string,
+): { prefix: string; aMid: string; bMid: string; suffix: string } {
+  let prefix = 0;
+  while (prefix < a.length && prefix < b.length && a[prefix] === b[prefix]) prefix += 1;
+  let suffix = 0;
+  while (
+    suffix < a.length - prefix &&
+    suffix < b.length - prefix &&
+    a[a.length - 1 - suffix] === b[b.length - 1 - suffix]
+  ) {
+    suffix += 1;
+  }
+  return {
+    prefix: a.slice(0, prefix),
+    aMid: a.slice(prefix, a.length - suffix),
+    bMid: b.slice(prefix, b.length - suffix),
+    suffix: suffix > 0 ? a.slice(a.length - suffix) : '',
+  };
+}
+
 type Viewport = { x: number; y: number; scale: number };
 
 type NodeDragState = {
@@ -3369,6 +3392,16 @@ export function MapCanvas({
                   {candidateDuplicates.map(({ draft, index, hit }) => {
                     const key = candidateMergeKey(draft.candidate, draft.targetNodeId);
                     const decision = mergeDecisions[key] ?? 'append';
+                    const candidateNote = (draft.candidate.note ?? '').trim();
+                    const diff = diffNoteParts(hit.note, candidateNote);
+                    const resultNote =
+                      decision === 'keep'
+                        ? hit.note
+                        : decision === 'replace'
+                          ? candidateNote
+                          : hit.note && candidateNote
+                            ? `${hit.note} / ${candidateNote}`
+                            : hit.note || candidateNote;
                     return (
                       <li
                         key={`${index}-${hit.resourceId}`}
@@ -3377,10 +3410,39 @@ export function MapCanvas({
                         <p className="break-all text-body text-ink">{draft.candidate.title}</p>
                         <p className="text-meta app-subtle">已存在于「{hit.nodeTitle}」</p>
                         <p className="mt-1 break-words text-meta app-muted">
-                          现有备注：{hit.note || '（空）'}
+                          现有备注：
+                          {hit.note ? (
+                            <>
+                              {diff.prefix}
+                              {diff.aMid ? (
+                                <span className="rounded-sm bg-warning-surface px-0.5 text-warning">
+                                  {diff.aMid}
+                                </span>
+                              ) : null}
+                              {diff.suffix}
+                            </>
+                          ) : (
+                            '（空）'
+                          )}
                         </p>
                         <p className="break-words text-meta app-muted">
-                          候选备注：{(draft.candidate.note ?? '').trim() || '（空）'}
+                          候选备注：
+                          {candidateNote ? (
+                            <>
+                              {diff.prefix}
+                              {diff.bMid ? (
+                                <span className="rounded-sm bg-success-surface px-0.5 text-success">
+                                  {diff.bMid}
+                                </span>
+                              ) : null}
+                              {diff.suffix}
+                            </>
+                          ) : (
+                            '（空）'
+                          )}
+                        </p>
+                        <p className="break-words text-meta text-ink">
+                          将写入：{resultNote || '（空）'}
                         </p>
                         <label className="mt-1 flex items-center gap-1.5 text-meta app-subtle">
                           处理
