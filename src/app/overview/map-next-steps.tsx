@@ -98,7 +98,7 @@ export function MapNextSteps({ items }: { items: MapNextStepItem[] }) {
                 <span className="text-meta app-subtle">{item.subject}</span>
                 {next ? (
                   <Link
-                    href={`/map?map=${item.id}`}
+                    href={`/map/${item.id}`}
                     className="text-meta text-brand underline decoration-brand underline-offset-4 hover:text-ink"
                   >
                     下一步：{next.title}（{LEVEL_LABELS[next.level]}）

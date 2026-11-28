@@ -1,0 +1,399 @@
+'use client';
+
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
+import { useEffect, useMemo, useState } from 'react';
+
+export type MapListItem = {
+  id: number;
+  filename: string;
+  mapId: number | null;
+  subject: string | null;
+  nodeCount: number;
+  updatedAt: string | null;
+  /** 章级聚合后的进度区间与掌握度；无地图时为 null。 */
+  progress: {
+    readingStart: number | null;
+    readingEnd: number | null;
+    review: number | null;
+    practice: number | null;
+  } | null;
+};
+
+type Props = {
+  documents: MapListItem[];
+  searchAvailable: boolean;
+};
+
+type WizardStep = 'choose' | 'subject';
+
+function readingPercent(
+  progress: NonNullable<MapListItem['progress']>,
+  unit: number,
+): number | null {
+  const { readingStart, readingEnd } = progress;
+  if (readingStart === null || readingEnd === null) return null;
+  if (unit < readingStart) return 0;
+  const span = Math.max(1, readingEnd - readingStart + 1);
+  return Math.round(((Math.min(unit, readingEnd) - readingStart + 1) / span) * 100);
+}
+
+function overallPercent(
+  progress: NonNullable<MapListItem['progress']>,
+  unit: number,
+): number | null {
+  const values = [readingPercent(progress, unit), progress.review, progress.practice].filter(
+    (value): value is number => value !== null,
+  );
+  if (values.length === 0) return null;
+  return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
+}
+
+export function MapList({ documents, searchAvailable }: Props) {
+  const router = useRouter();
+  const [readerUnits, setReaderUnits] = useState<Record<number, number>>({});
+
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [wizardStep, setWizardStep] = useState<WizardStep>('choose');
+  const [wizardDoc, setWizardDoc] = useState<MapListItem | null>(null);
+  const [wizardSubject, setWizardSubject] = useState('');
+  const [wizardEdition, setWizardEdition] = useState('');
+  const [wizardHasCatalog, setWizardHasCatalog] = useState(false);
+  const [wizardChapters, setWizardChapters] = useState<string[]>([]);
+  const [wizardNotice, setWizardNotice] = useState<string | null>(null);
+  const [wizardBusy, setWizardBusy] = useState(false);
+  const [wizardError, setWizardError] = useState<string | null>(null);
+  const [useSearch, setUseSearch] = useState(false);
+
+  const builtCount = useMemo(
+    () => documents.filter((document) => document.mapId !== null).length,
+    [documents],
+  );
+
+  // 阅读进度只存在 localStorage（按 documentId 记当前页/slide），列表在客户端汇总。
+  useEffect(() => {
+    const next: Record<number, number> = {};
+    for (const document of documents) {
+      if (document.mapId === null) continue;
+      try {
+        const raw = window.localStorage.getItem(`learnbase.reader.page.${document.id}`);
+        const value = raw ? Number(raw) : NaN;
+        if (Number.isInteger(value) && value > 0) next[document.id] = value;
+      } catch {
+        // localStorage 不可用时按无阅读记录处理。
+      }
+    }
+    setReaderUnits(next);
+  }, [documents]);
+
+  function openWizard(document: MapListItem) {
+    setWizardOpen(true);
+    setWizardStep('choose');
+    setWizardDoc(document);
+    setWizardSubject(document.subject ?? '');
+    setWizardEdition('');
+    setWizardHasCatalog(false);
+    setWizardChapters([]);
+    setWizardNotice(null);
+    setWizardError(null);
+    setUseSearch(false);
+  }
+
+  async function startDetect() {
+    if (!wizardDoc) return;
+    setWizardBusy(true);
+    setWizardError(null);
+    try {
+      const response = await fetch('/api/map/generate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ action: 'detect', documentId: wizardDoc.id }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | {
+            ok?: boolean;
+            hasCatalog?: boolean;
+            subject?: string;
+            edition?: string | null;
+            chapters?: string[];
+            error?: string;
+          }
+        | null;
+
+      if (!response.ok || !data?.ok) {
+        setWizardError(data?.error ?? `识别失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      setWizardHasCatalog(Boolean(data.hasCatalog));
+      setWizardChapters(data.chapters ?? []);
+      setWizardSubject(data.subject ?? '');
+      setWizardEdition(data.edition ?? '');
+      setWizardNotice(
+        data.hasCatalog
+          ? `已识别目录（${(data.chapters ?? []).length} 个章）。请确认学科与版本后开始规划。`
+          : '未从原文中识别出目录，请填写这份资料涉及的科目（与版本）后继续。',
+      );
+      setWizardStep('subject');
+    } catch {
+      setWizardError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setWizardBusy(false);
+    }
+  }
+
+  async function startPlan() {
+    if (!wizardDoc) return;
+    const subject = wizardSubject.trim();
+    if (!subject) {
+      setWizardError('请填写资料所属学科。');
+      return;
+    }
+
+    setWizardBusy(true);
+    setWizardError(null);
+    try {
+      const response = await fetch('/api/map/generate', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          action: 'plan',
+          documentId: wizardDoc.id,
+          subject,
+          edition: wizardEdition.trim(),
+          useSearch,
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; mapId?: number; error?: string }
+        | null;
+
+      if (!response.ok || !data?.ok || !data.mapId) {
+        setWizardError(data?.error ?? `规划失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      setWizardOpen(false);
+      router.push(`/map/${data.mapId}`);
+      router.refresh();
+    } catch {
+      setWizardError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setWizardBusy(false);
+    }
+  }
+
+  return (
+    <div className="mt-5">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+          资料 {documents.length} 份 · 已建图 {builtCount} 份
+        </span>
+        <span className="text-meta app-subtle">有地图的资料排在前面；点击「去建图」按资料生成路线。</span>
+      </div>
+
+      {documents.length === 0 ? (
+        <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
+          <p className="text-body font-medium text-ink">还没有资料</p>
+          <p className="mt-1 text-body app-subtle">
+            先到资料库导入 PDF / PPT / DOCX / Markdown，再回来建图。
+          </p>
+          <Link
+            href="/documents"
+            className="mt-4 inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85"
+          >
+            去导入资料
+          </Link>
+        </div>
+      ) : (
+        <ul className="mt-3 space-y-2">
+          {documents.map((document) => {
+            const unit = readerUnits[document.id] ?? 0;
+            const overall = document.progress ? overallPercent(document.progress, unit) : null;
+            return (
+              <li
+                key={document.id}
+                className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface px-4 py-3"
+              >
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-body font-medium text-ink">{document.filename}</p>
+                  <p className="mt-0.5 text-meta app-subtle">
+                    {document.mapId === null
+                      ? '未建图'
+                      : `${document.subject ?? '未填写学科'} · ${document.nodeCount} 个节点`}
+                  </p>
+                </div>
+
+                {document.mapId === null ? (
+                  <span className="shrink-0 rounded-full border border-line bg-canvas px-3 py-1 text-meta text-muted">
+                    未建图
+                  </span>
+                ) : (
+                  <div className="flex w-40 shrink-0 items-center gap-2">
+                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-canvas">
+                      <div
+                        className="h-full bg-brand"
+                        style={{ width: `${overall ?? 0}%` }}
+                      />
+                    </div>
+                    <span className="w-10 text-right text-meta app-subtle">
+                      {overall === null ? '—' : `${overall}%`}
+                    </span>
+                  </div>
+                )}
+
+                <div className="flex shrink-0 items-center gap-2">
+                  {document.mapId === null ? (
+                    <button
+                      type="button"
+                      onClick={() => openWizard(document)}
+                      className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85"
+                    >
+                      去建图
+                    </button>
+                  ) : (
+                    <>
+                      <Link
+                        href={`/map/${document.mapId}`}
+                        className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85"
+                      >
+                        查看地图
+                      </Link>
+                      <button
+                        type="button"
+                        onClick={() => openWizard(document)}
+                        className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+                      >
+                        重新建图
+                      </button>
+                    </>
+                  )}
+                </div>
+              </li>
+            );
+          })}
+        </ul>
+      )}
+
+      {wizardOpen && wizardDoc ? (
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
+          <div className="w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-card">
+            <h3 className="text-body font-semibold text-ink">建图向导</h3>
+            <p className="mt-1 break-all text-meta app-subtle">资料：{wizardDoc.filename}</p>
+
+            {wizardStep === 'choose' ? (
+              <div className="mt-3 space-y-3">
+                <p className="text-body app-muted">
+                  第一步会用资料目录判断学科；若识别不到目录，会请你填写科目与版本。
+                </p>
+                {wizardDoc.mapId !== null ? (
+                  <p className="rounded-control border border-warning-line bg-warning-surface px-3 py-2 text-meta text-warning">
+                    该资料已有地图；继续建图会覆盖原地图的节点与自定义位置。
+                  </p>
+                ) : null}
+                {wizardError ? <p className="text-meta text-danger">{wizardError}</p> : null}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setWizardOpen(false)}
+                    className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+                  >
+                    取消
+                  </button>
+                  <button
+                    type="button"
+                    disabled={wizardBusy}
+                    onClick={() => void startDetect()}
+                    className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+                  >
+                    {wizardBusy ? '识别中…' : '开始建图'}
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <div className="mt-3 space-y-3">
+                <p className="rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
+                  {wizardNotice}
+                </p>
+                <div>
+                  <label htmlFor="wizard-subject" className="block text-body font-medium text-ink">
+                    资料所属学科
+                  </label>
+                  <input
+                    id="wizard-subject"
+                    value={wizardSubject}
+                    onChange={(event) => setWizardSubject(event.target.value)}
+                    placeholder="如：高等数学"
+                    className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="wizard-edition" className="block text-body font-medium text-ink">
+                    版本（可选）
+                  </label>
+                  <input
+                    id="wizard-edition"
+                    value={wizardEdition}
+                    onChange={(event) => setWizardEdition(event.target.value)}
+                    placeholder="如：同济第七版"
+                    className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
+                  />
+                </div>
+                <label className="flex items-start gap-2 rounded-control border border-line bg-canvas px-3 py-2 text-body text-ink">
+                  <input
+                    type="checkbox"
+                    checked={useSearch}
+                    disabled={!searchAvailable}
+                    onChange={(event) => setUseSearch(event.target.checked)}
+                    className="mt-1"
+                  />
+                  <span>
+                    <span className="font-medium">网上检索（可选）</span>
+                    <span className="mt-0.5 block text-meta app-subtle">
+                      {searchAvailable
+                        ? '勾选后按科目/章节标题检索网课与资料摘要，仅发送派生文本；检索失败会自动降级为仅用模型知识。'
+                        : '联网检索未开启或未配置 API Key，请先到设置页开启后使用。'}
+                    </span>
+                  </span>
+                </label>
+
+                {wizardHasCatalog && wizardChapters.length > 0 ? (
+                  <details className="rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
+                    <summary className="cursor-pointer">已识别章节（{wizardChapters.length}）</summary>
+                    <ul className="mt-2 list-inside list-disc space-y-1">
+                      {wizardChapters.map((chapter) => (
+                        <li key={chapter}>{chapter}</li>
+                      ))}
+                    </ul>
+                  </details>
+                ) : null}
+                <p className="text-meta app-subtle">
+                  第二步会把资料原文摘录发送到你配置的模型服务商，用于规划路线（不会生成资料之外的内容为节点）。
+                </p>
+                {wizardError ? <p className="text-meta text-danger">{wizardError}</p> : null}
+                <div className="flex justify-end gap-2">
+                  <button
+                    type="button"
+                    disabled={wizardBusy}
+                    onClick={() => setWizardStep('choose')}
+                    className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+                  >
+                    上一步
+                  </button>
+                  <button
+                    type="button"
+                    disabled={wizardBusy}
+                    onClick={() => void startPlan()}
+                    className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+                  >
+                    {wizardBusy ? '规划中…' : '开始规划'}
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}

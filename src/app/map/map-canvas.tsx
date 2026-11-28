@@ -2,31 +2,24 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type KeyboardEvent as ReactKeyboardEvent,
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  MouseEvent as ReactMouseEvent,
+  PointerEvent as ReactPointerEvent,
 } from 'react';
 import type {
   LearningMap,
   LocationOption,
   MapLevel,
   MapNodeRecord,
-  MapSummary,
+  MapNoteRecord,
 } from '@/lib/map/repository';
-import {
-  buildZones,
-  chapterLabel,
-  computeLocks,
-  nextStepForMap,
-  type Track,
-} from '@/lib/map/next-step';
+import { computeLocks, nextStepForMap } from '@/lib/map/next-step';
+import { layoutTree, ROOT_ID, type Box } from '@/lib/map/layout';
 import { locationToFocusToken } from '@/lib/source-location';
 
 const FREE_MODE_KEY = 'learnbase.map.freeMode';
+const VIEWPORT_PREFIX = 'learnbase.map.canvas.';
 
 type DisplayMode = 'normal' | 'free' | 'sprint';
 
@@ -37,22 +30,40 @@ const DISPLAY_MODE_OPTIONS: Array<{ value: DisplayMode; label: string; hint: str
   { value: 'sprint', label: '冲刺', hint: '隐藏锁并淡化已完成节点，便于复习冲刺' },
 ];
 
-type DocumentOption = { id: number; filename: string };
-
 type Props = {
-  maps: MapSummary[];
-  map: LearningMap | null;
-  documents: DocumentOption[];
+  map: LearningMap;
+  notes: MapNoteRecord[];
   searchAvailable: boolean;
   locations: LocationOption[];
 };
-
-type WizardStep = 'choose' | 'subject';
 
 type AddTarget = {
   parentId: number | null;
   parentTitle: string | null;
   level: MapLevel;
+};
+
+type Viewport = { x: number; y: number; scale: number };
+
+type NodeDragState = {
+  id: number;
+  startClientX: number;
+  startClientY: number;
+  originX: number;
+  originY: number;
+  lastX: number;
+  lastY: number;
+  moved: boolean;
+};
+
+type NoteDragState = {
+  id: number;
+  startClientX: number;
+  startClientY: number;
+  originX: number;
+  originY: number;
+  lastX: number;
+  lastY: number;
 };
 
 const LEVEL_LABELS: Record<MapLevel, string> = {
@@ -128,52 +139,12 @@ type NodeVisualState = 'locked' | 'done' | 'next' | 'idle';
 /** 节点卡视觉：锁定灰红、完成绿、下一步高亮描边；冲刺模式淡化已完成节点。 */
 function nodeCardClass(state: NodeVisualState, dimmed = false): string {
   const base =
-    'flex h-16 w-full items-center gap-2 rounded-control border px-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand';
+    'flex w-full items-center gap-2 rounded-control border px-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand';
   const dim = dimmed ? ' opacity-60' : '';
   if (state === 'locked') return `${base} border-danger-line bg-danger-surface/50 text-muted hover:bg-danger-surface${dim}`;
   if (state === 'done') return `${base} border-success-line bg-success-surface text-ink${dim}`;
   if (state === 'next') return `${base} border-brand bg-brand/5 text-ink ring-2 ring-brand/40${dim}`;
   return `${base} border-line bg-surface text-ink hover:border-line-strong hover:bg-canvas${dim}`;
-}
-
-/**
- * 轨道内相邻节点之间的 SVG 正交折线（固定生成，不做自动布线）。
- * href 非空时在折点显示圆点，并可点击跳转到来源原文位置。
- */
-function TrackConnector({ href }: { href: string | null }) {
-  const graphic = (
-    <svg width="28" height="24" viewBox="0 0 28 24" fill="none" className="text-warning">
-      <polyline
-        points="14,0 14,6 20,6 20,18 14,18 14,24"
-        stroke="currentColor"
-        strokeWidth="1.5"
-        strokeLinejoin="round"
-        strokeLinecap="round"
-      />
-      {href ? <circle cx="20" cy="12" r="2.5" className="fill-brand" /> : null}
-    </svg>
-  );
-
-  if (!href) {
-    return (
-      <div className="flex h-6 items-center justify-center" aria-hidden>
-        {graphic}
-      </div>
-    );
-  }
-
-  return (
-    <div className="flex h-6 items-center justify-center">
-      <Link
-        href={href}
-        title="打开来源原文位置"
-        aria-label="打开来源原文位置"
-        className="rounded-full p-0.5 transition-opacity hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
-      >
-        {graphic}
-      </Link>
-    </div>
-  );
 }
 
 function StatusIcon({ state }: { state: NodeVisualState }) {
@@ -216,24 +187,12 @@ function difficultyClass(value: number): string {
   return 'border-danger-line bg-danger-surface text-danger';
 }
 
-export function MapWorkspace({ maps, map, documents, searchAvailable, locations }: Props) {
+export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations }: Props) {
   const router = useRouter();
 
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-
-  const [wizardOpen, setWizardOpen] = useState(false);
-  const [wizardStep, setWizardStep] = useState<WizardStep>('choose');
-  const [wizardDoc, setWizardDoc] = useState('');
-  const [wizardSubject, setWizardSubject] = useState('');
-  const [wizardEdition, setWizardEdition] = useState('');
-  const [wizardHasCatalog, setWizardHasCatalog] = useState(false);
-  const [wizardChapters, setWizardChapters] = useState<string[]>([]);
-  const [wizardNotice, setWizardNotice] = useState<string | null>(null);
-  const [wizardBusy, setWizardBusy] = useState(false);
-  const [wizardError, setWizardError] = useState<string | null>(null);
-  const [useSearch, setUseSearch] = useState(false);
 
   const [resourceLevel, setResourceLevel] = useState<MapLevel>('chapter');
   const [resourceBusy, setResourceBusy] = useState(false);
@@ -253,7 +212,6 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
   const [addError, setAddError] = useState<string | null>(null);
 
   const [displayMode, setDisplayMode] = useState<DisplayMode>('normal');
-  const [hideDone, setHideDone] = useState(false);
   const [focusNodeId, setFocusNodeId] = useState<number | null>(null);
   const focusReturnRef = useRef<HTMLElement | null>(null);
 
@@ -277,9 +235,27 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
 
   const [bindingTarget, setBindingTarget] = useState<MapNodeRecord | null>(null);
 
-  const nodes = map?.nodes ?? [];
+  // 画布视口与交互状态。
+  const [viewport, setViewport] = useState<Viewport>({ x: 0, y: 0, scale: 1 });
+  const [canvasSize, setCanvasSize] = useState({ width: 0, height: 0 });
+  const canvasRef = useRef<HTMLDivElement | null>(null);
+  const viewportReadyRef = useRef(false);
+  const panRef = useRef<{ startClientX: number; startClientY: number; originX: number; originY: number } | null>(null);
+  const [isPanning, setIsPanning] = useState(false);
+  const nodeDragRef = useRef<NodeDragState | null>(null);
+  const [draggingNodeId, setDraggingNodeId] = useState<number | null>(null);
+  const suppressClickRef = useRef(0);
+  const [localPositions, setLocalPositions] = useState<Record<number, { x: number; y: number }>>({});
+  const [outOfScopeOpen, setOutOfScopeOpen] = useState(false);
+
+  // 便签：本地状态与服务端同步，支持乐观新增与内联编辑。
+  const [noteItems, setNoteItems] = useState<MapNoteRecord[]>(initialNotes);
+  const [noteDrafts, setNoteDrafts] = useState<Record<number, string>>({});
+  const noteDragRef = useRef<NoteDragState | null>(null);
+  const [draggingNoteId, setDraggingNoteId] = useState<number | null>(null);
+
+  const nodes = map.nodes;
   const freeMode = displayMode !== 'normal';
-  const zones = useMemo(() => buildZones(nodes), [nodes]);
   const locks = useMemo(() => computeLocks(nodes, freeMode), [nodes, freeMode]);
   const nextStep = useMemo(() => nextStepForMap(nodes, freeMode), [nodes, freeMode]);
   const focusNode = useMemo(
@@ -299,25 +275,51 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
     return current && current.level === 'chapter' ? current : null;
   }, [focusNode, nodes]);
 
-  // 「只看未完成」：过滤已完成节点；整条轨道或整章都完成时一并收起。
-  const visibleZones = useMemo(() => {
-    return zones.flatMap((zone, zoneIndex) => {
-      if (!hideDone) return [{ zone, zoneIndex }];
-      const tracks = zone.tracks
-        .map((track) => ({ ...track, nodes: track.nodes.filter((node) => !node.doneByUser) }))
-        .filter((track) => track.nodes.length > 0);
-      return tracks.length > 0 ? [{ zone: { ...zone, tracks }, zoneIndex }] : [];
-    });
-  }, [zones, hideDone]);
+  const layout = useMemo(
+    () =>
+      layoutTree(
+        nodes.map((node) => {
+          const override = localPositions[node.id];
+          return {
+            id: node.id,
+            parentId: node.parentId,
+            level: node.level,
+            ordinal: node.ordinal,
+            posX: override ? override.x : node.posX,
+            posY: override ? override.y : node.posY,
+          };
+        }),
+      ),
+    [nodes, localPositions],
+  );
 
-  const mapIds = useMemo(() => new Set(maps.map((item) => item.documentId)), [maps]);
+  const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+
+  // 服务端刷新后同步便签；节点坐标落库后清掉本地拖拽覆盖。
+  useEffect(() => {
+    setNoteItems(initialNotes);
+    setNoteDrafts({});
+  }, [initialNotes]);
+
+  useEffect(() => {
+    setLocalPositions((current) => {
+      let changed = false;
+      const next = { ...current };
+      for (const key of Object.keys(current)) {
+        const id = Number(key);
+        const node = nodeById.get(id);
+        const pos = current[id];
+        if (!node || (node.posX === Math.round(pos.x) && node.posY === Math.round(pos.y))) {
+          delete next[id];
+          changed = true;
+        }
+      }
+      return changed ? next : current;
+    });
+  }, [nodeById]);
 
   // 阅读进度来自阅读页写入的 localStorage（按文档记录当前页/slide）。
   useEffect(() => {
-    if (!map) {
-      setReaderUnit(null);
-      return;
-    }
     try {
       const raw = window.localStorage.getItem(`learnbase.reader.page.${map.documentId}`);
       const value = raw ? Number(raw) : NaN;
@@ -325,7 +327,7 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
     } catch {
       setReaderUnit(null);
     }
-  }, [map?.documentId, map?.updatedAt]);
+  }, [map.documentId, map.updatedAt]);
 
   // 显示模式：正常 / 自由模式 / 冲刺，刷新后保持（localStorage）。
   useEffect(() => {
@@ -392,124 +394,370 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
     await callNodes('PATCH', { parentId: node.parentId, orderedIds: ordered });
   }
 
-  function openWizard() {
-    setWizardOpen(true);
-    setWizardStep('choose');
-    setWizardDoc(map ? String(map.documentId) : documents[0] ? String(documents[0].id) : '');
-    setWizardSubject('');
-    setWizardEdition('');
-    setWizardHasCatalog(false);
-    setWizardChapters([]);
-    setWizardNotice(null);
-    setWizardError(null);
-    setUseSearch(false);
-  }
+  // ── 画布视口：平移、缩放、复位与持久化 ──────────────────────────
 
-  async function startDetect() {
-    const documentId = Number(wizardDoc);
-    if (!Number.isInteger(documentId) || documentId <= 0) {
-      setWizardError('请先选择要建图的资料。');
-      return;
-    }
+  const fitView = useCallback(() => {
+    const element = canvasRef.current;
+    if (!element) return;
+    const width = element.clientWidth;
+    const height = element.clientHeight;
+    if (width <= 0 || height <= 0) return;
+    const { bounds } = layout;
+    const pad = 72;
+    const scale = Math.min(
+      1.15,
+      Math.max(
+        0.3,
+        Math.min(
+          (width - pad * 2) / Math.max(bounds.width, 1),
+          (height - pad * 2) / Math.max(bounds.height, 1),
+        ),
+      ),
+    );
+    setViewport({
+      scale,
+      x: width / 2 - (bounds.minX + bounds.width / 2) * scale,
+      y: height / 2 - (bounds.minY + bounds.height / 2) * scale,
+    });
+  }, [layout]);
 
-    setWizardBusy(true);
-    setWizardError(null);
+  useEffect(() => {
+    const element = canvasRef.current;
+    if (!element) return;
+    const observer = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect) setCanvasSize({ width: rect.width, height: rect.height });
+    });
+    observer.observe(element);
+    setCanvasSize({ width: element.clientWidth, height: element.clientHeight });
+    return () => observer.disconnect();
+  }, []);
+
+  // 首次挂载：优先恢复 localStorage 视口，否则适配画布。
+  useEffect(() => {
+    if (viewportReadyRef.current || canvasSize.width === 0 || canvasSize.height === 0) return;
+    viewportReadyRef.current = true;
     try {
-      const response = await fetch('/api/map/generate', {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ action: 'detect', documentId }),
-      });
-      const data = (await response.json().catch(() => null)) as
-        | {
-            ok?: boolean;
-            hasCatalog?: boolean;
-            subject?: string;
-            edition?: string | null;
-            chapters?: string[];
-            error?: string;
-          }
-        | null;
-
-      if (!response.ok || !data?.ok) {
-        setWizardError(data?.error ?? `识别失败（HTTP ${response.status}）。`);
-        return;
+      const raw = window.localStorage.getItem(`${VIEWPORT_PREFIX}${map.id}`);
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<Viewport>;
+        if (
+          typeof parsed.x === 'number' &&
+          Number.isFinite(parsed.x) &&
+          typeof parsed.y === 'number' &&
+          Number.isFinite(parsed.y) &&
+          typeof parsed.scale === 'number' &&
+          Number.isFinite(parsed.scale) &&
+          parsed.scale > 0
+        ) {
+          setViewport({ x: parsed.x, y: parsed.y, scale: parsed.scale });
+          return;
+        }
       }
-
-      setWizardHasCatalog(Boolean(data.hasCatalog));
-      setWizardChapters(data.chapters ?? []);
-      setWizardSubject(data.subject ?? '');
-      setWizardEdition(data.edition ?? '');
-      setWizardNotice(
-        data.hasCatalog
-          ? `已识别目录（${(data.chapters ?? []).length} 个章）。请确认学科与版本后开始规划。`
-          : '未从原文中识别出目录，请填写这份资料涉及的科目（与版本）后继续。',
-      );
-      setWizardStep('subject');
     } catch {
-      setWizardError('请求失败，请确认本地服务仍在运行。');
-    } finally {
-      setWizardBusy(false);
+      // 忽略损坏的视口缓存。
+    }
+    fitView();
+  }, [canvasSize, fitView, map.id]);
+
+  useEffect(() => {
+    if (!viewportReadyRef.current) return;
+    const timer = window.setTimeout(() => {
+      try {
+        window.localStorage.setItem(`${VIEWPORT_PREFIX}${map.id}`, JSON.stringify(viewport));
+      } catch {
+        // localStorage 不可用时只保留当前会话视口。
+      }
+    }, 200);
+    return () => window.clearTimeout(timer);
+  }, [viewport, map.id]);
+
+  // 滚轮缩放：以指针为锚点，原生监听以阻止页面滚动。
+  useEffect(() => {
+    const element = canvasRef.current;
+    if (!element) return;
+    const target = element;
+    function onWheel(event: WheelEvent) {
+      event.preventDefault();
+      const rect = target.getBoundingClientRect();
+      setViewport((current) => {
+        const pointerX = event.clientX - rect.left;
+        const pointerY = event.clientY - rect.top;
+        const nextScale = Math.min(
+          1.8,
+          Math.max(0.3, current.scale * (event.deltaY < 0 ? 1.12 : 1 / 1.12)),
+        );
+        const worldX = (pointerX - current.x) / current.scale;
+        const worldY = (pointerY - current.y) / current.scale;
+        return {
+          scale: nextScale,
+          x: pointerX - worldX * nextScale,
+          y: pointerY - worldY * nextScale,
+        };
+      });
+    }
+    element.addEventListener('wheel', onWheel, { passive: false });
+    return () => element.removeEventListener('wheel', onWheel);  }, []);
+
+  function beginPan(event: ReactPointerEvent<HTMLDivElement>) {
+    if (event.button !== 0) return;
+    event.currentTarget.setPointerCapture(event.pointerId);
+    panRef.current = {
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      originX: viewport.x,
+      originY: viewport.y,
+    };
+    setIsPanning(true);
+  }
+
+  function movePan(event: ReactPointerEvent<HTMLDivElement>) {
+    const pan = panRef.current;
+    if (!pan) return;
+    setViewport((current) => ({
+      ...current,
+      x: pan.originX + (event.clientX - pan.startClientX),
+      y: pan.originY + (event.clientY - pan.startClientY),
+    }));
+  }
+
+  function endPan() {
+    panRef.current = null;
+    setIsPanning(false);
+  }
+
+  function handleCanvasDoubleClick(event: ReactMouseEvent<HTMLDivElement>) {
+    const target = event.target as HTMLElement;
+    if (target.closest('[data-canvas-item]')) return;
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const worldX = (event.clientX - rect.left - viewport.x) / viewport.scale;
+    const worldY = (event.clientY - rect.top - viewport.y) / viewport.scale;
+    void createNote(null, worldX, worldY);
+  }
+
+  // ── 节点拖拽定位 ────────────────────────────────────────────
+
+  function beginNodeDrag(
+    event: ReactPointerEvent<HTMLButtonElement>,
+    node: MapNodeRecord,
+    box: Box,
+  ) {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    nodeDragRef.current = {
+      id: node.id,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      originX: box.x,
+      originY: box.y,
+      lastX: box.x,
+      lastY: box.y,
+      moved: false,
+    };
+    suppressClickRef.current = 0;
+    setDraggingNodeId(node.id);
+  }
+
+  function moveNodeDrag(event: ReactPointerEvent<HTMLButtonElement>) {
+    const drag = nodeDragRef.current;
+    if (!drag) return;
+    const dx = (event.clientX - drag.startClientX) / viewport.scale;
+    const dy = (event.clientY - drag.startClientY) / viewport.scale;
+    if (!drag.moved && Math.hypot(dx, dy) < 4) return;
+    drag.moved = true;
+    drag.lastX = drag.originX + dx;
+    drag.lastY = drag.originY + dy;
+    setLocalPositions((current) => ({
+      ...current,
+      [drag.id]: { x: drag.lastX, y: drag.lastY },
+    }));
+  }
+
+  async function endNodeDrag(
+    event: ReactPointerEvent<HTMLButtonElement>,
+    node: MapNodeRecord,
+  ) {
+    const drag = nodeDragRef.current;
+    if (!drag) return;
+    nodeDragRef.current = null;
+    setDraggingNodeId(null);
+    if (!drag.moved) return;
+
+    suppressClickRef.current = Date.now() + 300;
+    const result = await callNodes('PATCH', {
+      nodeId: node.id,
+      posX: Math.round(drag.lastX),
+      posY: Math.round(drag.lastY),
+    });
+    if (!result) {
+      setLocalPositions((current) => {
+        const next = { ...current };
+        delete next[node.id];
+        return next;
+      });
     }
   }
 
-  async function startPlan() {
-    const documentId = Number(wizardDoc);
-    const subject = wizardSubject.trim();
-    if (!Number.isInteger(documentId) || documentId <= 0) {
-      setWizardError('请先选择要建图的资料。');
-      return;
-    }
-    if (!subject) {
-      setWizardError('请填写资料所属学科。');
-      return;
-    }
+  async function resetPositions() {
+    if (!window.confirm('清空全部自定义节点位置，回到自动树布局？')) return;
+    setLocalPositions({});
+    await callNodes('PATCH', { resetPositions: true });
+  }
 
-    setWizardBusy(true);
-    setWizardError(null);
+  // ── 便签 CRUD 与拖拽 ───────────────────────────────────────
+
+  function notePosition(note: MapNoteRecord): { x: number; y: number } {
+    if (note.nodeId === null) return { x: note.x, y: note.y };
+    const box = layout.byId.get(note.nodeId);
+    return box ? { x: box.x + note.x, y: box.y + note.y } : { x: note.x, y: note.y };
+  }
+
+  async function patchNote(
+    noteId: number,
+    patch: { text?: string; x?: number; y?: number },
+  ): Promise<boolean> {
     try {
-      const response = await fetch('/api/map/generate', {
-        method: 'POST',
+      const response = await fetch(`/api/map/${map.id}/notes`, {
+        method: 'PATCH',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({
-          action: 'plan',
-          documentId,
-          subject,
-          edition: wizardEdition.trim(),
-          useSearch,
-        }),
+        body: JSON.stringify({ noteId, ...patch }),
       });
       const data = (await response.json().catch(() => null)) as
-        | {
-            ok?: boolean;
-            mapId?: number;
-            nodeCount?: number;
-            searchNotice?: string | null;
-            error?: string;
-          }
+        | { ok?: boolean; error?: string }
         | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `保存便签失败（HTTP ${response.status}）。`);
+        router.refresh();
+        return false;
+      }
+      router.refresh();
+      return true;
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+      return false;
+    }
+  }
 
-      if (!response.ok || !data?.ok || !data.mapId) {
-        setWizardError(data?.error ?? `规划失败（HTTP ${response.status}）。`);
+  async function createNote(nodeId: number | null, x: number, y: number) {
+    const text = '双击便签编辑内容…';
+    setError(null);
+    try {
+      const response = await fetch(`/api/map/${map.id}/notes`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nodeId, x, y, text }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; id?: number; error?: string }
+        | null;
+      if (!response.ok || !data?.ok || !data.id) {
+        setError(data?.error ?? `新建便签失败（HTTP ${response.status}）。`);
         return;
       }
-
-      setWizardOpen(false);
-      setNotice(data.searchNotice ?? null);
-      router.push(`/map?map=${data.mapId}`);
+      const note: MapNoteRecord = {
+        id: data.id,
+        mapId: map.id,
+        nodeId,
+        x: Math.round(x),
+        y: Math.round(y),
+        text,
+        createdAt: new Date().toISOString(),
+      };
+      setNoteItems((current) => [...current, note]);
+      setNoteDrafts((current) => ({ ...current, [note.id]: text }));
       router.refresh();
     } catch {
-      setWizardError('请求失败，请确认本地服务仍在运行。');
-    } finally {
-      setWizardBusy(false);
+      setError('请求失败，请确认本地服务仍在运行。');
     }
+  }
+
+  function addNoteForNode(node: MapNodeRecord) {
+    const count = noteItems.filter((note) => note.nodeId === node.id).length;
+    void createNote(node.id, 252, 10 + count * 62);
+  }
+
+  async function saveNoteText(note: MapNoteRecord) {
+    const draft = noteDrafts[note.id];
+    if (draft === undefined || draft.trim() === note.text) return;
+    const text = draft.trim();
+    if (!text) {
+      setNotice('便签内容不能为空，已恢复上一次内容。');
+      setNoteDrafts((current) => ({ ...current, [note.id]: note.text }));
+      return;
+    }
+    setNoteItems((current) =>
+      current.map((item) => (item.id === note.id ? { ...item, text } : item)),
+    );
+    await patchNote(note.id, { text });
+  }
+
+  async function removeNote(noteId: number) {
+    if (!window.confirm('删除这条便签？')) return;
+    try {
+      const response = await fetch(`/api/map/${map.id}/notes`, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ noteId }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; error?: string }
+        | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `删除便签失败（HTTP ${response.status}）。`);
+        return;
+      }
+      setNoteItems((current) => current.filter((note) => note.id !== noteId));
+      router.refresh();
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    }
+  }
+
+  function beginNoteDrag(event: ReactPointerEvent<HTMLElement>, note: MapNoteRecord) {
+    if (event.button !== 0) return;
+    event.stopPropagation();
+    event.currentTarget.setPointerCapture(event.pointerId);
+    noteDragRef.current = {
+      id: note.id,
+      startClientX: event.clientX,
+      startClientY: event.clientY,
+      originX: note.x,
+      originY: note.y,
+      lastX: note.x,
+      lastY: note.y,
+    };
+    setDraggingNoteId(note.id);
+  }
+
+  function moveNoteDrag(event: ReactPointerEvent<HTMLElement>) {
+    const drag = noteDragRef.current;
+    if (!drag) return;
+    const dx = (event.clientX - drag.startClientX) / viewport.scale;
+    const dy = (event.clientY - drag.startClientY) / viewport.scale;
+    drag.lastX = drag.originX + dx;
+    drag.lastY = drag.originY + dy;
+    setNoteItems((current) =>
+      current.map((note) =>
+        note.id === drag.id ? { ...note, x: drag.lastX, y: drag.lastY } : note,
+      ),
+    );
+  }
+
+  async function endNoteDrag(event: ReactPointerEvent<HTMLElement>, note: MapNoteRecord) {
+    const drag = noteDragRef.current;
+    if (!drag) return;
+    noteDragRef.current = null;
+    setDraggingNoteId(null);
+    if (Math.hypot(drag.lastX - drag.originX, drag.lastY - drag.originY) < 1) return;
+    await patchNote(note.id, { x: Math.round(drag.lastX), y: Math.round(drag.lastY) });
   }
 
   async function callNodes(
     method: 'POST' | 'PATCH' | 'DELETE',
     body: Record<string, unknown>,
   ): Promise<Record<string, unknown> | null> {
-    if (!map) return null;
     setBusy(true);
     setError(null);
     try {
@@ -787,47 +1035,8 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
     }
   }
 
-  /** 方向键在轨道内上下、跨轨道左右移动焦点；Enter / Space 由 button 原生打开面板。 */
-  function handleNodeKeyDown(
-    event: ReactKeyboardEvent<HTMLButtonElement>,
-    zoneIndex: number,
-    trackIndex: number,
-    nodeIndex: number,
-  ) {
-    const deltas: Record<string, [number, number, number]> = {
-      ArrowUp: [0, 0, -1],
-      ArrowDown: [0, 0, 1],
-      ArrowLeft: [0, -1, 0],
-      ArrowRight: [0, 1, 0],
-    };
-    const delta = deltas[event.key];
-    if (!delta) return;
-
-    event.preventDefault();
-    const zone = zoneIndex + delta[0];
-    const track = trackIndex + delta[1];
-    const index = nodeIndex + delta[2];
-    const selector = `[data-map-zone="${zone}"][data-map-track="${track}"][data-map-node="${index}"]`;
-    let target = document.querySelector<HTMLButtonElement>(selector);
-
-    // 左右移动时相邻轨道节点更短，则落到该轨道最后一个节点。
-    if (!target && delta[1] !== 0) {
-      const inTrack = document.querySelectorAll<HTMLButtonElement>(
-        `[data-map-zone="${zone}"][data-map-track="${track}"]`,
-      );
-      target = inTrack[inTrack.length - 1] ?? null;
-    }
-
-    target?.focus();
-  }
-
-  /** 单个节点卡（一行 64px）：序号 + 标题 + 难度徽标 + 完成状态。 */
-  function renderNodeCard(
-    node: MapNodeRecord,
-    zoneIndex: number,
-    trackIndex: number,
-    nodeIndex: number,
-  ) {
+  /** 画布中的节点卡：绝对定位，拖动改变坐标；点击打开聚焦面板。 */
+  function renderNodeCard(node: MapNodeRecord, box: Box) {
     const info = locks.get(node.id);
     const isNext = nextStep?.node.id === node.id;
     const state: NodeVisualState = info?.locked
@@ -840,120 +1049,84 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
     const dimmed = displayMode === 'sprint' && node.doneByUser;
 
     return (
-      <button
-        type="button"
-        onClick={() => requestFocus(node)}
-        onKeyDown={(event) => handleNodeKeyDown(event, zoneIndex, trackIndex, nodeIndex)}
-        className={nodeCardClass(state, dimmed)}
-        title={node.title}
-        data-map-zone={zoneIndex}
-        data-map-track={trackIndex}
-        data-map-node={nodeIndex}
-        aria-label={`${LEVEL_LABELS[node.level]} ${node.title}（${stateLabel(state)}）`}
+      <div
+        key={node.id}
+        data-canvas-item
+        className="absolute"
+        style={{ left: box.x, top: box.y, width: box.width, height: box.height }}
       >
-        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-meta app-subtle">
-          {node.ordinal + 1}
-        </span>
-        <span
-          className={`min-w-0 flex-1 truncate text-body ${node.doneByUser ? 'line-through' : ''}`}
-        >
-          {node.title}
-        </span>
-        <span
-          className={`shrink-0 rounded-full border px-1.5 py-0.5 text-meta ${difficultyClass(node.difficulty)}`}
-          title={`难度 ${node.difficulty}（1 最易，5 最难）`}
-        >
-          {node.difficulty}
-        </span>
-        <span className="flex w-14 shrink-0 items-center justify-end gap-1 text-meta app-subtle">
-          <StatusIcon state={state} />
-          <span className={state === 'locked' ? 'text-danger' : state === 'next' ? 'text-brand' : ''}>
-            {stateLabel(state)}
-          </span>
-        </span>
-      </button>
-    );
-  }
-
-  /** 一条轨道：节 + 其下小节自上而下排列，节点间用 SVG 正交折线连接。 */
-  function renderTrack(
-    track: Track<MapNodeRecord>,
-    chapter: MapNodeRecord,
-    zoneIndex: number,
-    trackIndex: number,
-  ) {
-    if (!track.section) {
-      return (
         <button
-          key={`empty-${chapter.id}`}
           type="button"
-          disabled={busy}
-          onClick={() => openAdd(chapter, 'section')}
-          className="flex h-16 w-72 shrink-0 items-center justify-center rounded-control border border-dashed border-line-strong bg-canvas text-meta text-muted hover:border-brand hover:text-brand disabled:opacity-60"
+          onClick={() => {
+            if (Date.now() < suppressClickRef.current) return;
+            requestFocus(node);
+          }}
+          onPointerDown={(event) => beginNodeDrag(event, node, box)}
+          onPointerMove={moveNodeDrag}
+          onPointerUp={(event) => void endNodeDrag(event, node)}
+          className={`${nodeCardClass(state, dimmed)} h-full cursor-grab touch-none ${
+            draggingNodeId === node.id ? 'cursor-grabbing shadow-card' : ''
+          }`}
+          title={node.title}
+          aria-label={`${LEVEL_LABELS[node.level]} ${node.title}（${stateLabel(state)}）`}
         >
-          本章还没有节，点此新增
+          <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-meta app-subtle">
+            {node.ordinal + 1}
+          </span>
+          <span
+            className={`min-w-0 flex-1 truncate text-body ${node.doneByUser ? 'line-through' : ''}`}
+          >
+            {node.title}
+          </span>
+          <span
+            className={`shrink-0 rounded-full border px-1.5 py-0.5 text-meta ${difficultyClass(node.difficulty)}`}
+            title={`难度 ${node.difficulty}（1 最易，5 最难）`}
+          >
+            {node.difficulty}
+          </span>
+          <span className="flex w-14 shrink-0 items-center justify-end gap-1 text-meta app-subtle">
+            <StatusIcon state={state} />
+            <span className={state === 'locked' ? 'text-danger' : state === 'next' ? 'text-brand' : ''}>
+              {stateLabel(state)}
+            </span>
+          </span>
         </button>
-      );
-    }
-
-    return (
-      <div key={`track-${track.section.id}`} className="flex w-72 shrink-0 flex-col">
-        {track.nodes.map((node, index) => {
-          const previous = index > 0 ? track.nodes[index - 1] : null;
-          const boundNode =
-            previous?.documentId && previous.location
-              ? previous
-              : node.documentId && node.location
-                ? node
-                : null;
-          return (
-            <div key={node.id} className="flex flex-col">
-              {index > 0 ? (
-                <TrackConnector href={boundNode ? nodeTitleHref(boundNode) : null} />
-              ) : null}
-              {renderNodeCard(node, zoneIndex, trackIndex, index)}
-            </div>
-          );
-        })}
       </div>
     );
   }
 
-  return (
-    <div className="mt-5">
-      <div className="flex flex-wrap items-center gap-2">
-        {maps.length > 0 ? (
-          <>
-            <label htmlFor="map-select" className="text-meta app-subtle">
-              地图
-            </label>
-            <select
-              id="map-select"
-              value={map ? String(map.id) : ''}
-              onChange={(event) => {
-                const value = event.target.value;
-                router.push(value ? `/map?map=${value}` : '/map');
-              }}
-              className="h-9 max-w-xs rounded-control border border-line-strong bg-surface px-2 text-body text-ink"
-            >
-              {maps.map((item) => (
-                <option key={item.id} value={item.id}>
-                  {item.filename} · {item.subject}（{item.nodeCount} 节点）
-                </option>
-              ))}
-            </select>
-          </>
-        ) : (
-          <span className="text-meta app-subtle">还没有学习地图</span>
-        )}
+  /** 连线上的原文跳转点：任一端绑定原文位置时显示。 */
+  function edgeHref(edge: { parentId: number; childId: number }): string | null {
+    const child = edge.childId === ROOT_ID ? null : nodeById.get(edge.childId);
+    const parent = edge.parentId === ROOT_ID ? null : nodeById.get(edge.parentId);
+    const bound =
+      child?.documentId && child.location
+        ? child
+        : parent?.documentId && parent.location
+          ? parent
+          : null;
+    return bound ? nodeTitleHref(bound) : null;
+  }
 
-        <button
-          type="button"
-          onClick={openWizard}
-          className="ml-auto inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85"
+  return (
+    <div className="mt-4">
+      <div className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface px-4 py-3">
+        <Link
+          href="/map"
+          className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
         >
-          {map ? '重新建图' : '建图向导'}
-        </button>
+          ← 地图清单
+        </Link>
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-body font-semibold text-ink">{map.filename}</p>
+          <p className="mt-0.5 text-meta app-subtle">
+            {map.subject}
+            {map.edition ? ` · ${map.edition}` : ''} · {nodes.length} 个节点
+          </p>
+        </div>
+        <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+          {map.hasCatalog ? '已识别目录' : '未识别目录（学科由用户填写）'}
+        </span>
       </div>
 
       <div aria-live="polite" className="mt-3 space-y-2 empty:mt-0">
@@ -969,8 +1142,28 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
         ) : null}
       </div>
 
-      {map ? (
-        <div className="mt-3 flex flex-wrap items-center gap-2 rounded-control border border-line bg-surface px-3 py-2">
+      <div className="mt-3 flex flex-wrap items-stretch gap-2">
+        <div className="min-w-0 flex-1 rounded-control border border-brand/40 bg-brand/5 px-3 py-2 text-body">
+          {nextStep ? (
+            <>
+              下一步学什么：
+              <button
+                type="button"
+                onClick={() => requestFocus(nextStep.node)}
+                className="font-semibold text-ink underline decoration-brand underline-offset-4 hover:text-brand"
+              >
+                {nextStep.node.title}
+              </button>
+              <span className="ml-1 text-meta app-subtle">
+                （{LEVEL_LABELS[nextStep.node.level]} · {nextStep.chapter.title}）
+              </span>
+            </>
+          ) : (
+            <span className="app-muted">路线上的节点都已标记完成。</span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 rounded-control border border-line bg-surface px-3 py-2">
           <label htmlFor="resource-level" className="text-meta app-subtle">
             外部资源层级
           </label>
@@ -1003,194 +1196,260 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
           ) : null}
           {resourceNotice ? <span className="text-meta app-muted">{resourceNotice}</span> : null}
         </div>
-      ) : null}
+      </div>
 
-      {!map ? (
-        <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
-          <p className="text-body font-medium text-ink">还没有学习地图</p>
-          <p className="mt-1 text-body app-subtle">
-            选择一份已解析的资料，让 AI 按「章 → 节 → 小节」规划路线；也可以稍后手工增删节点。
-          </p>
-        </div>
-      ) : (
-        <>
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <span className="text-meta app-subtle">显示模式</span>
-            <div
-              role="group"
-              aria-label="地图显示模式"
-              className="inline-flex items-center rounded-control border border-line bg-surface p-0.5 text-meta"
+      <div className="mt-3 flex flex-wrap items-center gap-3">
+        <span className="text-meta app-subtle">显示模式</span>
+        <div
+          role="group"
+          aria-label="地图显示模式"
+          className="inline-flex items-center rounded-control border border-line bg-surface p-0.5 text-meta"
+        >
+          {DISPLAY_MODE_OPTIONS.map((option) => (
+            <button
+              key={option.value}
+              type="button"
+              aria-pressed={displayMode === option.value}
+              title={option.hint}
+              onClick={() => updateDisplayMode(option.value)}
+              className={`inline-flex h-7 items-center rounded-[6px] px-2.5 transition-colors ${
+                displayMode === option.value
+                  ? 'bg-brand text-brand-contrast'
+                  : 'text-muted hover:bg-canvas hover:text-ink'
+              }`}
             >
-              {DISPLAY_MODE_OPTIONS.map((option) => (
-                <button
-                  key={option.value}
-                  type="button"
-                  aria-pressed={displayMode === option.value}
-                  title={option.hint}
-                  onClick={() => updateDisplayMode(option.value)}
-                  className={`inline-flex h-7 items-center rounded-[6px] px-2.5 transition-colors ${
-                    displayMode === option.value
-                      ? 'bg-brand text-brand-contrast'
-                      : 'text-muted hover:bg-canvas hover:text-ink'
-                  }`}
-                >
-                  {option.label}
-                </button>
-              ))}
-            </div>
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-control border border-line bg-surface px-3 py-1.5 text-meta text-ink">
-              <input
-                type="checkbox"
-                checked={hideDone}
-                onChange={(event) => setHideDone(event.target.checked)}
+              {option.label}
+            </button>
+          ))}
+        </div>
+        <span className="flex flex-wrap items-center gap-3 text-meta app-subtle">
+          <span className="inline-flex items-center gap-1">
+            <StatusIcon state="locked" />
+            未解锁
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <StatusIcon state="done" />
+            已完成
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-3 w-4 rounded-sm border border-brand bg-brand/10" aria-hidden />
+            下一步
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <span className="h-2 w-2 rounded-full bg-brand" aria-hidden />
+            连线圆点 = 可跳转原文
+          </span>
+        </span>
+      </div>
+
+      <div
+        ref={canvasRef}
+        role="application"
+        aria-label="学习地图画布"
+        className={`relative mt-3 h-[72vh] min-h-[520px] overflow-hidden rounded-card border border-line bg-canvas ${
+          isPanning ? 'cursor-grabbing' : 'cursor-grab'
+        }`}
+        onPointerDown={beginPan}
+        onPointerMove={movePan}
+        onPointerUp={endPan}
+        onPointerCancel={endPan}
+        onDoubleClick={handleCanvasDoubleClick}
+      >
+        <div
+          className="absolute left-0 top-0 origin-top-left"
+          style={{
+            transform: `translate(${viewport.x}px, ${viewport.y}px) scale(${viewport.scale})`,
+          }}
+        >
+          <svg
+            className="absolute left-0 top-0 overflow-visible text-warning"
+            width={Math.max(1, layout.bounds.maxX + 400)}
+            height={Math.max(1, layout.bounds.maxY + 400)}
+            aria-hidden
+          >
+            {layout.edges.map((edge) => (
+              <path
+                key={edge.key}
+                d={edge.path}
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+                strokeLinecap="round"
               />
-              只看未完成
-            </label>
-            <span className="flex flex-wrap items-center gap-3 text-meta app-subtle">
-              <span className="inline-flex items-center gap-1">
-                <StatusIcon state="locked" />
-                未解锁
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <StatusIcon state="done" />
-                已完成
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-3 w-4 rounded-sm border border-brand bg-brand/10" aria-hidden />
-                下一步
-              </span>
-              <span className="inline-flex items-center gap-1">
-                <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden />
-                折线圆点 = 该段有原文绑定
-              </span>
-            </span>
-          </div>
-
-          <div className="mt-3 rounded-control border border-brand/40 bg-brand/5 px-3 py-2 text-body">
-            {nextStep ? (
-              <>
-                下一步学什么：
-                <button
-                  type="button"
-                  onClick={() => requestFocus(nextStep.node)}
-                  className="font-semibold text-ink underline decoration-brand underline-offset-4 hover:text-brand"
-                >
-                  {nextStep.node.title}
-                </button>
-                <span className="ml-1 text-meta app-subtle">
-                  （{LEVEL_LABELS[nextStep.node.level]} · {nextStep.chapter.title}）
-                </span>
-              </>
-            ) : (
-              <span className="app-muted">路线上的节点都已标记完成。</span>
-            )}
-          </div>
-
-          <div className="mt-4 rounded-card border border-line bg-surface pb-4">
-            {/* 资料根节点置顶 */}
-            <div className="flex items-center gap-3 border-b border-line px-4 py-4">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-body font-semibold text-brand-contrast">
-                根
-              </span>
-              <div className="min-w-0 flex-1">
-                <p className="truncate text-body font-semibold text-ink">{map.filename}</p>
-                <p className="mt-0.5 text-meta app-subtle">
-                  {map.subject}
-                  {map.edition ? ` · ${map.edition}` : ''}
-                </p>
-              </div>
-              <span className="hidden shrink-0 rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle sm:inline-flex">
-                {map.hasCatalog ? '已识别目录' : '未识别目录（学科由你填写）'}
-              </span>
-            </div>
-
-            {visibleZones.length === 0 ? (
-              <p className="px-4 py-6 text-body app-subtle">
-                {zones.length === 0
-                  ? '这张地图还没有章，先点下方「+ 新增章」或重新建图。'
-                  : '所有节点都已完成，取消「只看未完成」可查看全部。'}
-              </p>
-            ) : null}
-
-            {visibleZones.map(({ zone, zoneIndex }) => (
-              <section key={zone.chapter.id} className="relative" aria-label={zone.chapter.title}>
-                {/* 章区块横贯虚线 + 章名（点击打开本章聚焦面板） */}
-                <div className="relative mt-7 border-t border-dashed border-line-strong">
-                  <button
-                    type="button"
-                    onClick={() => requestFocus(zone.chapter)}
-                    className={`absolute -top-3.5 left-4 inline-flex items-center gap-1.5 rounded-full border bg-surface px-3 py-1 text-meta shadow-sm transition-colors ${
-                      nextStep?.node.id === zone.chapter.id
-                        ? 'border-brand text-brand ring-2 ring-brand/40'
-                        : zone.chapter.doneByUser
-                          ? 'border-success-line text-success'
-                          : 'border-line-strong text-ink hover:border-brand hover:text-brand'
-                    }`}
-                    title="打开本章聚焦面板"
-                  >
-                    <span>{chapterLabel(zone.chapter.title, zoneIndex)}</span>
-                    {zone.chapter.doneByUser ? <StatusIcon state="done" /> : null}
-                  </button>
-                </div>
-
-                <div className="flex items-start gap-4 overflow-x-auto px-4 pb-2 pt-6">
-                  {zone.tracks.map((track, trackIndex) =>
-                    renderTrack(track, zone.chapter, zoneIndex, trackIndex),
-                  )}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => openAdd(zone.chapter, 'section')}
-                    className="flex h-16 w-24 shrink-0 items-center justify-center rounded-control border border-dashed border-line-strong bg-canvas text-meta text-muted hover:border-brand hover:text-brand disabled:opacity-60"
-                  >
-                    + 新增节
-                  </button>
-                </div>
-              </section>
             ))}
+          </svg>
 
-            <div className="mt-4 px-4">
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => openAdd(null, 'chapter')}
-                className="inline-flex h-9 items-center rounded-control border border-dashed border-line-strong bg-canvas px-4 text-meta text-muted hover:border-brand hover:text-brand disabled:opacity-60"
+          {layout.edges.map((edge) => {
+            const href = edgeHref(edge);
+            if (!href) return null;
+            return (
+              <Link
+                key={`dot-${edge.key}`}
+                href={href}
+                title="打开来源原文位置"
+                aria-label="打开来源原文位置"
+                data-canvas-item
+                className="absolute z-10 flex h-5 w-5 items-center justify-center rounded-full border border-brand bg-surface text-brand shadow-sm hover:bg-brand hover:text-brand-contrast"
+                style={{ left: edge.midX - 10, top: edge.midY - 10 }}
+                onPointerDown={(event) => event.stopPropagation()}
               >
-                + 新增章
-              </button>
-            </div>
+                <span className="h-2 w-2 rounded-full bg-current" />
+              </Link>
+            );
+          })}
 
-            {/* 资料之外：排在最后一个章区块之后，同样用虚线分隔 */}
-            <section className="relative mt-6" aria-labelledby="map-out-of-scope">
-              <div className="border-t border-dashed border-line-strong pt-5">
-                <span className="absolute -top-3 left-4 rounded-full border border-line bg-surface px-3 py-1 text-meta app-subtle">
-                  资料之外 · {map.outOfScope.length} 个主题
-                </span>
-              </div>
-              <div className="px-4 pt-2">
-                <p className="text-meta app-subtle">
-                  按学科常规应有、但你手上这份资料没有覆盖的后续主题（不在上方路线中）。
-                </p>
-                {map.outOfScope.length === 0 ? (
-                  <p className="mt-3 text-body app-subtle">AI 未给出资料之外的主题。</p>
-                ) : (
-                  <ul className="mt-3 grid gap-2 md:grid-cols-2">
-                    {map.outOfScope.map((topic) => (
-                      <li
-                        key={topic.title}
-                        className="rounded-control border border-dashed border-line-strong bg-canvas px-3 py-2"
-                      >
-                        <p className="text-body font-medium text-ink">{topic.title}</p>
-                        {topic.reason ? <p className="mt-1 text-meta app-muted">{topic.reason}</p> : null}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
-            </section>
+          <div
+            data-canvas-item
+            className="absolute flex items-center gap-3 rounded-card border border-line-strong bg-surface px-4 shadow-sm"
+            style={{
+              left: layout.root.x,
+              top: layout.root.y,
+              width: layout.root.width,
+              height: layout.root.height,
+            }}
+            onPointerDown={(event) => event.stopPropagation()}
+          >
+            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-brand text-meta font-semibold text-brand-contrast">
+              根
+            </span>
+            <div className="min-w-0">
+              <p className="truncate text-body font-semibold text-ink">{map.filename}</p>
+              <p className="mt-0.5 truncate text-meta app-subtle">
+                {map.subject}
+                {map.edition ? ` · ${map.edition}` : ''}
+              </p>
+            </div>
           </div>
-        </>
-      )}
+
+          {nodes.map((node) => {
+            const box = layout.byId.get(node.id);
+            return box ? renderNodeCard(node, box) : null;
+          })}
+
+          {noteItems.map((note) => {
+            if (note.nodeId !== null && !layout.byId.get(note.nodeId)) return null;
+            const pos = notePosition(note);
+            return (
+              <div
+                key={`note-${note.id}`}
+                data-canvas-item
+                className="absolute z-20 w-52 rounded-control border border-warning-line bg-warning-surface/95 p-2 shadow-card"
+                style={{ left: pos.x, top: pos.y }}
+                onPointerDown={(event) => event.stopPropagation()}
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span
+                    className="cursor-grab touch-none rounded px-1 text-meta text-warning"
+                    title="拖动便签"
+                    onPointerDown={(event) => beginNoteDrag(event, note)}
+                    onPointerMove={moveNoteDrag}
+                    onPointerUp={(event) => void endNoteDrag(event, note)}
+                  >
+                    ⋮⋮ 便签{note.nodeId !== null ? '（跟随节点）' : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void removeNote(note.id)}
+                    className="rounded px-1 text-meta text-danger hover:bg-danger-surface"
+                    aria-label="删除便签"
+                  >
+                    ×
+                  </button>
+                </div>
+                <textarea
+                  value={noteDrafts[note.id] ?? note.text}
+                  onChange={(event) =>
+                    setNoteDrafts((current) => ({ ...current, [note.id]: event.target.value }))
+                  }
+                  onBlur={() => void saveNoteText(note)}
+                  rows={3}
+                  className="mt-1 w-full resize-y rounded-control border border-warning-line bg-surface px-2 py-1 text-meta text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                />
+              </div>
+            );
+          })}
+        </div>
+
+        <div
+          className="absolute left-3 top-3 flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-surface/95 px-2 py-1.5 text-meta shadow-sm backdrop-blur"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={fitView}
+            className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink"
+          >
+            回到中心
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => void resetPositions()}
+            className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+          >
+            重排
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const element = canvasRef.current;
+              if (!element) return;
+              const worldX = (element.clientWidth / 2 - viewport.x) / viewport.scale;
+              const worldY = (element.clientHeight / 2 - viewport.y) / viewport.scale;
+              void createNote(null, worldX, worldY);
+            }}
+            className="inline-flex h-7 items-center rounded-control border border-warning-line bg-warning-surface px-2.5 text-meta text-warning hover:bg-warning-surface/70"
+          >
+            + 便签
+          </button>
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => openAdd(null, 'chapter')}
+            className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+          >
+            + 章
+          </button>
+          <span className="hidden text-meta app-subtle lg:inline">拖动空白平移 · 滚轮缩放 · 拖动节点定位 · 双击空白加便签</span>
+        </div>
+
+        <div className="absolute bottom-3 right-3 flex flex-col items-end gap-2">
+          <button
+            type="button"
+            onClick={() => setOutOfScopeOpen((open) => !open)}
+            className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted shadow-sm hover:bg-canvas hover:text-ink"
+          >
+            资料之外 · {map.outOfScope.length}
+          </button>
+          {outOfScopeOpen ? (
+            <div
+              className="max-h-64 w-80 overflow-y-auto rounded-card border border-line bg-surface p-3 shadow-card"
+              onPointerDown={(event) => event.stopPropagation()}
+            >
+              <p className="text-meta app-subtle">资料未覆盖的后续主题（不在地图路线中）。</p>
+              {map.outOfScope.length === 0 ? (
+                <p className="mt-2 text-meta app-subtle">AI 未给出资料之外的主题。</p>
+              ) : (
+                <ul className="mt-2 space-y-2">
+                  {map.outOfScope.map((topic) => (
+                    <li
+                      key={topic.title}
+                      className="rounded-control border border-line bg-canvas px-2 py-1.5"
+                    >
+                      <p className="text-meta font-medium text-ink">{topic.title}</p>
+                      {topic.reason ? <p className="mt-0.5 text-meta app-subtle">{topic.reason}</p> : null}
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          ) : null}
+        </div>
+
+        <span className="absolute bottom-3 left-3 rounded-full border border-line bg-surface/95 px-2 py-0.5 text-meta app-subtle">
+          {Math.round(viewport.scale * 100)}%
+        </span>
+      </div>
 
       {focusNode ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
@@ -1283,6 +1542,13 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
                   外部资源 {focusNode.resources.length}
                 </button>
               ) : null}
+              <button
+                type="button"
+                onClick={() => addNoteForNode(focusNode)}
+                className="inline-flex h-8 items-center rounded-control border border-warning-line bg-warning-surface px-3 text-meta text-warning"
+              >
+                + 节点备注
+              </button>
             </div>
 
             {bindTarget && focusChapter && bindTarget.id === focusChapter.id ? (
@@ -1418,139 +1684,6 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
             <p className="mt-2 text-meta app-subtle">
               阅读/复习/习题进度取该节点及子节点的原文区间与绑定资料；锁只作引导，确认后仍可进入。
             </p>
-          </div>
-        </div>
-      ) : null}
-
-      {wizardOpen ? (
-        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
-          <div className="w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-card">
-            <h3 className="text-body font-semibold text-ink">建图向导</h3>
-
-            {wizardStep === 'choose' ? (
-              <div className="mt-3 space-y-3">
-                <div>
-                  <label htmlFor="wizard-doc" className="block text-body font-medium text-ink">
-                    选择资料
-                  </label>
-                  <select
-                    id="wizard-doc"
-                    value={wizardDoc}
-                    onChange={(event) => setWizardDoc(event.target.value)}
-                    className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
-                  >
-                    <option value="">请选择文档</option>
-                    {documents.map((document) => (
-                      <option key={document.id} value={document.id}>
-                        {document.filename}
-                        {mapIds.has(document.id) ? '（已有地图，将覆盖）' : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <p className="text-meta app-subtle">
-                  第一步会用资料目录判断学科；若识别不到目录，会请你填写科目与版本。
-                </p>
-                {wizardError ? <p className="text-meta text-danger">{wizardError}</p> : null}
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setWizardOpen(false)}
-                    className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
-                  >
-                    取消
-                  </button>
-                  <button
-                    type="button"
-                    disabled={wizardBusy}
-                    onClick={() => void startDetect()}
-                    className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
-                  >
-                    {wizardBusy ? '识别中…' : '开始建图'}
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <div className="mt-3 space-y-3">
-                <p className="rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
-                  {wizardNotice}
-                </p>
-                <div>
-                  <label htmlFor="wizard-subject" className="block text-body font-medium text-ink">
-                    资料所属学科
-                  </label>
-                  <input
-                    id="wizard-subject"
-                    value={wizardSubject}
-                    onChange={(event) => setWizardSubject(event.target.value)}
-                    placeholder="如：高等数学"
-                    className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="wizard-edition" className="block text-body font-medium text-ink">
-                    版本（可选）
-                  </label>
-                  <input
-                    id="wizard-edition"
-                    value={wizardEdition}
-                    onChange={(event) => setWizardEdition(event.target.value)}
-                    placeholder="如：同济第七版"
-                    className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
-                  />
-                </div>
-                <label className="flex items-start gap-2 rounded-control border border-line bg-canvas px-3 py-2 text-body text-ink">
-                  <input
-                    type="checkbox"
-                    checked={useSearch}
-                    disabled={!searchAvailable}
-                    onChange={(event) => setUseSearch(event.target.checked)}
-                    className="mt-1"
-                  />
-                  <span>
-                    <span className="font-medium">网上检索（可选）</span>
-                    <span className="mt-0.5 block text-meta app-subtle">
-                      {searchAvailable
-                        ? '勾选后按科目/章节标题检索网课与资料摘要，仅发送派生文本；检索失败会自动降级为仅用模型知识。'
-                        : '联网检索未开启或未配置 API Key，请先到设置页开启后使用。'}
-                    </span>
-                  </span>
-                </label>
-
-                {wizardHasCatalog && wizardChapters.length > 0 ? (
-                  <details className="rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
-                    <summary className="cursor-pointer">已识别章节（{wizardChapters.length}）</summary>
-                    <ul className="mt-2 list-inside list-disc space-y-1">
-                      {wizardChapters.map((chapter) => (
-                        <li key={chapter}>{chapter}</li>
-                      ))}
-                    </ul>
-                  </details>
-                ) : null}
-                <p className="text-meta app-subtle">
-                  第二步会把资料原文摘录发送到你配置的模型服务商，用于规划路线（不会生成资料之外的内容为节点）。
-                </p>
-                {wizardError ? <p className="text-meta text-danger">{wizardError}</p> : null}
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    disabled={wizardBusy}
-                    onClick={() => setWizardStep('choose')}
-                    className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
-                  >
-                    上一步
-                  </button>
-                  <button
-                    type="button"
-                    disabled={wizardBusy}
-                    onClick={() => void startPlan()}
-                    className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
-                  >
-                    {wizardBusy ? '规划中…' : '开始规划'}
-                  </button>
-                </div>
-              </div>
-            )}
           </div>
         </div>
       ) : null}

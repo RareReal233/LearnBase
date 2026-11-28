@@ -30,6 +30,9 @@ export type MapNodeRecord = {
   documentId: number | null;
   location: string | null;
   doneByUser: boolean;
+  /** 自定义画布坐标；NULL 表示使用自动树布局。 */
+  posX: number | null;
+  posY: number | null;
   resources: NodeResource[];
   bindings: BoundItem[];
   progress: NodeProgress;
@@ -87,6 +90,8 @@ type NodeRow = {
   documentId: number | null;
   location: string | null;
   doneByUser: number;
+  posX: number | null;
+  posY: number | null;
 };
 
 function parseOutOfScope(raw: string | null): OutOfScopeTopic[] {
@@ -141,7 +146,7 @@ export function getLearningMap(mapId: number): LearningMap | null {
     .prepare(
       `SELECT id, parent_id AS parentId, level, ordinal, title, difficulty,
               difficulty_source AS difficultySource, document_id AS documentId,
-              location, done_by_user AS doneByUser
+              location, done_by_user AS doneByUser, pos_x AS posX, pos_y AS posY
          FROM map_nodes
         WHERE map_id = ? AND deleted_at IS NULL
         ORDER BY level ASC, ordinal ASC, id ASC`,
@@ -176,6 +181,8 @@ export function getLearningMap(mapId: number): LearningMap | null {
     documentId: row.documentId,
     location: row.location,
     doneByUser: Boolean(row.doneByUser),
+    posX: row.posX,
+    posY: row.posY,
     resources: resourcesByNode.get(row.id) ?? [],
   }));
 
@@ -467,6 +474,29 @@ export function setNodeDone(nodeId: number, done: boolean): boolean {
   return info.changes > 0;
 }
 
+/** 写入节点自定义画布坐标；传 null 表示回到自动布局。 */
+export function setNodePosition(nodeId: number, x: number | null, y: number | null): boolean {
+  if (x === null || y === null) {
+    const info = getDb()
+      .prepare('UPDATE map_nodes SET pos_x = NULL, pos_y = NULL WHERE id = ? AND deleted_at IS NULL')
+      .run(nodeId);
+    return info.changes > 0;
+  }
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return false;
+  const info = getDb()
+    .prepare('UPDATE map_nodes SET pos_x = ?, pos_y = ? WHERE id = ? AND deleted_at IS NULL')
+    .run(Math.round(x), Math.round(y), nodeId);
+  return info.changes > 0;
+}
+
+/** 清空一张地图全部节点的自定义坐标，回到自动树布局。 */
+export function resetMapNodePositions(mapId: number): number {
+  const info = getDb()
+    .prepare('UPDATE map_nodes SET pos_x = NULL, pos_y = NULL WHERE map_id = ? AND deleted_at IS NULL')
+    .run(mapId);
+  return info.changes;
+}
+
 export function getNodeMapId(nodeId: number): number | null {
   const row = getDb()
     .prepare('SELECT map_id AS mapId FROM map_nodes WHERE id = ?')
@@ -529,4 +559,115 @@ export function softDeleteNode(nodeId: number): { ok: true; deleted: number } | 
   });
   run();
   return { ok: true, deleted };
+}
+
+export type MapNoteRecord = {
+  id: number;
+  mapId: number;
+  nodeId: number | null;
+  x: number;
+  y: number;
+  text: string;
+  createdAt: string;
+};
+
+const NOTE_TEXT_MAX = 500;
+const NOTE_COORD_LIMIT = 100000;
+
+function normalizeCoord(value: number): number | null {
+  if (!Number.isFinite(value) || Math.abs(value) > NOTE_COORD_LIMIT) return null;
+  return Math.round(value);
+}
+
+/** 地图便签：不展示挂在已软删节点上的备注（节点恢复后备注自动回来）。 */
+export function listMapNotes(mapId: number): MapNoteRecord[] {
+  return getDb()
+    .prepare(
+      `SELECT n.id, n.map_id AS mapId, n.node_id AS nodeId, n.x, n.y, n.text,
+              n.created_at AS createdAt
+         FROM map_notes n
+         LEFT JOIN map_nodes m ON m.id = n.node_id
+        WHERE n.map_id = ?
+          AND n.deleted_at IS NULL
+          AND (n.node_id IS NULL OR m.deleted_at IS NULL)
+        ORDER BY n.id ASC`,
+    )
+    .all(mapId) as MapNoteRecord[];
+}
+
+export function createMapNote(input: {
+  mapId: number;
+  nodeId: number | null;
+  x: number;
+  y: number;
+  text: string;
+}): { ok: true; id: number } | { ok: false; error: string } {
+  if (!mapExists(input.mapId)) return { ok: false, error: '地图不存在。' };
+  const text = input.text.trim();
+  if (!text) return { ok: false, error: '便签内容不能为空。' };
+  if (text.length > NOTE_TEXT_MAX) {
+    return { ok: false, error: `便签内容不能超过 ${NOTE_TEXT_MAX} 个字符。` };
+  }
+  const x = normalizeCoord(input.x);
+  const y = normalizeCoord(input.y);
+  if (x === null || y === null) return { ok: false, error: '便签坐标无效。' };
+
+  if (input.nodeId !== null) {
+    const node = getDb()
+      .prepare('SELECT id FROM map_nodes WHERE id = ? AND map_id = ? AND deleted_at IS NULL')
+      .get(input.nodeId, input.mapId);
+    if (!node) return { ok: false, error: '节点不存在或已在回收站。' };
+  }
+
+  const info = getDb()
+    .prepare(
+      `INSERT INTO map_notes (map_id, node_id, x, y, text, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)`,
+    )
+    .run(input.mapId, input.nodeId, x, y, text, new Date().toISOString());
+  return { ok: true, id: Number(info.lastInsertRowid) };
+}
+
+export function updateMapNote(
+  mapId: number,
+  noteId: number,
+  patch: { text?: string; x?: number; y?: number },
+): { ok: true } | { ok: false; error: string } {
+  const sets: string[] = [];
+  const values: Array<string | number> = [];
+
+  if (patch.text !== undefined) {
+    const text = patch.text.trim();
+    if (!text) return { ok: false, error: '便签内容不能为空。' };
+    if (text.length > NOTE_TEXT_MAX) {
+      return { ok: false, error: `便签内容不能超过 ${NOTE_TEXT_MAX} 个字符。` };
+    }
+    sets.push('text = ?');
+    values.push(text);
+  }
+
+  if (patch.x !== undefined || patch.y !== undefined) {
+    if (patch.x === undefined || patch.y === undefined) {
+      return { ok: false, error: '移动便签需要同时提供 x 与 y。' };
+    }
+    const x = normalizeCoord(patch.x);
+    const y = normalizeCoord(patch.y);
+    if (x === null || y === null) return { ok: false, error: '便签坐标无效。' };
+    sets.push('x = ?', 'y = ?');
+    values.push(x, y);
+  }
+
+  if (sets.length === 0) return { ok: true };
+
+  const info = getDb()
+    .prepare(`UPDATE map_notes SET ${sets.join(', ')} WHERE id = ? AND map_id = ? AND deleted_at IS NULL`)
+    .run(...values, noteId, mapId);
+  return info.changes > 0 ? { ok: true } : { ok: false, error: '便签不存在。' };
+}
+
+export function deleteMapNote(mapId: number, noteId: number): boolean {
+  const info = getDb()
+    .prepare('UPDATE map_notes SET deleted_at = ? WHERE id = ? AND map_id = ? AND deleted_at IS NULL')
+    .run(new Date().toISOString(), noteId, mapId);
+  return info.changes > 0;
 }

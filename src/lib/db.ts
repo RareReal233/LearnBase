@@ -216,6 +216,8 @@ CREATE TABLE IF NOT EXISTS map_nodes (
   document_id       INTEGER,
   location          TEXT,
   done_by_user      INTEGER NOT NULL DEFAULT 0,
+  pos_x             REAL,
+  pos_y             REAL,
   deleted_at        TEXT,
   created_at        TEXT    NOT NULL
 );
@@ -250,6 +252,21 @@ CREATE INDEX IF NOT EXISTS idx_node_resources_node
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_node_resources_unique
   ON node_resources (node_id, url);
+
+-- 思维导图画布备注：node_id 为空表示空白处便签；非空表示挂在节点上的备注（随节点移动）。
+CREATE TABLE IF NOT EXISTS map_notes (
+  id         INTEGER PRIMARY KEY AUTOINCREMENT,
+  map_id     INTEGER NOT NULL REFERENCES maps(id) ON DELETE CASCADE,
+  node_id    INTEGER REFERENCES map_nodes(id) ON DELETE CASCADE,
+  x          REAL    NOT NULL,
+  y          REAL    NOT NULL,
+  text       TEXT    NOT NULL,
+  created_at TEXT    NOT NULL,
+  deleted_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_map_notes_map
+  ON map_notes (map_id, deleted_at);
 `;
 
 type SqliteDb = Database.Database;
@@ -274,6 +291,7 @@ export function getDb(): SqliteDb {
   migrateAttemptsTable(db);
   migrateReviewStateTable(db);
   migrateSoftDeleteColumns(db);
+  migrateMapTables(db);
   backfillReviewStates(db);
 
   globalForDb.__learnbaseDb = db;
@@ -377,6 +395,19 @@ function migrateSoftDeleteColumns(db: SqliteDb): void {
     if (!columns.some((column) => column.name === 'deleted_at')) {
       db.exec(`ALTER TABLE ${table} ADD COLUMN deleted_at TEXT`);
     }
+  }
+}
+
+/** 地图画布：旧库补 map_nodes.pos_x / pos_y（NULL = 自动布局）。 */
+function migrateMapTables(db: SqliteDb): void {
+  const columns = db.prepare('PRAGMA table_info(map_nodes)').all() as Array<{ name: string }>;
+  if (columns.length === 0) return;
+  const names = new Set(columns.map((column) => column.name));
+  if (!names.has('pos_x')) {
+    db.exec('ALTER TABLE map_nodes ADD COLUMN pos_x REAL');
+  }
+  if (!names.has('pos_y')) {
+    db.exec('ALTER TABLE map_nodes ADD COLUMN pos_y REAL');
   }
 }
 

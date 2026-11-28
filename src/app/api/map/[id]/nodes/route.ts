@@ -8,8 +8,10 @@ import {
   mapExists,
   renameNode,
   reorderNodes,
+  resetMapNodePositions,
   setNodeDone,
   setNodeLocation,
+  setNodePosition,
   softDeleteNode,
   type MapLevel,
 } from '@/lib/map/repository';
@@ -101,9 +103,17 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         location?: unknown;
         parentId?: unknown;
         orderedIds?: unknown;
+        posX?: unknown;
+        posY?: unknown;
+        resetPositions?: unknown;
       }
     | null;
 
+  // 重排 / 清空自定义坐标。
+  if (body?.resetPositions === true) {
+    const changed = resetMapNodePositions(mapId);
+    return NextResponse.json({ ok: true, reset: changed }, { headers: NO_STORE });
+  }
   // 重排：{ parentId: number|null, orderedIds: number[] }
   if (Array.isArray(body?.orderedIds)) {
     let parentId: number | null = null;
@@ -169,6 +179,22 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       setNodeLocation(nodeId, documentId, location);
     } else {
       setNodeLocation(nodeId, null, null);
+    }
+  }
+
+  // 画布坐标：{ posX: number|null, posY: number|null }，null 表示回到自动布局。
+  if (body?.posX !== undefined || body?.posY !== undefined) {
+    if (body.posX === null && body.posY === null) {
+      setNodePosition(nodeId, null, null);
+    } else {
+      const x = Number(body.posX);
+      const y = Number(body.posY);
+      if (!Number.isFinite(x) || !Number.isFinite(y)) {
+        return NextResponse.json({ ok: false, error: '节点坐标无效。' }, { status: 400, headers: NO_STORE });
+      }
+      if (!setNodePosition(nodeId, x, y)) {
+        return NextResponse.json({ ok: false, error: '节点不存在。' }, { status: 404, headers: NO_STORE });
+      }
     }
   }
 

@@ -111,12 +111,3 @@ export function nextStepForMap<T extends StepNode>(
 
   return null;
 }
-
-/** 「第 1 章 · 绪论」形式的区块标题。 */
-export function chapterLabel(title: string, index: number): string {
-  const match = /^第\s*([一二三四五六七八九十百零〇\d]+)\s*章\s*(.*)$/.exec(title.trim());
-  if (match) {
-    return `第 ${match[1]} 章${match[2] ? ` · ${match[2]}` : ''}`;
-  }
-  return `第 ${index + 1} 章 · ${title}`;
-}

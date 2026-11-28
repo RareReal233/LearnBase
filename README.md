@@ -264,16 +264,17 @@ npm run ai:smoke
 
 ## 学习地图
 
-`/map` 以「章 → 节 → 小节」三段式路线组织单份资料的学习顺序，采用分区式关卡图（纯 CSS/Tailwind + 手写 SVG，不引入布局/图库）。
+`/map` 是地图清单首页（列出资料库全部未删文档的建图状态与总体进度）；`/map/[id]` 是思维导图自由画布（纯 CSS/Tailwind + 手写 SVG，不引入布局/图库）。
 
-- **建图向导**（显式触发）：选择资料 → 识别目录 → 确认学科/版本 → 生成路线。能从前 15 段原文识别出章节标题时标记「已识别目录」，并由 AI 判断学科；识别不到目录时表单询问科目（与版本）。规划只允许出现已识别的章，AI 返回的超范围章节会被丢弃；完全匹配不到时回退为「仅章」安全路线。
-- **资料之外**：AI 单独输出按学科常规应有、但本资料未覆盖的后续主题（含一句说明），存 `maps.out_of_scope`，只在地图页单独区域展示，不生成节点。
-- **分区关卡图**：资料名 + 科目作为根节点置顶；每章一个区块，区块间用横贯全宽的虚线分隔，虚线旁标「第 N 章 · 章名」（点击章名打开本章面板）；章内以「节」为轨道、小节沿轨道自上而下排列，轨道可并行多列并横向滚动，章间互不锁；相邻节点之间用 SVG 正交折线固定连接（不做力导向/自动布线），连接段任一端已绑定原文位置时在折点显示小圆点，点击可跳转来源原文。节点卡一行约 64px，显示序号、标题、难度徽标与状态；锁定为灰红 + 锁图标，完成为绿勾，下一步节点高亮描边。
-- **节点聚焦面板**：点击节点打开，聚合阅读/复习/习题三项进度、已绑定资料、本章 AI 绑定建议（小节会回溯到所属章）、外部资源、跳转原文、自判完成、上移/下移与编辑/删除入口；锁定节点会先弹确认「前置小节 XX 还没完成，仍要进入？」，确认后仍可进入（锁只引导不拦截）。按 Esc 或「关闭」收起面板，并把焦点还给打开它的节点。地图上不常驻进度条与编辑/删除按钮。
-- **解锁与下一步**：章内按序解锁——每条轨道第一个节点默认解锁，上一节点勾选 `done_by_user` 后下一节点解锁；章间互不锁。每章第一小节默认解锁。下一步 = 按章、按轨道取最上面的「未完成且已解锁」节点；`/map` 与 `/overview` 共用 `src/lib/map/next-step.ts` 的 `nextStepForMap`，两处提示一致。
-- **显示模式与筛选**：地图页顶部三档——「正常」「自由模式」（隐藏全部锁）「冲刺」（隐藏锁并淡化已完成节点）；另有「只看未完成」筛选，会收起已完成节点、空轨道与空章。显示模式状态存 `localStorage['learnbase.map.freeMode']`（`1` = 自由模式，`2` = 冲刺），刷新后保持。概览页「学习地图下一步」默认跟随该模式，也可在区块内切换正常/自由/冲刺预览。
-- **键盘操作**：节点卡支持方向键导航——上下在本轨道内移动、左右跳到相邻轨道同序号节点（不足时落到该轨道最后一项），Enter / Space 打开聚焦面板，Esc 关闭面板。
-- **手工自治**：节点支持新增（任意合法层级）、重命名、删除（软删进回收站 `map_node`），顺序调整在聚焦面板内用「上移 / 下移」完成（同父级 `ordinal` 落库）；勾选 `done_by_user` 表示已完成。
+- **地图清单**：`/map` 列出全部未删文档，显示文档名、建图状态、地图总体进度（章级 `progress` 聚合 + 阅读页 localStorage 当前页汇总）与主按钮——已有地图「查看地图」跳 `/map/[id]`，未建图「去建图」打开建图向导；有地图的资料排在前面。
+- **建图向导**（显式触发）：在清单页选择资料 → 识别目录 → 确认学科/版本 → 生成路线。能从前 15 段原文识别出章节标题时标记「已识别目录」，并由 AI 判断学科；识别不到目录时表单询问科目（与版本）。规划只允许出现已识别的章，AI 返回的超范围章节会被丢弃；完全匹配不到时回退为「仅章」安全路线。
+- **资料之外**：AI 单独输出按学科常规应有、但本资料未覆盖的后续主题（含一句说明），存 `maps.out_of_scope`；画布右下角「资料之外」悬浮面板展示，不生成节点。
+- **思维导图画布**：资料根节点居左，章为一级分支向右展开，节/小节依次向右；自动布局为根到叶的整洁树（父节点落在子节点包络中心），节点间用三次贝塞尔曲线连接（不做力导向/自动布线）。空白拖拽平移、滚轮以指针为中心缩放、「回到中心」适配视口；视口存 `localStorage['learnbase.map.canvas.<mapId>']`，刷新恢复。
+- **节点定位与便签**：节点可拖拽调整位置，自定义坐标写 `map_nodes.pos_x/pos_y`（NULL = 自动布局），不改变树序；「重排」二次确认后清空全部自定义坐标。画布空白双击或工具条「+ 便签」新建便签，节点聚焦面板「+ 节点备注」添加跟随节点的备注；便签可拖动、编辑与删除（`map_notes`，软删）。
+- **节点聚焦面板**：点击节点打开，聚合阅读/复习/习题三项进度、已绑定资料、本章 AI 绑定建议（小节会回溯到所属章）、外部资源、跳转原文、节点备注、自判完成、上移/下移与编辑/删除入口；锁定节点会先弹确认「前置小节 XX 还没完成，仍要进入？」，确认后仍可进入（锁只引导不拦截）。按 Esc 或「关闭」收起面板，并把焦点还给打开它的节点。画布上不常驻进度条与编辑/删除按钮。
+- **解锁与下一步**：章内按序解锁——每条轨道第一个节点默认解锁，上一节点勾选 `done_by_user` 后下一节点解锁；章间互不锁。下一步 = 按章、按轨道取最上面的「未完成且已解锁」节点；`/map/[id]` 与 `/overview` 共用 `src/lib/map/next-step.ts` 的 `nextStepForMap`，两处提示一致。
+- **显示模式**：画布顶部三档——「正常」「自由模式」（隐藏全部锁）「冲刺」（隐藏锁并淡化已完成节点）。状态存 `localStorage['learnbase.map.freeMode']`（`1` = 自由模式，`2` = 冲刺），刷新后保持。概览页「学习地图下一步」默认跟随该模式，也可在区块内切换正常/自由/冲刺预览。
+- **手工自治**：节点支持新增（任意合法层级）、重命名、删除（软删进回收站 `map_node`），树序调整在聚焦面板内用「上移 / 下移」完成（同父级 `ordinal` 落库）；勾选 `done_by_user` 表示已完成。
 - **进度联动**：在节点聚焦面板展示阅读 / 复习 / 习题三条迷你进度条与总体百分比（地图上不常驻）。
   - 阅读：节点及后代 location 的页码区间与阅读页 `learnbase.reader.page.<docId>` 当前页比较（当前页 ≥ 起始页即 > 0；清空记录按 0 计；仅 PDF/PPTX 分页阅读器会写入该键）。
   - 复习：绑定闪卡/题目的掌握度均值，掌握度 = `interval/(interval+7) × (1 - min(lapses,5)/5)`；无绑定显示「—」。
@@ -281,9 +282,9 @@ npm run ai:smoke
   - 总体 = 可得维度均值；章/节聚合其整棵子树。
 - **AI 按章绑定**：在任一节点聚焦面板点「本章 AI 绑定建议」（小节自动使用所属章），建议在面板内直接预览，仅处理当前章、只建议绑定到本章小节；建议仅为草稿，可逐条取消勾选后再确认写入。已删除或已绑定的条目不会出现在草稿中。
 - **联网检索（默认关）**：设置页「联网检索」保存 Tavily Key（加密、只返回掩码）。规划向导第二步可勾选「网上检索」，按科目/章节标题搜索，只取标题与摘要拼入规划提示词；未开启或未配置 Key 时勾选框置灰并说明原因。检索失败会自动降级为仅使用模型知识并在页面提示，不阻塞建图。
-- **外部资源**：地图页可选择层级（章/节/小节，默认章）点击「外部资源」，按章分批检索网课/资料；结果（标题、URL、来源）保存在 `node_resources`，节点聚焦面板显示「外部资源 N」入口，弹层可查看链接并删除单条；检索失败不产生记录也不影响地图。
-- **节点跳转原文**：节点已绑定 `document_id/location` 时聚焦面板提供「跳转到原文位置」（`/documents/[id]?focus=...`）；未绑定的节点在「编辑」弹层中可选择当前资料下任一 location 完成绑定。
-- 接口：`POST /api/map/generate`（detect / plan，同源校验 + 限流 10 次/分钟）、`POST/PATCH/DELETE /api/map/[id]/nodes`（新建、重命名/完成/重排/绑定位置、软删）、`POST/DELETE /api/map/[id]/resources`（外部资源检索与删除）、`POST /api/map/[id]/bindings/suggest`（单章建议，限流 10 次/分钟）与 `POST /api/map/[id]/bindings`（确认写入）。
+- **外部资源**：画布页可选择层级（章/节/小节，默认章）点击「外部资源」，按章分批检索网课/资料；结果（标题、URL、来源）保存在 `node_resources`，节点聚焦面板显示「外部资源 N」入口，弹层可查看链接并删除单条；检索失败不产生记录也不影响地图。
+- **节点跳转原文**：节点已绑定 `document_id/location` 时，聚焦面板提供「跳转到原文位置」，画布贝塞尔连线上的圆点也可直接跳转（`/documents/[id]?focus=...`）；未绑定的节点在「编辑」弹层中可选择当前资料下任一 location 完成绑定。
+- 接口：`POST /api/map/generate`（detect / plan，同源校验 + 限流 10 次/分钟）、`POST/PATCH/DELETE /api/map/[id]/nodes`（新建、重命名/完成/重排/绑定位置/坐标 `posX,posY`/`resetPositions`、软删）、`POST /api/map/[id]/notes` 与 `PATCH/DELETE /api/map/[id]/notes`（便签新建、编辑/移动、软删）、`POST/DELETE /api/map/[id]/resources`（外部资源检索与删除）、`POST /api/map/[id]/bindings/suggest`（单章建议，限流 10 次/分钟）与 `POST /api/map/[id]/bindings`（确认写入）。
 - 节点会尝试用章节标题匹配原文 passage，匹配到则写入 `document_id` / `location`，对不上留空（可在编辑弹层手工绑定）。
 
 ## 目录结构
@@ -331,8 +332,9 @@ review_logs(id, item_type, item_id, grade, was_new, ease_before, interval_before
 ai_tasks(id, document_id, kind, total_batches, next_batch, status, inserted, skipped, error, created_at, updated_at)
 document_assets(id, document_id, slide, name, file_path, bbox, created_at)
 maps(id, document_id UNIQUE, subject, edition, has_catalog, out_of_scope, created_at, updated_at)
-map_nodes(id, map_id, parent_id, level, ordinal, title, difficulty, difficulty_source, document_id, location, done_by_user, deleted_at, created_at)
+map_nodes(id, map_id, parent_id, level, ordinal, title, difficulty, difficulty_source, document_id, location, done_by_user, pos_x, pos_y, deleted_at, created_at)
 map_node_bindings(id, node_id, item_type, item_id) -- UNIQUE(node_id, item_type, item_id)，Stage 4.2 起生效
+map_notes(id, map_id, node_id NULL, x, y, text, created_at, deleted_at) -- 画布便签；node_id 非空表示跟随节点
 node_resources(id, node_id, title, url, kind, created_at) -- 外部资源（kind 存来源域名），UNIQUE(node_id,url)
 ```
 
