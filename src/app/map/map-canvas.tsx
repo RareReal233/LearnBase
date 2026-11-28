@@ -292,6 +292,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     currentY: number;
     moved: boolean;
   } | null>(null);
+  const selectionLockRef = useRef(false);
   const [focusNodeId, setFocusNodeId] = useState<number | null>(null);
   const focusReturnRef = useRef<HTMLElement | null>(null);
 
@@ -680,8 +681,40 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     return () => element.removeEventListener('wheel', onWheel);
   }, []);
 
+  // 拖拽/框选期间锁定页面文本选择，避免整个页面被刷蓝。
+  function lockTextSelection() {
+    if (selectionLockRef.current) return;
+    selectionLockRef.current = true;
+    document.body.style.setProperty('user-select', 'none');
+    document.body.style.setProperty('-webkit-user-select', 'none');
+  }
+
+  function unlockTextSelection() {
+    if (!selectionLockRef.current) return;
+    selectionLockRef.current = false;
+    document.body.style.removeProperty('user-select');
+    document.body.style.removeProperty('-webkit-user-select');
+  }
+
+  useEffect(() => {
+    const unlock = () => {
+      if (!selectionLockRef.current) return;
+      selectionLockRef.current = false;
+      document.body.style.removeProperty('user-select');
+      document.body.style.removeProperty('-webkit-user-select');
+    };
+    window.addEventListener('pointerup', unlock);
+    window.addEventListener('pointercancel', unlock);
+    return () => {
+      window.removeEventListener('pointerup', unlock);
+      window.removeEventListener('pointercancel', unlock);
+      unlock();
+    };
+  }, []);
+
   function beginPan(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
+    lockTextSelection();
 
     if (selectionMode) {
       const rect = event.currentTarget.getBoundingClientRect();
@@ -789,6 +822,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     if (event.button !== 0) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
+    lockTextSelection();
 
     const isSelected = selectedIds.includes(node.id);
     if (!isSelected && selectedIds.length > 0) setSelectedIds([]);
@@ -846,6 +880,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     if (!drag) return;
     nodeDragRef.current = null;
     setDraggingNodeId(null);
+    unlockTextSelection();
     if (!drag.moved) return;
 
     suppressClickRef.current = Date.now() + 300;
@@ -1339,6 +1374,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     if (event.button !== 0) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
+    lockTextSelection();
     noteDragRef.current = {
       id: note.id,
       startClientX: event.clientX,
@@ -1370,6 +1406,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     if (!drag) return;
     noteDragRef.current = null;
     setDraggingNoteId(null);
+    unlockTextSelection();
     if (Math.hypot(drag.lastX - drag.originX, drag.lastY - drag.originY) < 1) return;
     await patchNote(note.id, { x: Math.round(drag.lastX), y: Math.round(drag.lastY) });
   }
@@ -1868,7 +1905,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
         ref={canvasRef}
         role="application"
         aria-label="学习地图画布"
-        className={`relative mt-3 h-[72vh] min-h-[520px] overflow-hidden rounded-card border border-line bg-canvas ${
+        className={`relative mt-3 h-[72vh] min-h-[520px] select-none overflow-hidden rounded-card border border-line bg-canvas ${
           isPanning ? 'cursor-grabbing' : 'cursor-grab'
         }`}
         onPointerDown={beginPan}
@@ -1985,7 +2022,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
                   }
                   onBlur={() => void saveNoteText(note)}
                   rows={3}
-                  className="mt-1 w-full resize-y rounded-control border border-warning-line bg-surface px-2 py-1 text-meta text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                  className="mt-1 w-full resize-y select-text rounded-control border border-warning-line bg-surface px-2 py-1 text-meta text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
                 />
               </div>
             );
