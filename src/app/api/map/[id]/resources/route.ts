@@ -246,6 +246,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         broken?: unknown;
         pinned?: unknown;
         source?: unknown;
+        noteMode?: unknown;
       }
     | null;
 
@@ -263,6 +264,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       pinned?: boolean;
       source?: (typeof SOURCES)[number];
       note?: string;
+      noteMode?: 'replace' | 'append';
     } = {};
     if (typeof body.broken === 'boolean') patch.broken = body.broken;
     if (typeof body.pinned === 'boolean') patch.pinned = body.pinned;
@@ -278,6 +280,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
     }
     if (body && Object.prototype.hasOwnProperty.call(body, 'note')) {
       patch.note = normalizeText(body.note, MAX_NOTE_LENGTH);
+    }
+    if (body && Object.prototype.hasOwnProperty.call(body, 'noteMode')) {
+      if (body.noteMode !== 'replace' && body.noteMode !== 'append') {
+        return NextResponse.json(
+          { ok: false, error: 'noteMode 只能是 replace 或 append。' },
+          { status: 400, headers: NO_STORE },
+        );
+      }
+      patch.noteMode = body.noteMode;
     }
     if (Object.keys(patch).length === 0) {
       return NextResponse.json(

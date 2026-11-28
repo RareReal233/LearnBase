@@ -441,6 +441,7 @@ export function updateNodeResources(
     pinned?: boolean;
     source?: NodeResourceSource;
     note?: string;
+    noteMode?: 'replace' | 'append';
   },
 ): number {
   if (resourceIds.length === 0) return 0;
@@ -459,8 +460,19 @@ export function updateNodeResources(
     values.push(patch.source);
   }
   if (patch.note !== undefined) {
-    sets.push('note = ?');
-    values.push(patch.note);
+    if (patch.noteMode === 'append') {
+      sets.push(
+        `note = CASE
+          WHEN note = '' THEN ?
+          WHEN instr(note, ?) > 0 THEN note
+          ELSE substr(note || ' / ' || ?, 1, 240)
+        END`,
+      );
+      values.push(patch.note, patch.note, patch.note);
+    } else {
+      sets.push('note = ?');
+      values.push(patch.note);
+    }
   }
   if (sets.length === 0) return 0;
 

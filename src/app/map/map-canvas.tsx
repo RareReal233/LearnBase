@@ -522,7 +522,7 @@ export function MapCanvas({
   const resourceUrlIndex = useMemo(() => {
     const index = new Map<
       string,
-      { nodeId: number; nodeTitle: string; resourceId: number; note: string }
+      { nodeId: number; nodeTitle: string; resourceId: number; note: string; title: string; kind: string }
     >();
     for (const node of nodes) {
       for (const resource of node.resources) {
@@ -533,6 +533,8 @@ export function MapCanvas({
           nodeTitle: node.title,
           resourceId: resource.id,
           note: resource.note,
+          title: resource.title,
+          kind: resource.kind,
         });
       }
     }
@@ -543,7 +545,7 @@ export function MapCanvas({
     (
       candidate: ResourceCandidate,
       targetNodeId: number,
-    ): { nodeId: number; nodeTitle: string; resourceId: number; note: string } | null => {
+    ): { nodeId: number; nodeTitle: string; resourceId: number; note: string; title: string; kind: string } | null => {
       const key = candidate.url.trim().toLowerCase();
       if (!key) return null;
       const hit = resourceUrlIndex.get(key);
@@ -623,7 +625,7 @@ export function MapCanvas({
           (item): item is {
             draft: CandidateDraft;
             index: number;
-            hit: { nodeId: number; nodeTitle: string; resourceId: number; note: string };
+            hit: { nodeId: number; nodeTitle: string; resourceId: number; note: string; title: string; kind: string };
           } => item.draft.checked && item.hit !== null,
         ),
     [candidateDrafts, duplicateForCandidate],
@@ -1858,7 +1860,7 @@ export function MapCanvas({
       .filter(
         (item): item is {
           draft: CandidateDraft;
-          hit: { nodeId: number; nodeTitle: string; resourceId: number; note: string };
+          hit: { nodeId: number; nodeTitle: string; resourceId: number; note: string; title: string; kind: string };
         } => item.hit !== null,
       );
     const duplicateDrafts = new Set(duplicates.map((item) => item.draft));
@@ -3402,6 +3404,9 @@ export function MapCanvas({
                           : hit.note && candidateNote
                             ? `${hit.note} / ${candidateNote}`
                             : hit.note || candidateNote;
+                    const titleDiff = diffNoteParts(hit.title, draft.candidate.title);
+                    const titleChanged = hit.title !== draft.candidate.title;
+                    const kindChanged = hit.kind !== draft.candidate.kind;
                     return (
                       <li
                         key={`${index}-${hit.resourceId}`}
@@ -3409,6 +3414,37 @@ export function MapCanvas({
                       >
                         <p className="break-all text-body text-ink">{draft.candidate.title}</p>
                         <p className="text-meta app-subtle">已存在于「{hit.nodeTitle}」</p>
+                        <div className="mt-1 space-y-0.5 break-words text-meta app-muted">
+                          <p>
+                            现有标题：
+                            {titleDiff.prefix}
+                            {titleDiff.aMid ? (
+                              <span className="rounded-sm bg-warning-surface px-0.5 text-warning">
+                                {titleDiff.aMid}
+                              </span>
+                            ) : null}
+                            {titleDiff.suffix}
+                          </p>
+                          <p>
+                            候选标题：
+                            {titleDiff.prefix}
+                            {titleDiff.bMid ? (
+                              <span className="rounded-sm bg-success-surface px-0.5 text-success">
+                                {titleDiff.bMid}
+                              </span>
+                            ) : null}
+                            {titleDiff.suffix}
+                          </p>
+                          <p>
+                            类型：现有 {hit.kind} · 候选 {draft.candidate.kind}
+                          </p>
+                          {titleChanged || kindChanged ? (
+                            <div className="flex flex-wrap gap-1 pt-0.5">
+                              {titleChanged ? <Badge tone="warning">标题不同</Badge> : null}
+                              {kindChanged ? <Badge tone="warning">类型不同</Badge> : null}
+                            </div>
+                          ) : null}
+                        </div>
                         <p className="mt-1 break-words text-meta app-muted">
                           现有备注：
                           {hit.note ? (
