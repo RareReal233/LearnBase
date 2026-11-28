@@ -8,6 +8,7 @@ import {
   type MapLevel,
 } from '@/lib/map/repository';
 import { isSearchConfigured, searchWeb, SearchError } from '@/lib/search/client';
+import { SEARCH_CHANNEL_HINT } from '@/lib/search/channel';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -97,7 +98,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
   if (!isSearchConfigured()) {
     return NextResponse.json(
-      { ok: false, error: '联网检索未开启或未配置 API Key，请先到设置页配置。' },
+      { ok: false, error: `联网检索未配置：${SEARCH_CHANNEL_HINT}。` },
       { status: 400, headers: NO_STORE },
     );
   }

@@ -16,6 +16,7 @@ import {
 import {
   getPublicSearchSettings,
   readSearchSettings,
+  resolveDeepSeekSearchConfig,
   saveSearchSettings,
 } from '@/lib/search/settings';
 
@@ -116,9 +117,12 @@ export async function PUT(request: Request) {
     const inputKey = typeof body.searchApiKey === 'string' ? body.searchApiKey.trim() : '';
     const apiKey = inputKey || current.apiKey;
 
-    if (enabled && !apiKey) {
+    if (enabled && !apiKey && !resolveDeepSeekSearchConfig()) {
       return NextResponse.json(
-        { ok: false, error: '开启联网检索需要填写搜索 API Key。' },
+        {
+          ok: false,
+          error: '开启联网检索需要配置 Tavily Key，或把模型服务商切换为 DeepSeek 并填写 Key。',
+        },
         { status: 400, headers: NO_STORE },
       );
     }

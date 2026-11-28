@@ -81,7 +81,8 @@ export default async function MapPage() {
 
       <MapList
         documents={documents}
-        searchAvailable={search.enabled && search.hasApiKey}
+        searchAvailable={search.channel !== null}
+        searchChannel={search.channel}
       />
     </main>
   );

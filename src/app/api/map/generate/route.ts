@@ -7,6 +7,7 @@ import { attachNodeLocations, detectSubject, MapPlanError, planMap } from '@/lib
 import { detectCatalog } from '@/lib/map/catalog';
 import { saveGeneratedMap, type GeneratedNode } from '@/lib/map/repository';
 import { isSearchConfigured, searchWeb, SearchError } from '@/lib/search/client';
+import { SEARCH_CHANNEL_HINT } from '@/lib/search/channel';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -32,7 +33,10 @@ async function collectSearchContext(
   chapters: string[],
 ): Promise<{ context: string; notice: string | null }> {
   if (!isSearchConfigured()) {
-    return { context: '', notice: '联网检索未开启或未配置 API Key，已仅使用模型知识规划。' };
+    return {
+      context: '',
+      notice: `联网检索未配置（${SEARCH_CHANNEL_HINT}），已仅使用模型知识规划。`,
+    };
   }
 
   const queries =

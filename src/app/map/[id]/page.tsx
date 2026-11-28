@@ -34,7 +34,8 @@ export default async function MapDetailPage({ params }: { params: Promise<{ id: 
       <MapCanvas
         map={map}
         notes={notes}
-        searchAvailable={search.enabled && search.hasApiKey}
+        searchAvailable={search.channel !== null}
+        searchChannel={search.channel}
         locations={locations}
       />
     </main>

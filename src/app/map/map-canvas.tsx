@@ -17,6 +17,11 @@ import type {
 import { computeLocks, nextStepForMap } from '@/lib/map/next-step';
 import { layoutTree, ROOT_ID, type Box } from '@/lib/map/layout';
 import { locationToFocusToken } from '@/lib/source-location';
+import {
+  SEARCH_CHANNEL_HINT,
+  searchChannelLabel,
+  type SearchChannel,
+} from '@/lib/search/channel';
 
 const FREE_MODE_KEY = 'learnbase.map.freeMode';
 const VIEWPORT_PREFIX = 'learnbase.map.canvas.';
@@ -35,6 +40,7 @@ type Props = {
   map: LearningMap;
   notes: MapNoteRecord[];
   searchAvailable: boolean;
+  searchChannel: SearchChannel | null;
   locations: LocationOption[];
 };
 
@@ -251,7 +257,7 @@ function difficultyClass(value: number): string {
   return 'border-danger-line bg-danger-surface text-danger';
 }
 
-export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations }: Props) {
+export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchChannel, locations }: Props) {
   const router = useRouter();
 
   const [error, setError] = useState<string | null>(null);
@@ -1503,7 +1509,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
   async function searchResources() {
     if (!map) return;
     if (!searchAvailable) {
-      setResourceNotice('联网检索未开启或未配置 API Key，请先到设置页配置。');
+      setResourceNotice(`联网检索未配置：${SEARCH_CHANNEL_HINT}。`);
       return;
     }
 
@@ -1839,7 +1845,11 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
           <button
             type="button"
             disabled={resourceBusy || !searchAvailable}
-            title={searchAvailable ? '按所选层级搜索网课/资料' : '联网检索未开启或未配置 API Key'}
+            title={
+              searchAvailable
+                ? `按所选层级搜索网课/资料（当前通道：${searchChannelLabel(searchChannel)}）`
+                : `联网检索未配置：${SEARCH_CHANNEL_HINT}`
+            }
             onClick={() => void searchResources()}
             className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5 disabled:cursor-not-allowed disabled:opacity-50"
           >
@@ -1847,8 +1857,11 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
           </button>
           {!searchAvailable ? (
             <span className="text-meta app-subtle">
-              联网检索未开启或未配置 Key，
-              <Link href="/settings" className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">
+              联网检索未配置：{SEARCH_CHANNEL_HINT}。
+              <Link
+                href="/settings"
+                className="underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+              >
                 去设置
               </Link>
             </span>

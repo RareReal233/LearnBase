@@ -3,6 +3,11 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
+import {
+  SEARCH_CHANNEL_HINT,
+  searchChannelLabel,
+  type SearchChannel,
+} from '@/lib/search/channel';
 
 const GROUP_STATE_KEY = 'learnbase.map.list.groups';
 
@@ -25,6 +30,7 @@ export type MapListItem = {
 type Props = {
   documents: MapListItem[];
   searchAvailable: boolean;
+  searchChannel: SearchChannel | null;
 };
 
 type WizardStep = 'choose' | 'subject';
@@ -51,7 +57,7 @@ function overallPercent(
   return Math.round(values.reduce((sum, value) => sum + value, 0) / values.length);
 }
 
-export function MapList({ documents, searchAvailable }: Props) {
+export function MapList({ documents, searchAvailable, searchChannel }: Props) {
   const router = useRouter();
   const [readerUnits, setReaderUnits] = useState<Record<number, number>>({});
 
@@ -520,8 +526,8 @@ export function MapList({ documents, searchAvailable }: Props) {
                     <span className="font-medium">网上检索（可选）</span>
                     <span className="mt-0.5 block text-meta app-subtle">
                       {searchAvailable
-                        ? '勾选后按科目/章节标题检索网课与资料摘要，仅发送派生文本；检索失败会自动降级为仅用模型知识。'
-                        : '联网检索未开启或未配置 API Key，请先到设置页开启后使用。'}
+                        ? `当前通道：${searchChannelLabel(searchChannel)}。勾选后按科目/章节标题检索网课与资料摘要，仅发送派生文本；检索失败会自动降级为仅用模型知识。`
+                        : `联网检索未配置：${SEARCH_CHANNEL_HINT}。`}
                     </span>
                   </span>
                 </label>

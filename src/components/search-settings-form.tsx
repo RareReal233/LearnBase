@@ -3,11 +3,19 @@
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
 import { Badge } from '@/components/badge';
+import {
+  SEARCH_CHANNEL_HINT,
+  searchChannelBadgeLabel,
+  type SearchChannel,
+} from '@/lib/search/channel';
 
 type PublicSearch = {
   enabled: boolean;
   apiKey: string;
   hasApiKey: boolean;
+  channel: SearchChannel | null;
+  tavilyConfigured: boolean;
+  deepseekConfigured: boolean;
 };
 
 type Props = {
@@ -70,9 +78,18 @@ export function SearchSettingsForm({ initial }: Props) {
             学习地图的可选能力：规划时按科目/章节标题检索网课与资料摘要，或为地图节点补充外部资源。
           </p>
         </div>
-        {saved.hasApiKey ? (
-          <Badge tone="neutral">已保存：{saved.apiKey}</Badge>
-        ) : null}
+        {saved.channel ? (
+          <div className="flex flex-col items-end gap-1">
+            <Badge tone={saved.channel === 'tavily' ? 'success' : 'accent'}>
+              {searchChannelBadgeLabel(saved.channel)}
+            </Badge>
+            {saved.hasApiKey ? (
+              <span className="text-meta app-subtle">Tavily Key：{saved.apiKey}</span>
+            ) : null}
+          </div>
+        ) : (
+          <Badge tone="neutral">未配置</Badge>
+        )}
       </div>
 
       <form className="mt-4 space-y-4" onSubmit={handleSubmit}>
@@ -83,8 +100,15 @@ export function SearchSettingsForm({ initial }: Props) {
             onChange={(event) => setEnabled(event.target.checked)}
             className="h-4 w-4 rounded border-line-strong"
           />
-          启用联网检索（默认关闭）
+          启用 Tavily 检索（默认关闭）
         </label>
+        <p className="text-meta app-subtle">
+          {saved.channel === 'tavily'
+            ? '当前检索通道：Tavily。检索请求只发送科目名与章节标题等派生文本，不会发送资料原文。'
+            : saved.channel === 'deepseek'
+              ? '当前检索通道：DeepSeek（复用模型配置）。Tavily 未配置时自动回退，检索请求不会发送资料原文。'
+              : `当前没有可用检索通道：${SEARCH_CHANNEL_HINT}。`}
+        </p>
 
         <div>
           <label htmlFor="search-api-key" className="block text-body font-medium text-ink">
@@ -105,7 +129,7 @@ export function SearchSettingsForm({ initial }: Props) {
         </div>
 
         <p className="rounded-control border border-warning-line bg-warning-surface px-3 py-2 text-body text-warning">
-          启用后，规划页与地图节点的「网上检索」才会可用；检索请求不会发送资料原文段落。
+          配置任一通道后，规划页与地图节点的「网上检索」才会可用；检索请求不会发送资料原文段落。
         </p>
 
         <button
