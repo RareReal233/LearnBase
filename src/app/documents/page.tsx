@@ -68,19 +68,19 @@ export default function DocumentsPage() {
             <table className="w-full table-fixed text-left text-body">
               <thead className="border-b border-line bg-canvas text-meta uppercase tracking-wide app-subtle">
                 <tr>
-                  <th scope="col" className="w-[42%] px-4 py-2 font-medium">
+                  <th scope="col" className="w-[38%] px-4 py-2 font-medium">
                     文件
                   </th>
-                  <th scope="col" className="w-[12%] px-4 py-2 font-medium">
+                  <th scope="col" className="w-[10%] px-4 py-2 font-medium">
                     大小
                   </th>
-                  <th scope="col" className="w-[16%] px-4 py-2 font-medium">
+                  <th scope="col" className="w-[14%] px-4 py-2 font-medium">
                     解析状态
                   </th>
                   <th scope="col" className="w-[18%] px-4 py-2 font-medium">
                     导入时间
                   </th>
-                  <th scope="col" className="w-[12%] px-4 py-2 text-right font-medium">
+                  <th scope="col" className="w-[20%] px-4 py-2 text-right font-medium">
                     操作
                   </th>
                 </tr>
