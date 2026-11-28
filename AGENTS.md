@@ -59,6 +59,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 4.6 | 主题系统：蓝色主主题 + 多套可选配色（data-theme 切换）、三级阴影层次体系、CSS 动效规范、排版优化 | 已完成 |
 | Stage 4.7 | 检索双通道：Tavily 优先，回退 DeepSeek Search API（复用 AI 配置的 DeepSeek Key） | 已完成 |
 | Stage 4.8 | 外部资源修复与增强：软删/彻底删除与资源生命周期、手动添加资源（URL+标题+备注）、来源标签 | 已完成 |
+| Stage 4.9 | 资源挑选制入库（检索/AI 挑资源 → 用户勾选改绑 → 确认写入）、AI 推荐资源（网课/书籍/网站）、资料之外按钮修复 | 进行中 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3-export。
 
@@ -74,6 +75,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - 主题系统（Stage 4.6 起）：语义令牌（brand/canvas/surface/shadow 等）与配色实现分离；每套主题是一组 CSS 变量覆盖，挂 `<html data-theme>`；默认蓝色主题，另提供 ≥4 套常见配色供用户选择；用户选择存 localStorage（`learnbase.theme`），内联脚本防 FOUC；阴影分三级（card/popover/overlay）；动效全部 CSS 实现（时长/缓动令牌化，尊重 prefers-reduced-motion），不引入 Motion 等动画库。
 - 检索双通道（Stage 4.7 起）：优先级 Tavily（`settings.search_api_key` 已配置）→ DeepSeek Search API（AI 配置 provider=deepseek 且有 Key，端点 `POST {AI_BASE_URL 源}/v1/tools/search`，Bearer 用 DeepSeek Key）→ 均未配置则禁用；两通道返回统一归一化为 `{title,url,snippet}`；query 仅派生文本的红线不变，DeepSeek 通道错误回显 redact 用 DeepSeek Key。
 - 外部资源（Stage 4.8 起）：`node_resources` 增加 `source('search'|'manual')` 与 `note`；节点软删时资源保留、恢复后立即可见，彻底删除（purge）时级联物理删除其资源，不留孤儿；「外部资源」检索按钮仅在无任何检索通道时禁用，手动添加资源不受检索配置影响。
+- 资源挑选制（Stage 4.9 起）：AI 搜索与「AI 挑资源」（`requestCompletion` 让模型推荐网课/书籍/网站，显式触发，URL 仅格式校验不保证有效、UI 注明）都只产出候选草稿，不直接落库；用户在预览弹层勾选、可改绑目标小节（绑定细分到小节）后确认写入；画布工具栏与聚焦面板均可发起，AI 请求单次 ≤ 一章的节点量。
 - Stage 3.0 实现：软删列与迁移在 `src/lib/db.ts`（`migrateSoftDeleteColumns`）；回收站读写与级联恢复在 `src/lib/trash/repository.ts`（级联删除用同一时间戳，恢复文档按时间戳成批恢复；清空回收站物理删除记录、依赖数据与 `data/files/<id>`）；接口 `src/app/api/trash/`、`src/app/api/documents/[id]`（GET 计数 / DELETE 两种模式）；页面 `/trash` 与 `src/components/delete-document-button.tsx`、`src/components/tag-controls.tsx`。标签常量和读写分别在 `src/lib/tags/constants.ts`、`repository.ts`，接口 `/api/tags`（GET 支持 `ids` 批量）。复习仓库/概览/搜索/刷题/备份统一通过 SQL 过滤「本项已删或来源文档已删」，`review_state` 不删除，恢复后自动重新生效。
 - Stage 3.1 实现：AI 标签建议在 `src/lib/tags/ai.ts` + `POST /api/tags/suggest`（用户显式触发、限流 20 次/分钟、单次 ≤20 条，只发送标题/题干与 200 字摘要，只返回建议不写库；前端 `src/components/ai-tag-button.tsx` 预览勾选后与已有标签合并写入）；回收站页支持关键词搜索、分组全选/多选批量恢复；闪卡页支持多选批量删除；概览的标签分布与掌握度在 `src/lib/tags/stats.ts`（已掌握 = reps ≥ 2 且 interval ≥ 7 天）。
 - Stage 3.2 实现：`/api/tags/suggest` 支持 `flashcard`（正/背面各取摘要，仅有效闪卡），弹层显示单次 20 条上限与「重试未返回项」；回收站支持类型筛选与删除时间排序（客户端）；知识库/题库/闪卡页支持 URL `tag` 参数初始化筛选（`parseTagsParam`），概览标签分布的数量链接到对应页面。
