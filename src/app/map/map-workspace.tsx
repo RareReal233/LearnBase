@@ -2,7 +2,14 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from 'react';
 import type {
   LearningMap,
   LocationOption,
@@ -131,21 +138,40 @@ function nodeCardClass(state: NodeVisualState, dimmed = false): string {
 
 /**
  * 轨道内相邻节点之间的 SVG 正交折线（固定生成，不做自动布线）。
- * bound = 下一节点已绑定原文位置，在折线拐点处加一个圆点，提示可溯源。
+ * href 非空时在折点显示圆点，并可点击跳转到来源原文位置。
  */
-function TrackConnector({ bound }: { bound: boolean }) {
+function TrackConnector({ href }: { href: string | null }) {
+  const graphic = (
+    <svg width="28" height="24" viewBox="0 0 28 24" fill="none" className="text-warning">
+      <polyline
+        points="14,0 14,6 20,6 20,18 14,18 14,24"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+        strokeLinecap="round"
+      />
+      {href ? <circle cx="20" cy="12" r="2.5" className="fill-brand" /> : null}
+    </svg>
+  );
+
+  if (!href) {
+    return (
+      <div className="flex h-6 items-center justify-center" aria-hidden>
+        {graphic}
+      </div>
+    );
+  }
+
   return (
-    <div className="flex h-6 items-center justify-center" aria-hidden>
-      <svg width="28" height="24" viewBox="0 0 28 24" fill="none" className="text-warning">
-        <polyline
-          points="14,0 14,6 20,6 20,18 14,18 14,24"
-          stroke="currentColor"
-          strokeWidth="1.5"
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
-        {bound ? <circle cx="20" cy="12" r="2.5" className="fill-brand" /> : null}
-      </svg>
+    <div className="flex h-6 items-center justify-center">
+      <Link
+        href={href}
+        title="打开来源原文位置"
+        aria-label="打开来源原文位置"
+        className="rounded-full p-0.5 transition-opacity hover:opacity-70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+      >
+        {graphic}
+      </Link>
     </div>
   );
 }
@@ -227,7 +253,9 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
   const [addError, setAddError] = useState<string | null>(null);
 
   const [displayMode, setDisplayMode] = useState<DisplayMode>('normal');
+  const [hideDone, setHideDone] = useState(false);
   const [focusNodeId, setFocusNodeId] = useState<number | null>(null);
+  const focusReturnRef = useRef<HTMLElement | null>(null);
 
   const [readerUnit, setReaderUnit] = useState<number | null>(null);
 
@@ -271,6 +299,17 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
     return current && current.level === 'chapter' ? current : null;
   }, [focusNode, nodes]);
 
+  // 「只看未完成」：过滤已完成节点；整条轨道或整章都完成时一并收起。
+  const visibleZones = useMemo(() => {
+    return zones.flatMap((zone, zoneIndex) => {
+      if (!hideDone) return [{ zone, zoneIndex }];
+      const tracks = zone.tracks
+        .map((track) => ({ ...track, nodes: track.nodes.filter((node) => !node.doneByUser) }))
+        .filter((track) => track.nodes.length > 0);
+      return tracks.length > 0 ? [{ zone: { ...zone, tracks }, zoneIndex }] : [];
+    });
+  }, [zones, hideDone]);
+
   const mapIds = useMemo(() => new Set(maps.map((item) => item.documentId)), [maps]);
 
   // 阅读进度来自阅读页写入的 localStorage（按文档记录当前页/slide）。
@@ -308,6 +347,27 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
     }
   }
 
+  /** 关闭聚焦面板并把焦点还给打开它的节点（Esc 与「关闭」共用）。 */
+  const closeFocus = useCallback(() => {
+    setFocusNodeId(null);
+    const target = focusReturnRef.current;
+    focusReturnRef.current = null;
+    if (target && document.contains(target)) {
+      window.setTimeout(() => target.focus(), 0);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!focusNode) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      closeFocus();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [focusNode, closeFocus]);
+
   /** 锁定节点先确认（锁只引导不拦截），确认后进入聚焦面板。 */
   function requestFocus(node: MapNodeRecord) {
     const info = locks.get(node.id);
@@ -315,6 +375,8 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
       const previous = info.previousTitle ?? '前置小节';
       if (!window.confirm(`前置小节「${previous}」还没完成，仍要进入？`)) return;
     }
+    focusReturnRef.current =
+      document.activeElement instanceof HTMLElement ? document.activeElement : null;
     setFocusNodeId(node.id);
   }
 
@@ -836,19 +898,23 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
 
     return (
       <div key={`track-${track.section.id}`} className="flex w-72 shrink-0 flex-col">
-        {track.nodes.map((node, index) => (
-          <div key={node.id} className="flex flex-col">
-            {index > 0 ? (
-              <TrackConnector
-                bound={Boolean(
-                  (track.nodes[index - 1].documentId && track.nodes[index - 1].location) ||
-                    (node.documentId && node.location),
-                )}
-              />
-            ) : null}
-            {renderNodeCard(node, zoneIndex, trackIndex, index)}
-          </div>
-        ))}
+        {track.nodes.map((node, index) => {
+          const previous = index > 0 ? track.nodes[index - 1] : null;
+          const boundNode =
+            previous?.documentId && previous.location
+              ? previous
+              : node.documentId && node.location
+                ? node
+                : null;
+          return (
+            <div key={node.id} className="flex flex-col">
+              {index > 0 ? (
+                <TrackConnector href={boundNode ? nodeTitleHref(boundNode) : null} />
+              ) : null}
+              {renderNodeCard(node, zoneIndex, trackIndex, index)}
+            </div>
+          );
+        })}
       </div>
     );
   }
@@ -972,6 +1038,14 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
                 </button>
               ))}
             </div>
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-control border border-line bg-surface px-3 py-1.5 text-meta text-ink">
+              <input
+                type="checkbox"
+                checked={hideDone}
+                onChange={(event) => setHideDone(event.target.checked)}
+              />
+              只看未完成
+            </label>
             <span className="flex flex-wrap items-center gap-3 text-meta app-subtle">
               <span className="inline-flex items-center gap-1">
                 <StatusIcon state="locked" />
@@ -1030,13 +1104,15 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
               </span>
             </div>
 
-            {zones.length === 0 ? (
+            {visibleZones.length === 0 ? (
               <p className="px-4 py-6 text-body app-subtle">
-                这张地图还没有章，先点下方「+ 新增章」或重新建图。
+                {zones.length === 0
+                  ? '这张地图还没有章，先点下方「+ 新增章」或重新建图。'
+                  : '所有节点都已完成，取消「只看未完成」可查看全部。'}
               </p>
             ) : null}
 
-            {zones.map((zone, zoneIndex) => (
+            {visibleZones.map(({ zone, zoneIndex }) => (
               <section key={zone.chapter.id} className="relative" aria-label={zone.chapter.title}>
                 {/* 章区块横贯虚线 + 章名（点击打开本章聚焦面板） */}
                 <div className="relative mt-7 border-t border-dashed border-line-strong">
@@ -1131,7 +1207,7 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
               </div>
               <button
                 type="button"
-                onClick={() => setFocusNodeId(null)}
+                onClick={closeFocus}
                 className="shrink-0 rounded-control border border-line-strong px-2.5 py-1 text-meta text-muted hover:bg-canvas hover:text-ink"
               >
                 关闭
