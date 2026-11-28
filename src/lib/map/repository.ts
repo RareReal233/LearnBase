@@ -11,11 +11,15 @@ export type DifficultySource = 'catalog' | 'search' | 'model';
 
 export type OutOfScopeTopic = { title: string; reason: string };
 
+export type NodeResourceSource = 'search' | 'manual';
+
 export type NodeResource = {
   id: number;
   title: string;
   url: string;
   kind: string;
+  source: NodeResourceSource;
+  note: string;
   createdAt: string;
 };
 
@@ -155,7 +159,8 @@ export function getLearningMap(mapId: number): LearningMap | null {
 
   const resourceRows = db
     .prepare(
-      `SELECT r.id, r.node_id AS nodeId, r.title, r.url, r.kind, r.created_at AS createdAt
+      `SELECT r.id, r.node_id AS nodeId, r.title, r.url, r.kind, r.source, r.note,
+              r.created_at AS createdAt
          FROM node_resources r
          JOIN map_nodes n ON n.id = r.node_id
         WHERE n.map_id = ?
@@ -166,7 +171,15 @@ export function getLearningMap(mapId: number): LearningMap | null {
   const resourcesByNode = new Map<number, NodeResource[]>();
   for (const row of resourceRows) {
     const list = resourcesByNode.get(row.nodeId) ?? [];
-    list.push({ id: row.id, title: row.title, url: row.url, kind: row.kind, createdAt: row.createdAt });
+    list.push({
+      id: row.id,
+      title: row.title,
+      url: row.url,
+      kind: row.kind,
+      source: row.source === 'manual' ? 'manual' : 'search',
+      note: row.note ?? '',
+      createdAt: row.createdAt,
+    });
     resourcesByNode.set(row.nodeId, list);
   }
 
@@ -249,7 +262,7 @@ export function setNodeLocation(
   return info.changes > 0;
 }
 
-/** 批量写入外部资源（同一节点同一 URL 去重），返回新增数量。 */
+/** 批量写入检索到的外部资源（同一节点同一 URL 去重），返回新增数量。 */
 export function addNodeResources(
   nodeId: number,
   resources: Array<{ title: string; url: string; kind: string }>,
@@ -257,8 +270,8 @@ export function addNodeResources(
   if (resources.length === 0) return 0;
   const db = getDb();
   const insert = db.prepare(
-    `INSERT OR IGNORE INTO node_resources (node_id, title, url, kind, created_at)
-     VALUES (?, ?, ?, ?, ?)`,
+    `INSERT OR IGNORE INTO node_resources (node_id, title, url, kind, source, note, created_at)
+     VALUES (?, ?, ?, ?, 'search', '', ?)`,
   );
   const now = new Date().toISOString();
   let added = 0;
@@ -270,6 +283,39 @@ export function addNodeResources(
   });
   run();
   return added;
+}
+
+/** 手动添加单条外部资源；同节点同 URL 已存在时返回 null。 */
+export function addManualNodeResource(
+  nodeId: number,
+  resource: { title: string; url: string; kind: string; note: string },
+): NodeResource | null {
+  const db = getDb();
+  const info = db
+    .prepare(
+      `INSERT OR IGNORE INTO node_resources (node_id, title, url, kind, source, note, created_at)
+       VALUES (?, ?, ?, ?, 'manual', ?, ?)`,
+    )
+    .run(nodeId, resource.title, resource.url, resource.kind, resource.note, new Date().toISOString());
+
+  if (info.changes === 0) return null;
+
+  const row = db
+    .prepare(
+      `SELECT id, title, url, kind, source, note, created_at AS createdAt
+         FROM node_resources WHERE id = ?`,
+    )
+    .get(Number(info.lastInsertRowid)) as NodeResource;
+
+  return {
+    id: row.id,
+    title: row.title,
+    url: row.url,
+    kind: row.kind,
+    source: 'manual',
+    note: row.note,
+    createdAt: row.createdAt,
+  };
 }
 
 /** 删除某地图下的单条外部资源。 */

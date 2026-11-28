@@ -13,7 +13,10 @@ import type {
   MapLevel,
   MapNodeRecord,
   MapNoteRecord,
+  NodeResource,
 } from '@/lib/map/repository';
+import { Badge } from '@/components/badge';
+import { ManualResourceForm } from './manual-resource-form';
 import { computeLocks, nextStepForMap } from '@/lib/map/next-step';
 import { layoutTree, ROOT_ID, type Box } from '@/lib/map/layout';
 import { locationToFocusToken } from '@/lib/source-location';
@@ -1597,6 +1600,14 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
     }
   }
 
+  /** 手动添加成功后立即更新当前弹层列表，并刷新地图数据。 */
+  function handleManualResourceAdded(resource: NodeResource) {
+    setResourceTarget((current) =>
+      current ? { ...current, resources: [...current.resources, resource] } : current,
+    );
+    router.refresh();
+  }
+
   async function remove(node: MapNodeRecord) {
     if (!window.confirm(`删除「${node.title}」及其子节点？可在回收站恢复。`)) return;
     await callNodes('DELETE', { nodeId: node.id });
@@ -2374,15 +2385,13 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
                   绑定资料 {focusNode.progress.bindingCount}
                 </button>
               ) : null}
-              {focusNode.resources.length > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setResourceTarget(focusNode)}
-                  className="inline-flex h-8 items-center rounded-control border border-accent-line bg-accent-surface px-3 text-meta text-accent"
-                >
-                  外部资源 {focusNode.resources.length}
-                </button>
-              ) : null}
+              <button
+                type="button"
+                onClick={() => setResourceTarget(focusNode)}
+                className="inline-flex h-8 items-center rounded-control border border-accent-line bg-accent-surface px-3 text-meta text-accent"
+              >
+                外部资源 {focusNode.resources.length}
+              </button>
               <button
                 type="button"
                 onClick={() => addNoteForNode(focusNode)}
@@ -2635,41 +2644,65 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
       {resourceTarget ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
           <div className="app-pop w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-overlay">
-            <h3 className="text-body font-semibold text-ink">外部资源</h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-body font-semibold text-ink">外部资源</h3>
+              <Badge tone="neutral">{resourceTarget.resources.length} 条</Badge>
+            </div>
             <p className="mt-1 break-all text-meta app-subtle">{resourceTarget.title}</p>
-            <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto">
-              {resourceTarget.resources.map((resource) => (
-                <li
-                  key={resource.id}
-                  className="flex items-start gap-2 rounded-control border border-line bg-canvas px-3 py-2"
-                >
-                  <div className="min-w-0 flex-1">
-                    <a
-                      href={resource.url}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="break-all text-body text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink"
-                    >
-                      {resource.title}
-                    </a>
-                    <p className="mt-1 text-meta app-subtle">来源：{resource.kind}</p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void removeResource(resource.id)}
-                    className="rounded-control border border-danger-line px-2 py-0.5 text-meta text-danger hover:bg-danger-surface disabled:opacity-60"
+
+            <ManualResourceForm
+              mapId={map.id}
+              nodeId={resourceTarget.id}
+              onAdded={handleManualResourceAdded}
+            />
+
+            {resourceTarget.resources.length === 0 ? (
+              <p className="mt-3 rounded-control border border-dashed border-line-strong px-3 py-4 text-center text-body app-subtle">
+                暂无外部资源，可在上方手动添加。
+              </p>
+            ) : (
+              <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto">
+                {resourceTarget.resources.map((resource) => (
+                  <li
+                    key={resource.id}
+                    className="flex items-start gap-2 rounded-control border border-line bg-canvas px-3 py-2"
                   >
-                    删除
-                  </button>
-                </li>
-              ))}
-            </ul>
+                    <div className="min-w-0 flex-1">
+                      <a
+                        href={resource.url}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="break-all text-body text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+                      >
+                        {resource.title}
+                      </a>
+                      <div className="mt-1 flex flex-wrap items-center gap-2">
+                        <Badge tone={resource.source === 'manual' ? 'accent' : 'neutral'}>
+                          {resource.source === 'manual' ? '手动添加' : 'AI 搜索'}
+                        </Badge>
+                        <span className="text-meta app-subtle">来源：{resource.kind}</span>
+                      </div>
+                      {resource.note ? (
+                        <p className="mt-1 break-words text-meta app-muted">{resource.note}</p>
+                      ) : null}
+                    </div>
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void removeResource(resource.id)}
+                      className="app-btn app-btn-danger control-sm"
+                    >
+                      删除
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            )}
             <div className="mt-4 flex justify-end">
               <button
                 type="button"
                 onClick={() => setResourceTarget(null)}
-                className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+                className="app-btn app-btn-secondary control-md"
               >
                 关闭
               </button>

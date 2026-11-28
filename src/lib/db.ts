@@ -237,13 +237,15 @@ CREATE TABLE IF NOT EXISTS map_node_bindings (
 CREATE INDEX IF NOT EXISTS idx_map_node_bindings_node
   ON map_node_bindings (node_id);
 
--- 地图节点的外部资源（网课/资料），由联网检索产生。
+-- 地图节点的外部资源（AI 检索或手动添加）。
 CREATE TABLE IF NOT EXISTS node_resources (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,
   node_id    INTEGER NOT NULL REFERENCES map_nodes(id) ON DELETE CASCADE,
   title      TEXT    NOT NULL,
   url        TEXT    NOT NULL,
   kind       TEXT    NOT NULL,
+  source     TEXT    NOT NULL DEFAULT 'search',
+  note       TEXT    NOT NULL DEFAULT '',
   created_at TEXT    NOT NULL
 );
 
@@ -292,6 +294,7 @@ export function getDb(): SqliteDb {
   migrateReviewStateTable(db);
   migrateSoftDeleteColumns(db);
   migrateMapTables(db);
+  migrateNodeResourceColumns(db);
   backfillReviewStates(db);
 
   globalForDb.__learnbaseDb = db;
@@ -408,6 +411,19 @@ function migrateMapTables(db: SqliteDb): void {
   }
   if (!names.has('pos_y')) {
     db.exec('ALTER TABLE map_nodes ADD COLUMN pos_y REAL');
+  }
+}
+
+/** 外部资源：旧库补 source / note（旧数据来源回填为 search）。 */
+function migrateNodeResourceColumns(db: SqliteDb): void {
+  const columns = db.prepare('PRAGMA table_info(node_resources)').all() as Array<{ name: string }>;
+  if (columns.length === 0) return;
+  const names = new Set(columns.map((column) => column.name));
+  if (!names.has('source')) {
+    db.exec("ALTER TABLE node_resources ADD COLUMN source TEXT NOT NULL DEFAULT 'search'");
+  }
+  if (!names.has('note')) {
+    db.exec("ALTER TABLE node_resources ADD COLUMN note TEXT NOT NULL DEFAULT ''");
   }
 }
 

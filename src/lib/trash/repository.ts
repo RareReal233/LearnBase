@@ -612,6 +612,31 @@ function purgeFlashcardRow(id: number): void {
   getDb().prepare('DELETE FROM flashcards WHERE id = ?').run(id);
 }
 
+/** 收集节点及全部后代 ID（含已软删节点）。 */
+function mapNodeSubtreeIds(nodeId: number): number[] {
+  const rows = getDb()
+    .prepare(
+      `WITH RECURSIVE subtree(id) AS (
+         SELECT id FROM map_nodes WHERE id = ?
+         UNION ALL
+         SELECT n.id FROM map_nodes n JOIN subtree s ON n.parent_id = s.id
+       )
+       SELECT id FROM subtree`,
+    )
+    .all(nodeId) as Array<{ id: number }>;
+  return rows.map((row) => row.id);
+}
+
+/** 彻底删除地图节点前，先物理删除该节点及后代的外部资源，避免留下孤儿。 */
+function purgeMapNodeResources(nodeId: number): void {
+  const ids = mapNodeSubtreeIds(nodeId);
+  if (ids.length === 0) return;
+  const placeholders = ids.map(() => '?').join(', ');
+  getDb()
+    .prepare(`DELETE FROM node_resources WHERE node_id IN (${placeholders})`)
+    .run(...ids);
+}
+
 /**
  * 清空回收站：物理删除回收站中的记录及其依赖数据与磁盘文件。
  * 文档会连同其保留的关联内容一并物理删除（否则会留下无主内容）。
@@ -671,11 +696,12 @@ export function purgeTrash(): TrashCounts {
       counts.map_note += 1;
     }
 
-    // 学习地图节点（绑定关系由外键级联删除）。
+    // 学习地图节点（绑定关系由外键级联删除；资源连同后代显式清理）。
     const mapNodeRows = db
       .prepare('SELECT id FROM map_nodes WHERE deleted_at IS NOT NULL')
       .all() as Array<{ id: number }>;
     for (const row of mapNodeRows) {
+      purgeMapNodeResources(row.id);
       db.prepare('DELETE FROM map_nodes WHERE id = ?').run(row.id);
       counts.map_node += 1;
     }
@@ -722,8 +748,10 @@ export function purgeTrashItems(
       else if (item.type === 'knowledge_point') purgeKnowledgePointRow(item.id);
       else if (item.type === 'question') purgeQuestionRow(item.id);
       else if (item.type === 'flashcard') purgeFlashcardRow(item.id);
-      else if (item.type === 'map_node') db.prepare('DELETE FROM map_nodes WHERE id = ?').run(item.id);
-      else db.prepare('DELETE FROM map_notes WHERE id = ?').run(item.id);
+      else if (item.type === 'map_node') {
+        purgeMapNodeResources(item.id);
+        db.prepare('DELETE FROM map_nodes WHERE id = ?').run(item.id);
+      } else db.prepare('DELETE FROM map_notes WHERE id = ?').run(item.id);
       counts[item.type] += 1;
     }
   });
