@@ -316,6 +316,20 @@ CREATE TABLE IF NOT EXISTS reader_notes (
 
 CREATE INDEX IF NOT EXISTS idx_reader_notes_document
   ON reader_notes (document_id, page, deleted_at);
+
+-- 待办（Stage 6.2）：标题 + 可选备注 + 可选截止日期；done/completed_at 记录完成状态。
+CREATE TABLE IF NOT EXISTS todos (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  title        TEXT    NOT NULL,
+  note         TEXT    NOT NULL DEFAULT '',
+  due_date     TEXT,
+  done         INTEGER NOT NULL DEFAULT 0,
+  created_at   TEXT    NOT NULL,
+  completed_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_todos_done_due
+  ON todos (done, due_date);
 `;
 
 type SqliteDb = Database.Database;

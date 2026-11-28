@@ -127,6 +127,17 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    href: '/todos',
+    label: '待办',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <rect x="5" y="3" width="14" height="18" rx="2" />
+        <path d="M9 3h6v3H9z" />
+        <path d="m8 12 2 2 4-4" />
+      </svg>
+    ),
+  },
+  {
     href: '/map',
     label: '学习地图',
     icon: (

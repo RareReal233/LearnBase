@@ -5,6 +5,8 @@ import { getLearningMap, listMaps } from '@/lib/map/repository';
 import { nextStepForMap } from '@/lib/map/next-step';
 import { getOverview } from '@/lib/overview/repository';
 import { getTagStats } from '@/lib/tags/stats';
+import { describeTodoDue } from '@/lib/todos/due';
+import { getTodoSummary } from '@/lib/todos/repository';
 import { MapNextSteps, type MapNextStepItem } from './map-next-steps';
 import { TrendChart } from './trend-chart';
 
@@ -41,6 +43,7 @@ export default async function OverviewPage({
   const rangeDays = range === '30' ? 30 : 7;
   const overview = getOverview(new Date(), rangeDays);
   const { content, review, forecast, streak, trend, reviewLogs, reviewLogDocuments } = overview;
+  const todoSummary = getTodoSummary();
   const tagStats = getTagStats(new Date(overview.generatedAt));
   const taggedTotal = tagStats.reduce(
     (sum, stat) => sum + stat.knowledgePoints + stat.questions + stat.flashcards,
@@ -76,6 +79,48 @@ export default async function OverviewPage({
           {dateLabel} · 今日复习、内容资产与未来 7 天到期预测。
         </p>
       </header>
+
+      <section className="mt-4 app-card app-card-pad" aria-labelledby="overview-todos-heading">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 id="overview-todos-heading" className="app-subheading-sm">
+              待办
+            </h2>
+            <p className="mt-1 text-meta app-subtle">
+              未完成 {todoSummary.openCount} 条 · 最近 3 条按截止日期升序
+            </p>
+          </div>
+          <AppLink href="/todos" className="app-btn app-btn-secondary control-md">
+            查看全部待办
+          </AppLink>
+        </div>
+
+        {todoSummary.recent.length === 0 ? (
+          <p className="mt-3 rounded-control border border-dashed border-line-strong px-3 py-5 text-center text-body app-subtle">
+            暂无未完成待办，去「待办」页添加一条学习安排。
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {todoSummary.recent.map((todo) => {
+              const due = describeTodoDue(todo.dueDate, today);
+              return (
+                <li
+                  key={todo.id}
+                  className="flex flex-wrap items-center justify-between gap-2 rounded-control border border-line bg-canvas px-3 py-2"
+                >
+                  <span className="min-w-0 flex-1 truncate text-body text-ink">{todo.title}</span>
+                  <span className="flex flex-wrap items-center gap-2">
+                    {todo.dueDate ? (
+                      <span className="text-meta app-subtle">截止 {todo.dueDate}</span>
+                    ) : null}
+                    <Badge tone={due.tone}>{due.label}</Badge>
+                  </span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
 
       <section className="mt-4" aria-labelledby="overview-today-heading">
         <div className="flex flex-wrap items-end justify-between gap-2">
