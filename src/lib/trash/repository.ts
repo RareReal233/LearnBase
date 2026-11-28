@@ -6,7 +6,8 @@ export type TrashItemType =
   | 'knowledge_point'
   | 'question'
   | 'flashcard'
-  | 'map_node';
+  | 'map_node'
+  | 'map_note';
 
 export type TrashItem = {
   type: TrashItemType;
@@ -39,6 +40,7 @@ const GROUP_LABELS: Record<TrashItemType, string> = {
   question: '题目',
   flashcard: '闪卡',
   map_node: '学习地图节点',
+  map_note: '画布便签',
 };
 
 export const TRASH_GROUP_ORDER: TrashItemType[] = [
@@ -47,6 +49,7 @@ export const TRASH_GROUP_ORDER: TrashItemType[] = [
   'question',
   'flashcard',
   'map_node',
+  'map_note',
 ];
 
 type DocumentRow = {
@@ -92,6 +95,17 @@ type FlashcardRow = {
   deletedAt: string;
   type: string;
   documentId: number | null;
+  filename: string | null;
+  documentDeleted: number | null;
+};
+
+type MapNoteRow = {
+  id: number;
+  text: string;
+  deletedAt: string;
+  nodeId: number | null;
+  subject: string;
+  documentId: number;
   filename: string | null;
   documentDeleted: number | null;
 };
@@ -271,6 +285,19 @@ export function getTrash(): TrashSnapshot {
     )
     .all() as MapNodeRow[];
 
+  const mapNotes = db
+    .prepare(
+      `SELECT n.id, n.text, n.deleted_at AS deletedAt, n.node_id AS nodeId,
+              m.subject, m.document_id AS documentId,
+              d.filename, d.deleted_at AS documentDeleted
+         FROM map_notes n
+         JOIN maps m ON m.id = n.map_id
+         LEFT JOIN documents d ON d.id = m.document_id
+        WHERE n.deleted_at IS NOT NULL
+        ORDER BY n.deleted_at DESC, n.id DESC`,
+    )
+    .all() as MapNoteRow[];
+
   const groups: TrashGroup[] = [
     {
       type: 'document',
@@ -337,6 +364,21 @@ export function getTrash(): TrashSnapshot {
         documentDeleted: Boolean(row.documentDeleted),
       })),
     },
+    {
+      type: 'map_note',
+      label: GROUP_LABELS.map_note,
+      items: mapNotes.map((row) => ({
+        type: 'map_note',
+        id: row.id,
+        title: row.text.length > 80 ? `${row.text.slice(0, 80)}…` : row.text,
+        subtitle: `${row.nodeId !== null ? '节点备注' : '画布便签'} · ${row.subject}${
+          row.filename ? ` · ${row.filename}` : ''
+        }`,
+        deletedAt: row.deletedAt,
+        documentId: row.documentId,
+        documentDeleted: Boolean(row.documentDeleted),
+      })),
+    },
   ];
 
   return {
@@ -347,6 +389,7 @@ export function getTrash(): TrashSnapshot {
       question: questions.length,
       flashcard: flashcards.length,
       map_node: mapNodes.length,
+      map_note: mapNotes.length,
     },
   };
 }
@@ -362,7 +405,9 @@ export function restoreItem(type: TrashItemType, itemId: number): boolean {
           ? 'questions'
           : type === 'flashcard'
             ? 'flashcards'
-            : 'map_nodes'
+            : type === 'map_node'
+              ? 'map_nodes'
+              : 'map_notes'
   } WHERE id = ?`).get(itemId) as { deletedAt: string | null } | undefined;
   if (!now?.deletedAt) return false;
 
@@ -436,6 +481,11 @@ export function restoreItem(type: TrashItemType, itemId: number): boolean {
       return;
     }
 
+    if (type === 'map_note') {
+      db.prepare('UPDATE map_notes SET deleted_at = NULL WHERE id = ?').run(itemId);
+      return;
+    }
+
     db.prepare('UPDATE flashcards SET deleted_at = NULL WHERE id = ?').run(itemId);
   });
   run();
@@ -453,7 +503,9 @@ export function restoreType(type: TrashItemType): number {
           ? 'questions'
           : type === 'flashcard'
             ? 'flashcards'
-            : 'map_nodes';
+            : type === 'map_node'
+              ? 'map_nodes'
+              : 'map_notes';
 
   if (type !== 'flashcard') {
     const rows = getDb()
@@ -572,6 +624,7 @@ export function purgeTrash(): TrashCounts {
     question: 0,
     flashcard: 0,
     map_node: 0,
+    map_note: 0,
   };
 
   const run = db.transaction(() => {
@@ -609,6 +662,15 @@ export function purgeTrash(): TrashCounts {
       counts.flashcard += 1;
     }
 
+    // 画布便签先于节点物理删除，避免节点级联删除导致计数遗漏。
+    const mapNoteRows = db
+      .prepare('SELECT id FROM map_notes WHERE deleted_at IS NOT NULL')
+      .all() as Array<{ id: number }>;
+    for (const row of mapNoteRows) {
+      db.prepare('DELETE FROM map_notes WHERE id = ?').run(row.id);
+      counts.map_note += 1;
+    }
+
     // 学习地图节点（绑定关系由外键级联删除）。
     const mapNodeRows = db
       .prepare('SELECT id FROM map_nodes WHERE deleted_at IS NOT NULL')
@@ -633,6 +695,7 @@ export function purgeTrashItems(
     question: 0,
     flashcard: 0,
     map_node: 0,
+    map_note: 0,
   };
 
   const tableOf = (type: TrashItemType): string =>
@@ -644,7 +707,9 @@ export function purgeTrashItems(
           ? 'questions'
           : type === 'flashcard'
             ? 'flashcards'
-            : 'map_nodes';
+            : type === 'map_node'
+              ? 'map_nodes'
+              : 'map_notes';
 
   const run = db.transaction(() => {
     for (const item of items) {
@@ -657,7 +722,8 @@ export function purgeTrashItems(
       else if (item.type === 'knowledge_point') purgeKnowledgePointRow(item.id);
       else if (item.type === 'question') purgeQuestionRow(item.id);
       else if (item.type === 'flashcard') purgeFlashcardRow(item.id);
-      else db.prepare('DELETE FROM map_nodes WHERE id = ?').run(item.id);
+      else if (item.type === 'map_node') db.prepare('DELETE FROM map_nodes WHERE id = ?').run(item.id);
+      else db.prepare('DELETE FROM map_notes WHERE id = ?').run(item.id);
       counts[item.type] += 1;
     }
   });

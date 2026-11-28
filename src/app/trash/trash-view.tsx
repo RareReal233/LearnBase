@@ -10,6 +10,7 @@ const TYPE_LABELS: Record<TrashItemType, string> = {
   question: '题目',
   flashcard: '闪卡',
   map_node: '学习地图节点',
+  map_note: '画布便签',
 };
 
 function keyOf(type: TrashItemType, id: number): string {
@@ -34,7 +35,8 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
     trash.counts.knowledge_point +
     trash.counts.question +
     trash.counts.flashcard +
-    trash.counts.map_node;
+    trash.counts.map_node +
+    trash.counts.map_note;
   const keyword = query.trim().toLowerCase();
 
   const visibleGroups = useMemo(
@@ -311,7 +313,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
           </select>
         </label>
         <div className="flex flex-wrap items-center gap-1">
-          {(['all', 'document', 'knowledge_point', 'question', 'flashcard', 'map_node'] as const).map((type) => (
+          {(['all', 'document', 'knowledge_point', 'question', 'flashcard', 'map_node', 'map_note'] as const).map((type) => (
             <button
               key={type}
               type="button"

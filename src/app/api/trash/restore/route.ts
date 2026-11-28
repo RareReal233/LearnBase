@@ -6,7 +6,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const NO_STORE = { 'cache-control': 'no-store' } as const;
-const TYPES: TrashItemType[] = ['document', 'knowledge_point', 'question', 'flashcard', 'map_node'];
+const TYPES: TrashItemType[] = ['document', 'knowledge_point', 'question', 'flashcard', 'map_node', 'map_note'];
 
 /** 恢复单条或按类型整批恢复。 */
 export async function POST(request: Request) {

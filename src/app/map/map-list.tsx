@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useMemo, useState } from 'react';
 
+const GROUP_STATE_KEY = 'learnbase.map.list.groups';
+
 export type MapListItem = {
   id: number;
   filename: string;
@@ -69,6 +71,47 @@ export function MapList({ documents, searchAvailable }: Props) {
   const [statusFilter, setStatusFilter] = useState<'all' | 'built' | 'unbuilt'>('all');
   const [sortMode, setSortMode] = useState<'built' | 'updated' | 'name'>('built');
   const [groupBySubject, setGroupBySubject] = useState(false);
+  const [collapsedGroups, setCollapsedGroups] = useState<string[]>([]);
+
+  function persistGroups(enabled: boolean, collapsed: string[]) {
+    try {
+      window.localStorage.setItem(
+        GROUP_STATE_KEY,
+        JSON.stringify({ enabled, collapsed }),
+      );
+    } catch {
+      // localStorage 不可用时仅当前会话生效。
+    }
+  }
+
+  function updateGroupBySubject(next: boolean) {
+    setGroupBySubject(next);
+    persistGroups(next, collapsedGroups);
+  }
+
+  function toggleGroup(subject: string) {
+    const next = collapsedGroups.includes(subject)
+      ? collapsedGroups.filter((value) => value !== subject)
+      : [...collapsedGroups, subject];
+    setCollapsedGroups(next);
+    persistGroups(groupBySubject, next);
+  }
+
+  useEffect(() => {
+    try {
+      const raw = window.localStorage.getItem(GROUP_STATE_KEY);
+      if (!raw) return;
+      const parsed = JSON.parse(raw) as { enabled?: unknown; collapsed?: unknown };
+      setGroupBySubject(Boolean(parsed.enabled));
+      if (Array.isArray(parsed.collapsed)) {
+        setCollapsedGroups(
+          parsed.collapsed.filter((value): value is string => typeof value === 'string'),
+        );
+      }
+    } catch {
+      // 忽略损坏的分组状态。
+    }
+  }, []);
 
   const builtCount = useMemo(
     () => documents.filter((document) => document.mapId !== null).length,
@@ -336,7 +379,7 @@ export function MapList({ documents, searchAvailable }: Props) {
             <input
               type="checkbox"
               checked={groupBySubject}
-              onChange={(event) => setGroupBySubject(event.target.checked)}
+              onChange={(event) => updateGroupBySubject(event.target.checked)}
             />
             按学科分组
           </label>
@@ -365,16 +408,35 @@ export function MapList({ documents, searchAvailable }: Props) {
         </p>
       ) : subjectGroups ? (
         <div className="mt-3 space-y-5">
-          {subjectGroups.map(([subject, docs]) => (
-            <section key={subject}>
-              <h3 className="text-meta font-medium app-subtle">
-                {subject}（{docs.length}）
-              </h3>
-              <ul className="mt-2 space-y-2">
-                {docs.map((document) => renderDocumentRow(document))}
-              </ul>
-            </section>
-          ))}
+          {subjectGroups.map(([subject, docs]) => {
+            const collapsed = collapsedGroups.includes(subject);
+            return (
+              <section key={subject}>
+                <button
+                  type="button"
+                  aria-expanded={!collapsed}
+                  onClick={() => toggleGroup(subject)}
+                  className="flex w-full items-center gap-2 rounded-control px-1 py-1 text-left text-meta text-muted hover:text-ink"
+                >
+                  <span
+                    className={`inline-block transition-transform ${collapsed ? '-rotate-90' : ''}`}
+                    aria-hidden
+                  >
+                    ▾
+                  </span>
+                  <span className="font-medium">
+                    {subject}（{docs.length}）
+                  </span>
+                  <span className="text-meta app-subtle">{collapsed ? '已折叠' : '收起'}</span>
+                </button>
+                {collapsed ? null : (
+                  <ul className="mt-2 space-y-2">
+                    {docs.map((document) => renderDocumentRow(document))}
+                  </ul>
+                )}
+              </section>
+            );
+          })}
         </div>
       ) : (
         <ul className="mt-3 space-y-2">

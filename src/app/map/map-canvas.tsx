@@ -215,6 +215,28 @@ function wrapNoteText(text: string): string[] {
   return lines.slice(0, 8);
 }
 
+/** 通用按字数换行（导出「资料之外」用）。 */
+function wrapText(value: string, maxChars: number, maxLines: number): string[] {
+  const text = value.replace(/\s+/g, ' ').trim();
+  const lines: string[] = [];
+  for (let index = 0; index < text.length && lines.length < maxLines; index += maxChars) {
+    lines.push(text.slice(index, index + maxChars));
+  }
+  return lines;
+}
+
+type ExportOptions = {
+  includeOutOfScope: boolean;
+  includeLegend: boolean;
+  scope: 'full' | 'viewport';
+};
+
+const DEFAULT_EXPORT_OPTIONS: ExportOptions = {
+  includeOutOfScope: true,
+  includeLegend: true,
+  scope: 'full',
+};
+
 function nodeTitleHref(node: MapNodeRecord): string | null {
   if (!node.documentId || !node.location) return null;
   const token = locationToFocusToken(node.location);
@@ -312,6 +334,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
   const [undoNote, setUndoNote] = useState<MapNoteRecord | null>(null);
   const undoTimerRef = useRef<number | null>(null);
   const [exporting, setExporting] = useState(false);
+  const [exportOptions, setExportOptions] = useState<ExportOptions>(DEFAULT_EXPORT_OPTIONS);
   const noteDragRef = useRef<NoteDragState | null>(null);
   const [draggingNoteId, setDraggingNoteId] = useState<number | null>(null);
 
@@ -709,7 +732,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     }));
   }
 
-  function endPan() {
+  function endPan(event: ReactPointerEvent<HTMLDivElement>) {
     const selection = selectionRef.current;
     if (selection) {
       selectionRef.current = null;
@@ -731,7 +754,11 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
             );
           })
           .map((node) => node.id);
-        setSelectedIds(ids);
+        if (event.shiftKey) {
+          setSelectedIds((current) => [...new Set([...current, ...ids])]);
+        } else {
+          setSelectedIds(ids);
+        }
       } else {
         setSelectedIds([]);
       }
@@ -899,8 +926,12 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     return 'idle';
   }
 
-  /** 生成当前画布的独立 SVG（节点 + 连线 + 便签，白底）。 */
-  function buildExportSvg(): { svg: string; width: number; height: number } {
+  /** 生成当前画布的独立 SVG（节点 + 连线 + 便签，可选图例/资料之外/视口范围）。 */
+  function buildExportSvg(options: ExportOptions = DEFAULT_EXPORT_OPTIONS): {
+    svg: string;
+    width: number;
+    height: number;
+  } {
     const pad = 56;
     let minX = layout.bounds.minX;
     let minY = layout.bounds.minY;
@@ -919,17 +950,45 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
       return [{ note, pos, lines, height }];
     });
 
-    const x = minX - pad;
-    const y = minY - pad;
-    const width = maxX - minX + pad * 2;
-    const height = maxY - minY + pad * 2;
+    const fullX = minX - pad;
+    const fullY = minY - pad;
+    const fullWidth = Math.max(1, maxX - minX + pad * 2);
+    const fullHeight = Math.max(1, maxY - minY + pad * 2);
+
+    const frame =
+      options.scope === 'viewport'
+        ? {
+            x: -viewport.x / viewport.scale,
+            y: -viewport.y / viewport.scale,
+            width: Math.max(1, canvasSize.width / viewport.scale),
+            height: Math.max(1, canvasSize.height / viewport.scale),
+          }
+        : { x: fullX, y: fullY, width: fullWidth, height: fullHeight };
+
+    const outTopics = options.includeOutOfScope
+      ? map.outOfScope.map((topic) => ({
+          title: truncateText(topic.title, 20),
+          lines: wrapText(topic.reason, 22, 3),
+        }))
+      : [];
+    const outPanelWidth = 300;
+    const outPanelHeight =
+      outTopics.length > 0
+        ? 44 + outTopics.reduce((sum, topic) => sum + 16 + topic.lines.length * 13 + 8, 0)
+        : 0;
+    const footer = options.scope === 'full' && outTopics.length > 0 ? outPanelHeight + 24 : 0;
+
+    const width = options.scope === 'viewport' ? Math.max(1, canvasSize.width) : fullWidth;
+    const height =
+      options.scope === 'viewport' ? Math.max(1, canvasSize.height) : fullHeight + footer;
+    const viewHeight = options.scope === 'viewport' ? frame.height : fullHeight + footer;
     const parts: string[] = [];
 
     parts.push(
-      `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(width)}" height="${Math.round(height)}" viewBox="${Math.round(x)} ${Math.round(y)} ${Math.round(width)} ${Math.round(height)}">`,
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(width)}" height="${Math.round(height)}" viewBox="${Math.round(frame.x)} ${Math.round(frame.y)} ${Math.round(frame.width)} ${Math.round(viewHeight)}">`,
     );
     parts.push(
-      `<rect x="${Math.round(x)}" y="${Math.round(y)}" width="${Math.round(width)}" height="${Math.round(height)}" fill="#ffffff"/>`,
+      `<rect x="${Math.round(frame.x)}" y="${Math.round(frame.y)}" width="${Math.round(frame.width)}" height="${Math.round(viewHeight)}" fill="#ffffff"/>`,
     );
 
     for (const edge of layout.edges) {
@@ -981,6 +1040,64 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
       });
     }
 
+    if (options.includeLegend) {
+      const lx = frame.x + 16;
+      const ly = frame.y + 16;
+      parts.push(
+        `<rect x="${lx}" y="${ly}" width="276" height="84" rx="8" fill="#ffffff" fill-opacity="0.94" stroke="#cbd5e1"/>`,
+      );
+      parts.push(
+        `<text x="${lx + 12}" y="${ly + 20}" font-family="system-ui, -apple-system, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" font-weight="600" fill="#334155">图例</text>`,
+      );
+      const legend = [
+        { label: '未解锁', fill: '#fef2f2', stroke: '#f87171' },
+        { label: '已完成', fill: '#f0fdf4', stroke: '#4ade80' },
+        { label: '下一步', fill: '#eff6ff', stroke: '#3b82f6' },
+        { label: '连线圆点 = 原文', fill: '#ffffff', stroke: '#2563eb' },
+      ];
+      legend.forEach((item, index) => {
+        const ix = lx + 12 + (index % 2) * 130;
+        const iy = ly + 36 + Math.floor(index / 2) * 24;
+        parts.push(
+          `<rect x="${ix}" y="${iy}" width="12" height="12" rx="3" fill="${item.fill}" stroke="${item.stroke}" stroke-width="1.5"/>`,
+        );
+        parts.push(
+          `<text x="${ix + 18}" y="${iy + 10}" font-family="system-ui, -apple-system, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" fill="#475569">${escapeXml(item.label)}</text>`,
+        );
+      });
+    }
+
+    if (outTopics.length > 0) {
+      const panelX =
+        options.scope === 'full'
+          ? frame.x + 16
+          : frame.x + frame.width - outPanelWidth - 16;
+      const panelY =
+        options.scope === 'full'
+          ? frame.y + fullHeight + 24
+          : Math.max(frame.y + 16, frame.y + frame.height - outPanelHeight - 16);
+      parts.push(
+        `<rect x="${panelX}" y="${panelY}" width="${outPanelWidth}" height="${outPanelHeight}" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>`,
+      );
+      parts.push(
+        `<text x="${panelX + 12}" y="${panelY + 22}" font-family="system-ui, -apple-system, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" font-weight="600" fill="#334155">资料之外（${outTopics.length}）</text>`,
+      );
+      let cursor = panelY + 40;
+      for (const topic of outTopics) {
+        parts.push(
+          `<text x="${panelX + 12}" y="${cursor}" font-family="system-ui, -apple-system, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" fill="#0f172a">${escapeXml(topic.title)}</text>`,
+        );
+        cursor += 16;
+        for (const line of topic.lines) {
+          parts.push(
+            `<text x="${panelX + 12}" y="${cursor}" font-family="system-ui, -apple-system, Segoe UI, Microsoft YaHei, sans-serif" font-size="10" fill="#64748b">${escapeXml(line)}</text>`,
+          );
+          cursor += 13;
+        }
+        cursor += 8;
+      }
+    }
+
     parts.push('</svg>');
     return { svg: parts.join(''), width, height };
   }
@@ -995,18 +1112,48 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
   }
 
   function exportSvgFile() {
-    const { svg } = buildExportSvg();
+    const { svg } = buildExportSvg(exportOptions);
     const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     triggerDownload(url, `learnbase-map-${map.id}.svg`);
     window.setTimeout(() => URL.revokeObjectURL(url), 2000);
   }
 
+  /** 打印 / 另存为 PDF：使用完整画布与打印样式，不引入依赖。 */
+  function printExportPdf() {
+    const { svg } = buildExportSvg({
+      ...exportOptions,
+      scope: 'full',
+      includeOutOfScope: true,
+    });
+    const html = `<!doctype html><html><head><meta charset="utf-8"><title>学习地图</title><style>@page{size:landscape;margin:10mm}body{margin:0;background:#fff}svg{width:100%;height:auto;display:block}</style></head><body>${svg}</body></html>`;
+    const iframe = document.createElement('iframe');
+    iframe.style.position = 'fixed';
+    iframe.style.right = '0';
+    iframe.style.bottom = '0';
+    iframe.style.width = '0';
+    iframe.style.height = '0';
+    iframe.style.border = '0';
+    iframe.srcdoc = html;
+    iframe.onload = () => {
+      const win = iframe.contentWindow;
+      if (!win) {
+        setError('打印窗口初始化失败，请改用导出 SVG。');
+        iframe.remove();
+        return;
+      }
+      win.focus();
+      win.print();
+      window.setTimeout(() => iframe.remove(), 5000);
+    };
+    document.body.appendChild(iframe);
+  }
+
   async function exportPngFile() {
     setExporting(true);
     setError(null);
     const url = URL.createObjectURL(
-      new Blob([buildExportSvg().svg], { type: 'image/svg+xml;charset=utf-8' }),
+      new Blob([buildExportSvg(exportOptions).svg], { type: 'image/svg+xml;charset=utf-8' }),
     );
     try {
       const image = new Image();
@@ -1908,6 +2055,17 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
               >
                 删除选中 {selectedIds.length}
               </button>
+              <button
+                type="button"
+                onClick={() =>
+                  setSelectedIds(
+                    nodes.map((node) => node.id).filter((id) => !selectedIds.includes(id)),
+                  )
+                }
+                className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-muted hover:bg-canvas hover:text-ink"
+              >
+                反选
+              </button>
             </>
           ) : null}
           <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-muted">
@@ -1940,22 +2098,90 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
             + 章
           </button>
           <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
-          <button
-            type="button"
-            onClick={exportSvgFile}
-            className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink"
-          >
-            导出 SVG
-          </button>
-          <button
-            type="button"
-            disabled={exporting}
-            onClick={() => void exportPngFile()}
-            className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
-          >
-            {exporting ? '导出中…' : '导出 PNG'}
-          </button>
-          <span className="hidden text-meta app-subtle xl:inline">拖动空白平移 · 滚轮缩放 · 框选后拖动批量移动 / Delete 删除 · 双击空白加便签</span>
+          <details className="relative">
+            <summary className="inline-flex h-7 cursor-pointer list-none items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink">
+              导出 ▾
+            </summary>
+            <div className="absolute left-0 top-full z-40 mt-1 w-64 space-y-2 rounded-card border border-line bg-surface p-3 text-meta shadow-card">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={exportOptions.includeOutOfScope}
+                  onChange={(event) =>
+                    setExportOptions((current) => ({
+                      ...current,
+                      includeOutOfScope: event.target.checked,
+                    }))
+                  }
+                />
+                包含资料之外
+              </label>
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={exportOptions.includeLegend}
+                  onChange={(event) =>
+                    setExportOptions((current) => ({
+                      ...current,
+                      includeLegend: event.target.checked,
+                    }))
+                  }
+                />
+                包含图例
+              </label>
+              <div className="flex items-center gap-2">
+                <span className="app-subtle">范围</span>
+                <label className="flex items-center gap-1">
+                  <input
+                    type="radio"
+                    name="export-scope"
+                    checked={exportOptions.scope === 'full'}
+                    onChange={() =>
+                      setExportOptions((current) => ({ ...current, scope: 'full' }))
+                    }
+                  />
+                  整图
+                </label>
+                <label className="flex items-center gap-1">
+                  <input
+                    type="radio"
+                    name="export-scope"
+                    checked={exportOptions.scope === 'viewport'}
+                    onChange={() =>
+                      setExportOptions((current) => ({ ...current, scope: 'viewport' }))
+                    }
+                  />
+                  当前视口
+                </label>
+              </div>
+              <div className="flex flex-wrap gap-1.5 pt-1">
+                <button
+                  type="button"
+                  onClick={exportSvgFile}
+                  className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink"
+                >
+                  SVG
+                </button>
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => void exportPngFile()}
+                  className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+                >
+                  {exporting ? '导出中…' : 'PNG'}
+                </button>
+                <button
+                  type="button"
+                  onClick={printExportPdf}
+                  className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink"
+                >
+                  打印 / PDF
+                </button>
+              </div>
+              <p className="text-meta app-subtle">打印固定使用整图；视口导出仅包含当前可见区域。</p>
+            </div>
+          </details>
+          <span className="hidden text-meta app-subtle xl:inline">拖动空白平移 · 滚轮缩放 · 框选后拖动批量移动（Shift 拉框追加）/ Delete 删除 · 双击空白加便签</span>
         </div>
 
         <div className="absolute bottom-3 right-3 flex flex-col items-end gap-2">
