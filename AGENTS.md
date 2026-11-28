@@ -56,6 +56,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 4.3 | 地图视觉重构（Turing Complete 式：分区虚线、垂直轨道、SVG 折线、锁引导、自由模式） | 已完成 |
 | Stage 4.4 | 地图清单首页 + 思维导图自由画布（平移缩放、节点定位、画布备注） | 已完成 |
 | Stage 4.5 | 全站 UI 打磨：控件尺寸/圆角令牌化、交互反馈（cursor/hover/focus）、链接与状态标签组件化、概览图表可读性、布局溢出修复（依据浏览器实测审查） | 已完成 |
+| Stage 4.6 | 主题系统：蓝色主主题 + 多套可选配色（data-theme 切换）、三级阴影层次体系、CSS 动效规范、排版优化 | 进行中 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3-export。
 
@@ -68,6 +69,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - 侧边栏结构（Stage 1.11 起）：概览（`/overview`）、资料库、题库（默认「习题」tab，并列按钮切「刷题」）、错题本（`/wrong-answers`）、复习（`/review`）、知识库、闪卡、学习地图（`/map`，Stage 4.0）、搜索、设置；Stage 3.0 起设置旁新增回收站（`/trash`）。
 - 删除与回收站（Stage 3.0 起）：删除一律软删（相关表加 `deleted_at`，NULL 为未删），进回收站按类型分类，仅清空回收站时物理删除（含磁盘原文件与 slides 资产）；删除文档可选「仅删文档」或「一并删除关联内容」，恢复文档时后者成批恢复；被删项的复习调度暂停（不进今日队列），恢复后重新生效。
 - 认知标签（Stage 3.0 起）：记忆/理解/应用三类型（常量数组，可扩展），绑定关系存 `item_tags(item_type, item_id, tag)`，知识点/题目/闪卡卡面展示、支持多选叠加筛选（同时含所有选中标签）。
+- 主题系统（Stage 4.6 起）：语义令牌（brand/canvas/surface/shadow 等）与配色实现分离；每套主题是一组 CSS 变量覆盖，挂 `<html data-theme>`；默认蓝色主题，另提供 ≥4 套常见配色供用户选择；用户选择存 localStorage（`learnbase.theme`），内联脚本防 FOUC；阴影分三级（card/popover/overlay）；动效全部 CSS 实现（时长/缓动令牌化，尊重 prefers-reduced-motion），不引入 Motion 等动画库。
 - Stage 3.0 实现：软删列与迁移在 `src/lib/db.ts`（`migrateSoftDeleteColumns`）；回收站读写与级联恢复在 `src/lib/trash/repository.ts`（级联删除用同一时间戳，恢复文档按时间戳成批恢复；清空回收站物理删除记录、依赖数据与 `data/files/<id>`）；接口 `src/app/api/trash/`、`src/app/api/documents/[id]`（GET 计数 / DELETE 两种模式）；页面 `/trash` 与 `src/components/delete-document-button.tsx`、`src/components/tag-controls.tsx`。标签常量和读写分别在 `src/lib/tags/constants.ts`、`repository.ts`，接口 `/api/tags`（GET 支持 `ids` 批量）。复习仓库/概览/搜索/刷题/备份统一通过 SQL 过滤「本项已删或来源文档已删」，`review_state` 不删除，恢复后自动重新生效。
 - Stage 3.1 实现：AI 标签建议在 `src/lib/tags/ai.ts` + `POST /api/tags/suggest`（用户显式触发、限流 20 次/分钟、单次 ≤20 条，只发送标题/题干与 200 字摘要，只返回建议不写库；前端 `src/components/ai-tag-button.tsx` 预览勾选后与已有标签合并写入）；回收站页支持关键词搜索、分组全选/多选批量恢复；闪卡页支持多选批量删除；概览的标签分布与掌握度在 `src/lib/tags/stats.ts`（已掌握 = reps ≥ 2 且 interval ≥ 7 天）。
 - Stage 3.2 实现：`/api/tags/suggest` 支持 `flashcard`（正/背面各取摘要，仅有效闪卡），弹层显示单次 20 条上限与「重试未返回项」；回收站支持类型筛选与删除时间排序（客户端）；知识库/题库/闪卡页支持 URL `tag` 参数初始化筛选（`parseTagsParam`），概览标签分布的数量链接到对应页面。
