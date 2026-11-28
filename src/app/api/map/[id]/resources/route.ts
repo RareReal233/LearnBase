@@ -4,8 +4,9 @@ import { createRateLimiter } from '@/lib/http/rate-limit';
 import {
   addNodeResourceEntries,
   deleteNodeResource,
+  deleteNodeResources,
   getLearningMap,
-  setNodeResourcesBroken,
+  setNodeResourcesFlags,
   updateNodeResource,
 } from '@/lib/map/repository';
 
@@ -165,7 +166,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
       }
     | null;
 
-  // 批量标记 / 恢复失效。
+  // 批量设置失效 / 置顶。
   if (Array.isArray(body?.resourceIds)) {
     const ids = body.resourceIds.map((value) => Number(value));
     if (ids.length === 0 || ids.length > MAX_ITEMS || ids.some((id) => !Number.isInteger(id) || id <= 0)) {
@@ -174,13 +175,16 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         { status: 400, headers: NO_STORE },
       );
     }
-    if (typeof body.broken !== 'boolean') {
+    const flags: { broken?: boolean; pinned?: boolean } = {};
+    if (typeof body.broken === 'boolean') flags.broken = body.broken;
+    if (typeof body.pinned === 'boolean') flags.pinned = body.pinned;
+    if (Object.keys(flags).length === 0) {
       return NextResponse.json(
-        { ok: false, error: '批量操作需要提供 broken 布尔值。' },
+        { ok: false, error: '批量操作需要提供 broken 或 pinned 布尔值。' },
         { status: 400, headers: NO_STORE },
       );
     }
-    const updated = setNodeResourcesBroken(mapId, ids, body.broken);
+    const updated = setNodeResourcesFlags(mapId, ids, flags);
     if (updated === 0) {
       return NextResponse.json(
         { ok: false, error: '没有可更新的资源。' },
@@ -239,7 +243,28 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     return NextResponse.json({ ok: false, error: '无效的地图 ID。' }, { status: 400, headers: NO_STORE });
   }
 
-  const body = (await request.json().catch(() => null)) as { resourceId?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as
+    | { resourceId?: unknown; resourceIds?: unknown }
+    | null;
+
+  if (Array.isArray(body?.resourceIds)) {
+    const ids = body.resourceIds.map((value) => Number(value));
+    if (ids.length === 0 || ids.length > MAX_ITEMS || ids.some((id) => !Number.isInteger(id) || id <= 0)) {
+      return NextResponse.json(
+        { ok: false, error: `resourceIds 必须是 1–${MAX_ITEMS} 个有效资源 ID。` },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+    const deleted = deleteNodeResources(mapId, ids);
+    if (deleted === 0) {
+      return NextResponse.json(
+        { ok: false, error: '没有可删除的资源。' },
+        { status: 404, headers: NO_STORE },
+      );
+    }
+    return NextResponse.json({ ok: true, deleted }, { headers: NO_STORE });
+  }
+
   const resourceId = Number(body?.resourceId);
   if (!Number.isInteger(resourceId) || resourceId <= 0) {
     return NextResponse.json({ ok: false, error: '无效的资源 ID。' }, { status: 400, headers: NO_STORE });

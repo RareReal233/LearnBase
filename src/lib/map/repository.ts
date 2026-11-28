@@ -372,6 +372,20 @@ export function deleteNodeResource(mapId: number, resourceId: number): boolean {
   return info.changes > 0;
 }
 
+/** 批量删除本图内的外部资源，返回实际删除条数。 */
+export function deleteNodeResources(mapId: number, resourceIds: number[]): number {
+  if (resourceIds.length === 0) return 0;
+  const placeholders = resourceIds.map(() => '?').join(', ');
+  const info = getDb()
+    .prepare(
+      `DELETE FROM node_resources
+        WHERE id IN (${placeholders})
+          AND node_id IN (SELECT id FROM map_nodes WHERE map_id = ?)`,
+    )
+    .run(...resourceIds, mapId);
+  return info.changes;
+}
+
 /** 编辑外部资源的标题/备注/失效标记/置顶；只允许修改本图内的资源。 */
 export function updateNodeResource(
   mapId: number,
@@ -408,21 +422,33 @@ export function updateNodeResource(
   return info.changes > 0;
 }
 
-/** 批量标记/恢复资源失效状态，返回实际更新条数。 */
-export function setNodeResourcesBroken(
+/** 批量设置资源的失效/置顶状态，返回实际更新条数。 */
+export function setNodeResourcesFlags(
   mapId: number,
   resourceIds: number[],
-  broken: boolean,
+  flags: { broken?: boolean; pinned?: boolean },
 ): number {
   if (resourceIds.length === 0) return 0;
+  const sets: string[] = [];
+  const values: Array<string | number> = [];
+  if (flags.broken !== undefined) {
+    sets.push('broken = ?');
+    values.push(flags.broken ? 1 : 0);
+  }
+  if (flags.pinned !== undefined) {
+    sets.push('pinned = ?');
+    values.push(flags.pinned ? 1 : 0);
+  }
+  if (sets.length === 0) return 0;
+
   const placeholders = resourceIds.map(() => '?').join(', ');
   const info = getDb()
     .prepare(
-      `UPDATE node_resources SET broken = ?
+      `UPDATE node_resources SET ${sets.join(', ')}
         WHERE id IN (${placeholders})
           AND node_id IN (SELECT id FROM map_nodes WHERE map_id = ?)`,
     )
-    .run(broken ? 1 : 0, ...resourceIds, mapId);
+    .run(...values, ...resourceIds, mapId);
   return info.changes;
 }
 

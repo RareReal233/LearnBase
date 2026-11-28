@@ -11,6 +11,8 @@ const LEVEL_LABELS: Record<MapLevel, string> = {
   subsection: '小节',
 };
 
+const LEVEL_ORDER: MapLevel[] = ['chapter', 'section', 'subsection'];
+
 const SOURCE_LABELS: Record<NodeResourceSource, string> = {
   search: 'AI 搜索',
   manual: '手动添加',
@@ -23,7 +25,11 @@ const SOURCE_TONES: Record<NodeResourceSource, BadgeTone> = {
   ai_pick: 'accent',
 };
 
+const SOURCE_ORDER: NodeResourceSource[] = ['search', 'ai_pick', 'manual'];
+
 type StatusFilter = 'all' | 'broken' | 'ok' | 'pinned';
+type GroupMode = 'node' | 'level' | 'source';
+type SortMode = 'node' | 'title' | 'recent' | 'status';
 
 type ResourceRow = {
   nodeId: number;
@@ -31,6 +37,26 @@ type ResourceRow = {
   level: MapLevel;
   resource: NodeResource;
 };
+
+type SummaryGroup = {
+  key: string;
+  title: string;
+  level?: MapLevel;
+  source?: NodeResourceSource;
+  nodeId?: number;
+  items: NodeResource[];
+};
+
+function flattenRows(map: LearningMap): ResourceRow[] {
+  return map.nodes.flatMap((node) =>
+    node.resources.map((resource) => ({
+      nodeId: node.id,
+      nodeTitle: node.title,
+      level: node.level,
+      resource,
+    })),
+  );
+}
 
 function escapeCsv(value: string): string {
   return /[",\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
@@ -42,27 +68,41 @@ function formatDate(value: string): string {
   return date.toLocaleDateString('zh-CN');
 }
 
+function safeName(map: LearningMap): string {
+  return `${map.subject || map.filename}`.replace(/[\\/:*?"<>|]/g, '_');
+}
+
+function downloadFile(name: string, content: string, mime: string) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 export function MapResourceSummary({ map }: { map: LearningMap }) {
+  const [rows, setRows] = useState<ResourceRow[]>(() => flattenRows(map));
   const [keyword, setKeyword] = useState('');
   const [source, setSource] = useState<'all' | NodeResourceSource>('all');
   const [status, setStatus] = useState<StatusFilter>('all');
+  const [groupMode, setGroupMode] = useState<GroupMode>('node');
+  const [sortMode, setSortMode] = useState<SortMode>('node');
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const rows = useMemo<ResourceRow[]>(
-    () =>
-      map.nodes.flatMap((node) =>
-        node.resources.map((resource) => ({
-          nodeId: node.id,
-          nodeTitle: node.title,
-          level: node.level,
-          resource,
-        })),
-      ),
-    [map.nodes],
-  );
+  const nodeOrder = useMemo(() => {
+    const order = new Map<number, number>();
+    map.nodes.forEach((node, index) => order.set(node.id, index));
+    return order;
+  }, [map.nodes]);
 
   const filtered = useMemo(() => {
     const term = keyword.trim().toLowerCase();
-    return rows.filter((row) => {
+    const items = rows.filter((row) => {
       if (source !== 'all' && row.resource.source !== source) return false;
       if (status === 'broken' && !row.resource.broken) return false;
       if (status === 'ok' && row.resource.broken) return false;
@@ -71,20 +111,55 @@ export function MapResourceSummary({ map }: { map: LearningMap }) {
       const haystack = `${row.nodeTitle} ${row.resource.title} ${row.resource.url} ${row.resource.kind} ${row.resource.note}`.toLowerCase();
       return haystack.includes(term);
     });
-  }, [rows, keyword, source, status]);
 
-  const groups = useMemo(
-    () =>
-      map.nodes
-        .map((node) => ({
-          node,
-          items: filtered
-            .filter((row) => row.nodeId === node.id)
-            .map((row) => row.resource),
-        }))
-        .filter((group) => group.items.length > 0),
-    [map.nodes, filtered],
-  );
+    return [...items].sort((a, b) => {
+      if (sortMode === 'title') {
+        return a.resource.title.localeCompare(b.resource.title, 'zh-CN');
+      }
+      if (sortMode === 'recent') {
+        return b.resource.createdAt.localeCompare(a.resource.createdAt);
+      }
+      if (sortMode === 'status') {
+        return (
+          Number(b.resource.broken) - Number(a.resource.broken) ||
+          Number(b.resource.pinned) - Number(a.resource.pinned) ||
+          a.resource.id - b.resource.id
+        );
+      }
+      return (
+        (nodeOrder.get(a.nodeId) ?? 0) - (nodeOrder.get(b.nodeId) ?? 0) ||
+        a.resource.id - b.resource.id
+      );
+    });
+  }, [rows, keyword, source, status, sortMode, nodeOrder]);
+
+  const groups = useMemo<SummaryGroup[]>(() => {
+    if (groupMode === 'level') {
+      return LEVEL_ORDER.map((level) => ({
+        key: `level-${level}`,
+        title: `${LEVEL_LABELS[level]}级资源`,
+        level,
+        items: filtered.filter((row) => row.level === level).map((row) => row.resource),
+      })).filter((group) => group.items.length > 0);
+    }
+    if (groupMode === 'source') {
+      return SOURCE_ORDER.map((item) => ({
+        key: `source-${item}`,
+        title: SOURCE_LABELS[item],
+        source: item,
+        items: filtered.filter((row) => row.resource.source === item).map((row) => row.resource),
+      })).filter((group) => group.items.length > 0);
+    }
+    return map.nodes
+      .map((node) => ({
+        key: `node-${node.id}`,
+        title: node.title,
+        level: node.level,
+        nodeId: node.id,
+        items: filtered.filter((row) => row.nodeId === node.id).map((row) => row.resource),
+      }))
+      .filter((group) => group.items.length > 0);
+  }, [groupMode, filtered, map.nodes]);
 
   const stats = useMemo(() => {
     let broken = 0;
@@ -101,6 +176,80 @@ export function MapResourceSummary({ map }: { map: LearningMap }) {
     }
     return { total: rows.length, broken, pinned, ai, manual, search };
   }, [rows]);
+
+  const filteredIds = useMemo(() => filtered.map((row) => row.resource.id), [filtered]);
+  const selectedCount = selectedIds.length;
+
+  function toggleSelected(id: number) {
+    setSelectedIds((current) =>
+      current.includes(id) ? current.filter((item) => item !== id) : [...current, id],
+    );
+  }
+
+  async function patchSelected(flags: { broken?: boolean; pinned?: boolean }) {
+    if (selectedIds.length === 0) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await fetch(`/api/map/${map.id}/resources`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ resourceIds: selectedIds, ...flags }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; updated?: number; error?: string }
+        | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `批量更新失败（HTTP ${response.status}）。`);
+        return;
+      }
+      const selected = new Set(selectedIds);
+      setRows((current) =>
+        current.map((row) =>
+          selected.has(row.resource.id)
+            ? { ...row, resource: { ...row.resource, ...flags } }
+            : row,
+        ),
+      );
+      setSelectedIds([]);
+      setNotice(`已更新 ${data.updated ?? selected.size} 条资源。`);
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function deleteSelected() {
+    if (selectedIds.length === 0) return;
+    if (!window.confirm(`删除选中的 ${selectedIds.length} 条外部资源？删除后不可恢复。`)) return;
+    setBusy(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const response = await fetch(`/api/map/${map.id}/resources`, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ resourceIds: selectedIds }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; deleted?: number; error?: string }
+        | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `批量删除失败（HTTP ${response.status}）。`);
+        return;
+      }
+      const selected = new Set(selectedIds);
+      setRows((current) => current.filter((row) => !selected.has(row.resource.id)));
+      setSelectedIds([]);
+      setNotice(`已删除 ${data.deleted ?? selected.size} 条资源。`);
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBusy(false);
+    }
+  }
 
   function exportCsv() {
     const header = ['层级', '节点', '标题', 'URL', '类型', '来源', '备注', '失效', '置顶', '创建时间'];
@@ -119,14 +268,58 @@ export function MapResourceSummary({ map }: { map: LearningMap }) {
     const csv = [header, ...lines]
       .map((columns) => columns.map((value) => escapeCsv(String(value ?? ''))).join(','))
       .join('\r\n');
-    const blob = new Blob([`\ufeff${csv}`], { type: 'text/csv;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    const name = `${map.subject || map.filename}`.replace(/[\\/:*?"<>|]/g, '_');
-    link.href = url;
-    link.download = `学习地图资源-${name}.csv`;
-    link.click();
-    URL.revokeObjectURL(url);
+    downloadFile(`学习地图资源-${safeName(map)}.csv`, `\ufeff${csv}`, 'text/csv;charset=utf-8');
+  }
+
+  function exportMarkdown() {
+    const lines = [`# 资源汇总 · ${map.subject || map.filename}`, ''];
+    const byNode = new Map<string, NodeResource[]>();
+    for (const row of filtered) {
+      const key = `${LEVEL_LABELS[row.level]} ${row.nodeTitle}`;
+      const list = byNode.get(key) ?? [];
+      list.push(row.resource);
+      byNode.set(key, list);
+    }
+    for (const [title, items] of byNode) {
+      lines.push(`## ${title}`, '');
+      for (const item of items) {
+        const link = item.url ? `[${item.title}](${item.url})` : item.title;
+        const marks = [
+          SOURCE_LABELS[item.source],
+          item.kind,
+          item.broken ? '链接失效' : '',
+          item.pinned ? '置顶' : '',
+          item.note,
+        ].filter(Boolean);
+        lines.push(`- ${link} — ${marks.join(' · ')}`);
+      }
+      lines.push('');
+    }
+    downloadFile(
+      `学习地图资源-${safeName(map)}.md`,
+      lines.join('\n'),
+      'text/markdown;charset=utf-8',
+    );
+  }
+
+  function exportJson() {
+    const payload = {
+      mapId: map.id,
+      subject: map.subject,
+      filename: map.filename,
+      exportedAt: new Date().toISOString(),
+      items: filtered.map((row) => ({
+        level: row.level,
+        nodeId: row.nodeId,
+        nodeTitle: row.nodeTitle,
+        ...row.resource,
+      })),
+    };
+    downloadFile(
+      `学习地图资源-${safeName(map)}.json`,
+      JSON.stringify(payload, null, 2),
+      'application/json;charset=utf-8',
+    );
   }
 
   return (
@@ -146,9 +339,25 @@ export function MapResourceSummary({ map }: { map: LearningMap }) {
             type="button"
             onClick={exportCsv}
             disabled={filtered.length === 0}
+            className="app-btn app-btn-secondary control-md"
+          >
+            导出 CSV
+          </button>
+          <button
+            type="button"
+            onClick={exportMarkdown}
+            disabled={filtered.length === 0}
+            className="app-btn app-btn-secondary control-md"
+          >
+            导出 Markdown
+          </button>
+          <button
+            type="button"
+            onClick={exportJson}
+            disabled={filtered.length === 0}
             className="app-btn app-btn-primary control-md"
           >
-            导出 CSV（{filtered.length}）
+            导出 JSON
           </button>
         </div>
       </div>
@@ -184,7 +393,7 @@ export function MapResourceSummary({ map }: { map: LearningMap }) {
         </div>
       </div>
 
-      <div className="app-card app-card-pad">
+      <div className="app-card app-card-pad space-y-3">
         <div className="flex flex-wrap items-center gap-3">
           <input
             value={keyword}
@@ -218,12 +427,40 @@ export function MapResourceSummary({ map }: { map: LearningMap }) {
               <option value="pinned">已置顶</option>
             </select>
           </label>
+          <label className="flex items-center gap-1.5 text-meta app-subtle">
+            分组
+            <select
+              value={groupMode}
+              onChange={(event) => setGroupMode(event.target.value as GroupMode)}
+              className="control-md rounded-control border border-line-strong bg-surface px-2 text-ink"
+            >
+              <option value="node">按节点</option>
+              <option value="level">按层级</option>
+              <option value="source">按来源</option>
+            </select>
+          </label>
+          <label className="flex items-center gap-1.5 text-meta app-subtle">
+            排序
+            <select
+              value={sortMode}
+              onChange={(event) => setSortMode(event.target.value as SortMode)}
+              className="control-md rounded-control border border-line-strong bg-surface px-2 text-ink"
+            >
+              <option value="node">节点顺序</option>
+              <option value="title">标题</option>
+              <option value="recent">最近创建</option>
+              <option value="status">失效/置顶优先</option>
+            </select>
+          </label>
           <button
             type="button"
             onClick={() => {
               setKeyword('');
               setSource('all');
               setStatus('all');
+              setGroupMode('node');
+              setSortMode('node');
+              setSelectedIds([]);
             }}
             className="app-btn app-btn-secondary control-md"
           >
@@ -231,6 +468,71 @@ export function MapResourceSummary({ map }: { map: LearningMap }) {
           </button>
           <span className="text-meta app-subtle">当前 {filtered.length} 条</span>
         </div>
+
+        <div className="flex flex-wrap items-center gap-2 border-t border-line pt-3">
+          <button
+            type="button"
+            onClick={() =>
+              setSelectedIds((current) => [...new Set([...current, ...filteredIds])])
+            }
+            className="app-btn app-btn-secondary control-sm"
+          >
+            全选当前筛选
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectedIds([])}
+            className="app-btn app-btn-secondary control-sm"
+          >
+            取消选择
+          </button>
+          <button
+            type="button"
+            disabled={selectedCount === 0 || busy}
+            onClick={() => void patchSelected({ pinned: true })}
+            className="app-btn app-btn-secondary control-sm"
+          >
+            批量置顶
+          </button>
+          <button
+            type="button"
+            disabled={selectedCount === 0 || busy}
+            onClick={() => void patchSelected({ pinned: false })}
+            className="app-btn app-btn-secondary control-sm"
+          >
+            取消置顶
+          </button>
+          <button
+            type="button"
+            disabled={selectedCount === 0 || busy}
+            onClick={() => void patchSelected({ broken: true })}
+            className="app-btn app-btn-secondary control-sm"
+          >
+            批量标记失效
+          </button>
+          <button
+            type="button"
+            disabled={selectedCount === 0 || busy}
+            onClick={() => void patchSelected({ broken: false })}
+            className="app-btn app-btn-secondary control-sm"
+          >
+            批量恢复
+          </button>
+          <button
+            type="button"
+            disabled={selectedCount === 0 || busy}
+            onClick={() => void deleteSelected()}
+            className="app-btn app-btn-danger control-sm"
+          >
+            批量删除
+          </button>
+          <span className="text-meta app-subtle">
+            {busy ? '处理中…' : selectedCount > 0 ? `已选 ${selectedCount} 条` : '未选择资源'}
+          </span>
+        </div>
+
+        {error ? <p className="text-meta text-danger">{error}</p> : null}
+        {notice ? <p className="text-meta text-success">{notice}</p> : null}
       </div>
 
       {groups.length === 0 ? (
@@ -240,18 +542,26 @@ export function MapResourceSummary({ map }: { map: LearningMap }) {
       ) : (
         <div className="space-y-3">
           {groups.map((group) => (
-            <section key={group.node.id} className="app-card app-card-pad">
+            <section key={group.key} className="app-card app-card-pad">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 items-center gap-2">
-                  <Badge tone="neutral">{LEVEL_LABELS[group.node.level]}</Badge>
+                  {group.level ? <Badge tone="neutral">{LEVEL_LABELS[group.level]}</Badge> : null}
+                  {group.source ? (
+                    <Badge tone={SOURCE_TONES[group.source]}>{SOURCE_LABELS[group.source]}</Badge>
+                  ) : null}
                   <h2 className="min-w-0 break-all text-section font-semibold text-ink">
-                    {group.node.title}
+                    {group.title}
                   </h2>
                   <span className="shrink-0 text-meta app-subtle">{group.items.length} 条</span>
                 </div>
-                <Link href={`/map/${map.id}`} className="app-link text-meta">
-                  在地图中查看
-                </Link>
+                {group.nodeId ? (
+                  <Link
+                    href={`/map/${map.id}?focus=${group.nodeId}`}
+                    className="app-link text-meta"
+                  >
+                    在地图中打开
+                  </Link>
+                ) : null}
               </div>
               <ul className="mt-3 space-y-2">
                 {group.items.map((resource) => (
@@ -259,37 +569,48 @@ export function MapResourceSummary({ map }: { map: LearningMap }) {
                     key={resource.id}
                     className="rounded-control border border-line bg-canvas px-3 py-2"
                   >
-                    <div className="flex flex-wrap items-center gap-2">
-                      {resource.url ? (
-                        <a
-                          href={resource.url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className={`break-all text-body underline decoration-line-strong underline-offset-4 hover:decoration-ink ${
-                            resource.broken ? 'text-muted line-through' : 'text-ink'
-                          }`}
-                        >
-                          {resource.title}
-                        </a>
-                      ) : (
-                        <span className="break-all text-body font-medium text-ink">
-                          {resource.title}
-                        </span>
-                      )}
-                      <Badge tone={SOURCE_TONES[resource.source]}>
-                        {SOURCE_LABELS[resource.source]}
-                      </Badge>
-                      <span className="text-meta app-subtle">{resource.kind}</span>
-                      {resource.broken ? <Badge tone="danger">链接失效</Badge> : null}
-                      {resource.pinned ? <Badge tone="brand">置顶</Badge> : null}
-                      {!resource.url ? <Badge tone="warning">无链接</Badge> : null}
+                    <div className="flex items-start gap-2">
+                      <input
+                        type="checkbox"
+                        checked={selectedIds.includes(resource.id)}
+                        onChange={() => toggleSelected(resource.id)}
+                        aria-label={`选择资源 ${resource.title}`}
+                        className="mt-1"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          {resource.url ? (
+                            <a
+                              href={resource.url}
+                              target="_blank"
+                              rel="noreferrer"
+                              className={`break-all text-body underline decoration-line-strong underline-offset-4 hover:decoration-ink ${
+                                resource.broken ? 'text-muted line-through' : 'text-ink'
+                              }`}
+                            >
+                              {resource.title}
+                            </a>
+                          ) : (
+                            <span className="break-all text-body font-medium text-ink">
+                              {resource.title}
+                            </span>
+                          )}
+                          <Badge tone={SOURCE_TONES[resource.source]}>
+                            {SOURCE_LABELS[resource.source]}
+                          </Badge>
+                          <span className="text-meta app-subtle">{resource.kind}</span>
+                          {resource.broken ? <Badge tone="danger">链接失效</Badge> : null}
+                          {resource.pinned ? <Badge tone="brand">置顶</Badge> : null}
+                          {!resource.url ? <Badge tone="warning">无链接</Badge> : null}
+                        </div>
+                        {resource.note ? (
+                          <p className="mt-1 break-words text-meta app-muted">{resource.note}</p>
+                        ) : null}
+                        <p className="mt-1 text-meta app-subtle">
+                          创建于 {formatDate(resource.createdAt)}
+                        </p>
+                      </div>
                     </div>
-                    {resource.note ? (
-                      <p className="mt-1 break-words text-meta app-muted">{resource.note}</p>
-                    ) : null}
-                    <p className="mt-1 text-meta app-subtle">
-                      创建于 {formatDate(resource.createdAt)}
-                    </p>
                   </li>
                 ))}
               </ul>

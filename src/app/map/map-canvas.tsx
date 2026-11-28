@@ -306,7 +306,7 @@ export function MapCanvas({
   const [candidateFilter, setCandidateFilter] = useState<CandidateFilter>('all');
   const [candidateKeyword, setCandidateKeyword] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<number[]>([]);
-  const [skipCrossDuplicates, setSkipCrossDuplicates] = useState(true);
+  const [crossDuplicateMode, setCrossDuplicateMode] = useState<'skip' | 'merge' | 'write'>('skip');
 
   const [resourcePage, setResourcePage] = useState(1);
   const [resourceEditId, setResourceEditId] = useState<number | null>(null);
@@ -350,6 +350,7 @@ export function MapCanvas({
   const selectionLockRef = useRef(false);
   const [focusNodeId, setFocusNodeId] = useState<number | null>(null);
   const focusReturnRef = useRef<HTMLElement | null>(null);
+  const focusQueryHandledRef = useRef(false);
 
   const [readerUnit, setReaderUnit] = useState<number | null>(null);
 
@@ -398,6 +399,17 @@ export function MapCanvas({
   const freeMode = displayMode !== 'normal';
   const locks = useMemo(() => computeLocks(nodes, freeMode), [nodes, freeMode]);
   const nextStep = useMemo(() => nextStepForMap(nodes, freeMode), [nodes, freeMode]);
+
+  // 从资源汇总页跳转时通过 ?focus=<nodeId> 直接打开对应节点。
+  useEffect(() => {
+    if (focusQueryHandledRef.current) return;
+    focusQueryHandledRef.current = true;
+    const raw = new URLSearchParams(window.location.search).get('focus');
+    const focusId = Number(raw);
+    if (!Number.isInteger(focusId) || focusId <= 0) return;
+    if (nodes.some((node) => node.id === focusId)) setFocusNodeId(focusId);
+  }, [nodes]);
+
   const focusNode = useMemo(
     () => (focusNodeId === null ? null : nodes.find((node) => node.id === focusNodeId) ?? null),
     [nodes, focusNodeId],
@@ -476,22 +488,32 @@ export function MapCanvas({
     [nodeById, descendantIds, subsectionNodes],
   );
 
-  /** 按来源筛选后的候选（index 保留原始下标，用于更新草稿）。 */
-  /** 全图已有资源按 URL 建索引，用于候选跨节点重复提示。 */
+  /** 全图已有资源按 URL 建索引，用于候选跨节点重复提示与合并。 */
   const resourceUrlIndex = useMemo(() => {
-    const index = new Map<string, { nodeId: number; nodeTitle: string }>();
+    const index = new Map<
+      string,
+      { nodeId: number; nodeTitle: string; resourceId: number; note: string }
+    >();
     for (const node of nodes) {
       for (const resource of node.resources) {
         const key = resource.url.trim().toLowerCase();
         if (!key || index.has(key)) continue;
-        index.set(key, { nodeId: node.id, nodeTitle: node.title });
+        index.set(key, {
+          nodeId: node.id,
+          nodeTitle: node.title,
+          resourceId: resource.id,
+          note: resource.note,
+        });
       }
     }
     return index;
   }, [nodes]);
 
   const duplicateForCandidate = useCallback(
-    (candidate: ResourceCandidate, targetNodeId: number): { nodeId: number; nodeTitle: string } | null => {
+    (
+      candidate: ResourceCandidate,
+      targetNodeId: number,
+    ): { nodeId: number; nodeTitle: string; resourceId: number; note: string } | null => {
       const key = candidate.url.trim().toLowerCase();
       if (!key) return null;
       const hit = resourceUrlIndex.get(key);
@@ -1721,7 +1743,7 @@ export function MapCanvas({
       setCandidateFilter('all');
       setCandidateKeyword('');
       setCollapsedGroups([]);
-      setSkipCrossDuplicates(true);
+      setCrossDuplicateMode('skip');
       setCandidateDrafts(
         data.candidates.map((candidate) => ({
           candidate,
@@ -1779,20 +1801,67 @@ export function MapCanvas({
       return;
     }
 
-    const crossSkipped = skipCrossDuplicates
-      ? selected.filter((draft) => duplicateForCandidate(draft.candidate, draft.targetNodeId)).length
-      : 0;
-    const finalSelected = skipCrossDuplicates
-      ? selected.filter((draft) => !duplicateForCandidate(draft.candidate, draft.targetNodeId))
-      : selected;
-    if (finalSelected.length === 0) {
-      setCandidateNote('勾选的资源都已在其他小节存在，已全部跳过；可关闭「跳过跨节点重复」后重试。');
+    const duplicates = selected
+      .map((draft) => ({
+        draft,
+        hit: duplicateForCandidate(draft.candidate, draft.targetNodeId),
+      }))
+      .filter(
+        (item): item is {
+          draft: CandidateDraft;
+          hit: { nodeId: number; nodeTitle: string; resourceId: number; note: string };
+        } => item.hit !== null,
+      );
+    const duplicateDrafts = new Set(duplicates.map((item) => item.draft));
+    const crossSkipped =
+      crossDuplicateMode === 'skip' ? duplicates.length : 0;
+    const finalSelected =
+      crossDuplicateMode === 'write'
+        ? selected
+        : selected.filter((draft) => !duplicateDrafts.has(draft));
+    if (finalSelected.length === 0 && !(crossDuplicateMode === 'merge' && duplicates.length > 0)) {
+      setCandidateNote(
+        crossDuplicateMode === 'skip'
+          ? '勾选的资源都已在其他小节存在，已全部跳过；可改为「合并备注」或「仍然写入」后重试。'
+          : '请至少勾选一条资源，或直接关闭弹层。',
+      );
       return;
     }
 
     setCandidateSaving(true);
     setCandidateNote(null);
     try {
+      let merged = 0;
+      if (crossDuplicateMode === 'merge') {
+        for (const { draft, hit } of duplicates) {
+          const extra = (draft.candidate.note ?? '').trim();
+          if (!extra || hit.note.includes(extra)) continue;
+          const nextNote = (hit.note ? `${hit.note} / ${extra}` : extra).slice(0, 240);
+          const mergeResponse = await fetch(`/api/map/${map.id}/resources`, {
+            method: 'PATCH',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ resourceId: hit.resourceId, note: nextNote }),
+          });
+          const mergeData = (await mergeResponse.json().catch(() => null)) as
+            | { ok?: boolean; error?: string }
+            | null;
+          if (!mergeResponse.ok || !mergeData?.ok) {
+            setCandidateNote(
+              mergeData?.error ?? `合并备注失败（HTTP ${mergeResponse.status}）。`,
+            );
+            return;
+          }
+          merged += 1;
+        }
+      }
+
+      if (finalSelected.length === 0) {
+        setCandidateDrafts(null);
+        setResourceNotice(`已合并 ${merged} 条备注到已有资源，没有新增资源。`);
+        router.refresh();
+        return;
+      }
+
       const response = await fetch(`/api/map/${map.id}/resources`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
@@ -1820,7 +1889,7 @@ export function MapCanvas({
       setResourceNotice(
         `已新增 ${data.added ?? 0} 条外部资源${data.skipped ? `，跳过 ${data.skipped} 条重复` : ''}${
           crossSkipped ? `，跳过 ${crossSkipped} 条跨节点重复` : ''
-        }。`,
+        }${merged ? `，合并 ${merged} 条备注到已有资源` : ''}。`,
       );
       router.refresh();
     } catch {
@@ -3240,12 +3309,18 @@ export function MapCanvas({
                 className="control-sm w-64 max-w-full rounded-control border border-line-strong bg-surface px-2 text-ink"
               />
               <label className="flex items-center gap-1.5 text-meta app-subtle">
-                <input
-                  type="checkbox"
-                  checked={skipCrossDuplicates}
-                  onChange={(event) => setSkipCrossDuplicates(event.target.checked)}
-                />
-                跳过跨节点重复
+                跨节点重复
+                <select
+                  value={crossDuplicateMode}
+                  onChange={(event) =>
+                    setCrossDuplicateMode(event.target.value as 'skip' | 'merge' | 'write')
+                  }
+                  className="control-sm rounded-control border border-line-strong bg-surface px-2 text-ink"
+                >
+                  <option value="skip">跳过（不写入）</option>
+                  <option value="merge">合并备注到已有资源</option>
+                  <option value="write">仍然写入</option>
+                </select>
                 {candidateCrossDuplicateCount > 0 ? `（${candidateCrossDuplicateCount}）` : ''}
               </label>
             </div>
@@ -3376,6 +3451,7 @@ export function MapCanvas({
                   setCandidateFilter('all');
                   setCandidateKeyword('');
                   setCollapsedGroups([]);
+                  setCrossDuplicateMode('skip');
                 }}
                 className="app-btn app-btn-secondary control-md"
               >
