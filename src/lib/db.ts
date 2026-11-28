@@ -258,6 +258,36 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_node_resources_unique
   ON node_resources (node_id, url)
   WHERE url <> '';
 
+-- 考试（Stage 6.0）：组卷后独立存档，作答不写 attempts、不进错题本、不动 review_state。
+CREATE TABLE IF NOT EXISTS exams (
+  id                INTEGER PRIMARY KEY AUTOINCREMENT,
+  title             TEXT    NOT NULL,
+  scope_document_id INTEGER,
+  status            TEXT    NOT NULL DEFAULT 'draft',
+  duration_seconds  INTEGER,
+  started_at        TEXT,
+  submitted_at      TEXT,
+  auto_score        REAL,
+  final_score       REAL,
+  created_at        TEXT    NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS exam_items (
+  id           INTEGER PRIMARY KEY AUTOINCREMENT,
+  exam_id      INTEGER NOT NULL REFERENCES exams(id) ON DELETE CASCADE,
+  question_id  INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+  ordinal      INTEGER NOT NULL,
+  user_answer  TEXT,
+  auto_result  TEXT    NOT NULL DEFAULT 'pending',
+  ai_score     REAL,
+  ai_reason    TEXT,
+  final_result TEXT,
+  final_score  REAL
+);
+
+CREATE INDEX IF NOT EXISTS idx_exam_items_exam
+  ON exam_items (exam_id, ordinal);
+
 -- 思维导图画布备注：node_id 为空表示空白处便签；非空表示挂在节点上的备注（随节点移动）。
 CREATE TABLE IF NOT EXISTS map_notes (
   id         INTEGER PRIMARY KEY AUTOINCREMENT,

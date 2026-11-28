@@ -70,6 +70,17 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    href: '/exams',
+    label: '考试',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <rect x="5" y="4" width="14" height="17" rx="2" />
+        <path d="M9 3h6v3H9z" />
+        <path d="m9 13 2 2 4-4" />
+      </svg>
+    ),
+  },
+  {
     href: '/review',
     label: '复习',
     icon: (
