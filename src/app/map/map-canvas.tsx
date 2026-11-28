@@ -1493,7 +1493,7 @@ export function MapCanvas({
     nodeId: number | null,
     x: number,
     y: number,
-    text = '双击便签编辑内容…',
+    text = '',
   ) {
     setError(null);
     try {
@@ -2662,7 +2662,8 @@ export function MapCanvas({
                   }
                   onBlur={() => void saveNoteText(note)}
                   rows={3}
-                  className="mt-1 w-full resize-y select-text rounded-control border border-warning-line bg-surface px-2 py-1 text-meta text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                  placeholder="（空白便签）"
+                  className="mt-1 w-full resize-y select-text rounded-control border border-warning-line bg-surface px-2 py-1 text-meta text-ink placeholder:italic focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
                 />
               </div>
             );

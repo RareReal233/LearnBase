@@ -33,8 +33,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ ok: false, error: '无效的条目 ID。' }, { status: 400, headers: NO_STORE });
   }
 
-  if (!restoreItem(type as TrashItemType, id)) {
-    return NextResponse.json({ ok: false, error: '条目不存在或未被删除。' }, { status: 404, headers: NO_STORE });
+  const result = restoreItem(type as TrashItemType, id);
+  if (!result.ok) {
+    return NextResponse.json({ ok: false, error: result.error }, { status: 409, headers: NO_STORE });
   }
   return NextResponse.json({ ok: true, restored: 1, trash: getTrash() }, { headers: NO_STORE });
 }

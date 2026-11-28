@@ -42,6 +42,14 @@
   --color-danger-line: #fecaca;
   --color-track: #dfe7f2;
 
+  /* 回收站类型视觉锚点：由主题令牌派生，不写死色值 */
+  --color-trash-document: var(--color-brand);
+  --color-trash-knowledge: color-mix(in srgb, var(--color-brand) 45%, var(--color-danger));
+  --color-trash-question: var(--color-success);
+  --color-trash-flashcard: var(--color-warning);
+  --color-trash-map: var(--color-danger);
+  --color-trash-note: color-mix(in srgb, var(--color-warning) 55%, var(--color-success));
+
   /* 间距 */
   --spacing-page: 2.5rem;
   --spacing-card: 1.5rem;

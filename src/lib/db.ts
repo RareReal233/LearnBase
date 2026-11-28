@@ -298,6 +298,7 @@ export function getDb(): SqliteDb {
   migrateSoftDeleteColumns(db);
   migrateMapTables(db);
   migrateNodeResourceColumns(db);
+  cleanupNotePlaceholders(db);
   backfillReviewStates(db);
 
   globalForDb.__learnbaseDb = db;
@@ -415,6 +416,11 @@ function migrateMapTables(db: SqliteDb): void {
   if (!names.has('pos_y')) {
     db.exec('ALTER TABLE map_nodes ADD COLUMN pos_y REAL');
   }
+}
+
+/** 便签占位符修复：旧版本把提示文案直接落库，统一清空为空便签（幂等）。 */
+function cleanupNotePlaceholders(db: SqliteDb): void {
+  db.prepare("UPDATE map_notes SET text = '' WHERE text = ?").run('双击便签编辑内容…');
 }
 
 /** 外部资源：旧库补 source / note / broken（旧数据来源回填为 search）。 */

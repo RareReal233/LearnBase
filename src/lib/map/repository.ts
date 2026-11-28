@@ -956,7 +956,6 @@ export function createMapNote(input: {
 }): { ok: true; id: number } | { ok: false; error: string } {
   if (!mapExists(input.mapId)) return { ok: false, error: '地图不存在。' };
   const text = input.text.trim();
-  if (!text) return { ok: false, error: '便签内容不能为空。' };
   if (text.length > NOTE_TEXT_MAX) {
     return { ok: false, error: `便签内容不能超过 ${NOTE_TEXT_MAX} 个字符。` };
   }
