@@ -9,11 +9,13 @@ import {
   renameNode,
   reorderNodes,
   resetMapNodePositions,
+  resetNodeSubtreePositions,
   setNodeDone,
   setNodeLocation,
   setNodePosition,
   setNodePositions,
   softDeleteNode,
+  softDeleteNodes,
   type MapLevel,
 } from '@/lib/map/repository';
 
@@ -108,9 +110,22 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         posY?: unknown;
         positions?: unknown;
         resetPositions?: unknown;
+        resetSubtreePositions?: unknown;
       }
     | null;
 
+  // 子树回到自动布局：{ resetSubtreePositions: nodeId }
+  if (body?.resetSubtreePositions !== undefined) {
+    const nodeId = Number(body.resetSubtreePositions);
+    if (!Number.isInteger(nodeId) || nodeId <= 0) {
+      return NextResponse.json({ ok: false, error: '无效的节点 ID。' }, { status: 400, headers: NO_STORE });
+    }
+    const result = resetNodeSubtreePositions(mapId, nodeId);
+    if (!result.ok) {
+      return NextResponse.json({ ok: false, error: result.error }, { status: 404, headers: NO_STORE });
+    }
+    return NextResponse.json({ ok: true, reset: result.reset }, { headers: NO_STORE });
+  }
   // 批量写入坐标（拖动子树 / 多选移动）。
   if (Array.isArray(body?.positions)) {
     const items = body.positions.map((entry) => {
@@ -243,7 +258,26 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
     return NextResponse.json({ ok: false, error: '地图不存在。' }, { status: 404, headers: NO_STORE });
   }
 
-  const body = (await request.json().catch(() => null)) as { nodeId?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as
+    | { nodeId?: unknown; nodeIds?: unknown }
+    | null;
+
+  // 批量删除（框选后删除）：{ nodeIds: number[] }
+  if (Array.isArray(body?.nodeIds)) {
+    const nodeIds = body.nodeIds.map((value) => Number(value));
+    if (
+      nodeIds.length === 0 ||
+      nodeIds.some((value) => !Number.isInteger(value) || value <= 0)
+    ) {
+      return NextResponse.json({ ok: false, error: '无效的节点列表。' }, { status: 400, headers: NO_STORE });
+    }
+    const result = softDeleteNodes(mapId, nodeIds);
+    if (!result.ok) {
+      return NextResponse.json({ ok: false, error: result.error }, { status: 400, headers: NO_STORE });
+    }
+    return NextResponse.json({ ok: true, deleted: result.deleted }, { headers: NO_STORE });
+  }
+
   const nodeId = Number(body?.nodeId);
   if (!Number.isInteger(nodeId) || nodeId <= 0) {
     return NextResponse.json({ ok: false, error: '无效的节点 ID。' }, { status: 400, headers: NO_STORE });

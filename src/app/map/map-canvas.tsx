@@ -176,6 +176,45 @@ function stateLabel(state: NodeVisualState): string {
   return '未完成';
 }
 
+/** 导出 SVG 时的状态配色。 */
+const EXPORT_STATE: Record<NodeVisualState, { fill: string; stroke: string; text: string }> = {
+  locked: { fill: '#fef2f2', stroke: '#f87171', text: '#b91c1c' },
+  done: { fill: '#f0fdf4', stroke: '#4ade80', text: '#15803d' },
+  next: { fill: '#eff6ff', stroke: '#3b82f6', text: '#1d4ed8' },
+  idle: { fill: '#ffffff', stroke: '#cbd5e1', text: '#334155' },
+};
+
+const XML_ESCAPES: Record<string, string> = {
+  '&': '&amp;',
+  '<': '&lt;',
+  '>': '&gt;',
+  '"': '&quot;',
+  "'": '&apos;',
+};
+
+function escapeXml(value: string): string {
+  return value.replace(/[&<>"']/g, (character) => XML_ESCAPES[character] ?? character);
+}
+
+function truncateText(value: string, max: number): string {
+  return value.length > max ? `${value.slice(0, max)}…` : value;
+}
+
+/** 便签文本按 14 字换行，最多 8 行（导出用）。 */
+function wrapNoteText(text: string): string[] {
+  const lines = text
+    .replace(/\r/g, '')
+    .split('\n')
+    .flatMap((line) => {
+      const chunks: string[] = [];
+      for (let index = 0; index < line.length; index += 14) {
+        chunks.push(line.slice(index, index + 14));
+      }
+      return chunks.length > 0 ? chunks : [''];
+    });
+  return lines.slice(0, 8);
+}
+
 function nodeTitleHref(node: MapNodeRecord): string | null {
   if (!node.documentId || !node.location) return null;
   const token = locationToFocusToken(node.location);
@@ -272,6 +311,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
   const [noteDrafts, setNoteDrafts] = useState<Record<number, string>>({});
   const [undoNote, setUndoNote] = useState<MapNoteRecord | null>(null);
   const undoTimerRef = useRef<number | null>(null);
+  const [exporting, setExporting] = useState(false);
   const noteDragRef = useRef<NoteDragState | null>(null);
   const [draggingNoteId, setDraggingNoteId] = useState<number | null>(null);
 
@@ -466,6 +506,26 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [focusNode, closeFocus]);
+
+  // Delete / Backspace 删除框选节点（输入框内不拦截）。
+  useEffect(() => {
+    if (selectedIds.length === 0 || focusNode) return;
+    function onKeyDown(event: KeyboardEvent) {
+      if (event.key !== 'Delete' && event.key !== 'Backspace') return;
+      const target = event.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
+      ) {
+        return;
+      }
+      event.preventDefault();
+      void deleteSelected();
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedIds, focusNode]);
 
   /** 锁定节点先确认（锁只引导不拦截），确认后进入聚焦面板。 */
   function requestFocus(node: MapNodeRecord) {
@@ -794,6 +854,191 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     await callNodes('PATCH', { resetPositions: true });
   }
 
+  async function resetSubtreePositions(node: MapNodeRecord) {
+    if (!window.confirm(`清空「${node.title}」及其子节点的自定义位置，让子树回到自动布局？`)) return;
+    setLocalPositions({});
+    await callNodes('PATCH', { resetSubtreePositions: node.id });
+  }
+
+  /** 框选后批量删除（进回收站，沿用 map_node 恢复能力）。 */
+  async function deleteSelected() {
+    if (selectedIds.length === 0) return;
+    if (!window.confirm(`删除选中的 ${selectedIds.length} 个节点及其子节点？可在回收站恢复。`)) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/map/${map.id}/nodes`, {
+        method: 'DELETE',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nodeIds: selectedIds }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; deleted?: number; error?: string }
+        | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `删除失败（HTTP ${response.status}）。`);
+        return;
+      }
+      setSelectedIds([]);
+      setFocusNodeId((current) => (current !== null && selectedIds.includes(current) ? null : current));
+      router.refresh();
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function visualStateOf(node: MapNodeRecord): NodeVisualState {
+    const info = locks.get(node.id);
+    if (info?.locked) return 'locked';
+    if (node.doneByUser) return 'done';
+    if (nextStep?.node.id === node.id) return 'next';
+    return 'idle';
+  }
+
+  /** 生成当前画布的独立 SVG（节点 + 连线 + 便签，白底）。 */
+  function buildExportSvg(): { svg: string; width: number; height: number } {
+    const pad = 56;
+    let minX = layout.bounds.minX;
+    let minY = layout.bounds.minY;
+    let maxX = layout.bounds.maxX;
+    let maxY = layout.bounds.maxY;
+
+    const noteBoxes = noteItems.flatMap((note) => {
+      if (note.nodeId !== null && !layout.byId.get(note.nodeId)) return [];
+      const pos = notePosition(note);
+      const lines = wrapNoteText(note.text);
+      const height = 34 + lines.length * 15;
+      minX = Math.min(minX, pos.x);
+      minY = Math.min(minY, pos.y);
+      maxX = Math.max(maxX, pos.x + 208);
+      maxY = Math.max(maxY, pos.y + height);
+      return [{ note, pos, lines, height }];
+    });
+
+    const x = minX - pad;
+    const y = minY - pad;
+    const width = maxX - minX + pad * 2;
+    const height = maxY - minY + pad * 2;
+    const parts: string[] = [];
+
+    parts.push(
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${Math.round(width)}" height="${Math.round(height)}" viewBox="${Math.round(x)} ${Math.round(y)} ${Math.round(width)} ${Math.round(height)}">`,
+    );
+    parts.push(
+      `<rect x="${Math.round(x)}" y="${Math.round(y)}" width="${Math.round(width)}" height="${Math.round(height)}" fill="#ffffff"/>`,
+    );
+
+    for (const edge of layout.edges) {
+      parts.push(
+        `<path d="${edge.path}" fill="none" stroke="#f59e0b" stroke-width="2" stroke-linecap="round"/>`,
+      );
+    }
+    for (const edge of layout.edges) {
+      if (!edgeHref(edge)) continue;
+      parts.push(
+        `<circle cx="${edge.midX}" cy="${edge.midY}" r="4" fill="#2563eb" stroke="#ffffff" stroke-width="1.5"/>`,
+      );
+    }
+
+    parts.push(
+      `<rect x="${layout.root.x}" y="${layout.root.y}" width="${layout.root.width}" height="${layout.root.height}" rx="12" fill="#f8fafc" stroke="#94a3b8" stroke-width="1.5"/>`,
+    );
+    parts.push(
+      `<text x="${layout.root.x + 16}" y="${layout.root.y + 30}" font-family="system-ui, -apple-system, Segoe UI, Microsoft YaHei, sans-serif" font-size="14" font-weight="600" fill="#0f172a">${escapeXml(truncateText(map.filename, 22))}</text>`,
+    );
+    parts.push(
+      `<text x="${layout.root.x + 16}" y="${layout.root.y + 50}" font-family="system-ui, -apple-system, Segoe UI, Microsoft YaHei, sans-serif" font-size="12" fill="#64748b">${escapeXml(truncateText(`${map.subject}${map.edition ? ` · ${map.edition}` : ''}`, 26))}</text>`,
+    );
+
+    for (const node of nodes) {
+      const box = layout.byId.get(node.id);
+      if (!box) continue;
+      const state = visualStateOf(node);
+      const colors = EXPORT_STATE[state];
+      parts.push(
+        `<rect x="${box.x}" y="${box.y}" width="${box.width}" height="${box.height}" rx="10" fill="${colors.fill}" stroke="${colors.stroke}" stroke-width="1.5"/>`,
+      );
+      parts.push(
+        `<text x="${box.x + 12}" y="${box.y + 26}" font-family="system-ui, -apple-system, Segoe UI, Microsoft YaHei, sans-serif" font-size="13" fill="${colors.text}">${escapeXml(truncateText(`${node.ordinal + 1}. ${node.title}`, 16))}</text>`,
+      );
+      parts.push(
+        `<text x="${box.x + 12}" y="${box.y + 46}" font-family="system-ui, -apple-system, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" fill="#64748b">${escapeXml(`难度 ${node.difficulty} · ${stateLabel(state)}`)}</text>`,
+      );
+    }
+
+    for (const box of noteBoxes) {
+      parts.push(
+        `<rect x="${box.pos.x}" y="${box.pos.y}" width="208" height="${box.height}" rx="8" fill="#fffbeb" stroke="#fcd34d" stroke-width="1.5"/>`,
+      );
+      box.lines.forEach((line, index) => {
+        parts.push(
+          `<text x="${box.pos.x + 10}" y="${box.pos.y + 20 + index * 15}" font-family="system-ui, -apple-system, Segoe UI, Microsoft YaHei, sans-serif" font-size="11" fill="#92400e">${escapeXml(line)}</text>`,
+        );
+      });
+    }
+
+    parts.push('</svg>');
+    return { svg: parts.join(''), width, height };
+  }
+
+  function triggerDownload(href: string, filename: string) {
+    const anchor = document.createElement('a');
+    anchor.href = href;
+    anchor.download = filename;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+  }
+
+  function exportSvgFile() {
+    const { svg } = buildExportSvg();
+    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    triggerDownload(url, `learnbase-map-${map.id}.svg`);
+    window.setTimeout(() => URL.revokeObjectURL(url), 2000);
+  }
+
+  async function exportPngFile() {
+    setExporting(true);
+    setError(null);
+    const url = URL.createObjectURL(
+      new Blob([buildExportSvg().svg], { type: 'image/svg+xml;charset=utf-8' }),
+    );
+    try {
+      const image = new Image();
+      image.decoding = 'async';
+      await new Promise<void>((resolve, reject) => {
+        image.onload = () => resolve();
+        image.onerror = () => reject(new Error('svg load failed'));
+        image.src = url;
+      });
+      const scale = 2;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(image.width * scale) || 1;
+      canvas.height = Math.round(image.height * scale) || 1;
+      const context = canvas.getContext('2d');
+      if (!context) throw new Error('canvas context unavailable');
+      context.fillStyle = '#ffffff';
+      context.fillRect(0, 0, canvas.width, canvas.height);
+      context.scale(scale, scale);
+      context.drawImage(image, 0, 0);
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
+      if (!blob) throw new Error('png encode failed');
+      const pngUrl = URL.createObjectURL(blob);
+      triggerDownload(pngUrl, `learnbase-map-${map.id}.png`);
+      window.setTimeout(() => URL.revokeObjectURL(pngUrl), 2000);
+    } catch {
+      setError('导出 PNG 失败，可先导出 SVG 后再转换。');
+    } finally {
+      URL.revokeObjectURL(url);
+      setExporting(false);
+    }
+  }
+
   // ── 便签 CRUD 与拖拽 ───────────────────────────────────────
 
   function notePosition(note: MapNoteRecord): { x: number; y: number } {
@@ -921,7 +1166,26 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
       undoTimerRef.current = null;
     }
     setUndoNote(null);
-    await createNote(note.nodeId, note.x, note.y, note.text);
+    try {
+      const response = await fetch(`/api/map/${map.id}/notes`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ noteId: note.id, restore: true }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; error?: string }
+        | null;
+      if (!response.ok || !data?.ok) {
+        setError(data?.error ?? `恢复便签失败（HTTP ${response.status}）。`);
+        return;
+      }
+      setNoteItems((current) =>
+        current.some((item) => item.id === note.id) ? current : [...current, note],
+      );
+      router.refresh();
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    }
   }
 
   function beginNoteDrag(event: ReactPointerEvent<HTMLElement>, note: MapNoteRecord) {
@@ -1246,15 +1510,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
 
   /** 画布中的节点卡：绝对定位，拖动改变坐标；点击打开聚焦面板。 */
   function renderNodeCard(node: MapNodeRecord, box: Box) {
-    const info = locks.get(node.id);
-    const isNext = nextStep?.node.id === node.id;
-    const state: NodeVisualState = info?.locked
-      ? 'locked'
-      : node.doneByUser
-        ? 'done'
-        : isNext
-          ? 'next'
-          : 'idle';
+    const state = visualStateOf(node);
     const dimmed = displayMode === 'sprint' && node.doneByUser;
     const selected = selectedIds.includes(node.id);
 
@@ -1636,13 +1892,23 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
             框选
           </button>
           {selectedIds.length > 0 ? (
-            <button
-              type="button"
-              onClick={() => setSelectedIds([])}
-              className="inline-flex h-7 items-center rounded-control border border-accent-line bg-accent-surface px-2.5 text-accent"
-            >
-              清除选择 {selectedIds.length}
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setSelectedIds([])}
+                className="inline-flex h-7 items-center rounded-control border border-accent-line bg-accent-surface px-2.5 text-accent"
+              >
+                清除选择 {selectedIds.length}
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void deleteSelected()}
+                className="inline-flex h-7 items-center rounded-control border border-danger-line bg-danger-surface px-2.5 text-danger hover:bg-danger-surface/70 disabled:opacity-60"
+              >
+                删除选中 {selectedIds.length}
+              </button>
+            </>
           ) : null}
           <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-muted">
             <input
@@ -1673,7 +1939,23 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
           >
             + 章
           </button>
-          <span className="hidden text-meta app-subtle xl:inline">拖动空白平移 · 滚轮缩放 · 拖动节点定位 · 框选后拖动批量移动 · 双击空白加便签</span>
+          <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
+          <button
+            type="button"
+            onClick={exportSvgFile}
+            className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink"
+          >
+            导出 SVG
+          </button>
+          <button
+            type="button"
+            disabled={exporting}
+            onClick={() => void exportPngFile()}
+            className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+          >
+            {exporting ? '导出中…' : '导出 PNG'}
+          </button>
+          <span className="hidden text-meta app-subtle xl:inline">拖动空白平移 · 滚轮缩放 · 框选后拖动批量移动 / Delete 删除 · 双击空白加便签</span>
         </div>
 
         <div className="absolute bottom-3 right-3 flex flex-col items-end gap-2">
@@ -1935,16 +2217,26 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
                 下移
               </button>
               {focusNode.level !== 'subsection' ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() =>
-                    openAdd(focusNode, focusNode.level === 'chapter' ? 'section' : 'subsection')
-                  }
-                  className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5 disabled:opacity-60"
-                >
-                  + 新增{focusNode.level === 'chapter' ? '节' : '小节'}
-                </button>
+                <>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() =>
+                      openAdd(focusNode, focusNode.level === 'chapter' ? 'section' : 'subsection')
+                    }
+                    className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5 disabled:opacity-60"
+                  >
+                    + 新增{focusNode.level === 'chapter' ? '节' : '小节'}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void resetSubtreePositions(focusNode)}
+                    className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+                  >
+                    子树重置位置
+                  </button>
+                </>
               ) : null}
               <button
                 type="button"

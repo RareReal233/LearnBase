@@ -68,6 +68,7 @@ export function MapList({ documents, searchAvailable }: Props) {
   const [query, setQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'built' | 'unbuilt'>('all');
   const [sortMode, setSortMode] = useState<'built' | 'updated' | 'name'>('built');
+  const [groupBySubject, setGroupBySubject] = useState(false);
 
   const builtCount = useMemo(
     () => documents.filter((document) => document.mapId !== null).length,
@@ -98,6 +99,22 @@ export function MapList({ documents, searchAvailable }: Props) {
     // 「有图优先」沿用服务端排序（有图 → 最近更新 → 文档 id）。
     return sorted;
   }, [documents, query, statusFilter, sortMode]);
+
+  const subjectGroups = useMemo(() => {
+    if (!groupBySubject) return null;
+    const groups = new Map<string, MapListItem[]>();
+    for (const document of visibleDocuments) {
+      const key =
+        document.mapId === null ? '未建图' : document.subject?.trim() || '未填写学科';
+      const list = groups.get(key) ?? [];
+      list.push(document);
+      groups.set(key, list);
+    }
+    return [...groups.entries()].sort(([a], [b]) => {
+      if ((a === '未建图') !== (b === '未建图')) return a === '未建图' ? 1 : -1;
+      return a.localeCompare(b, 'zh-Hans-CN');
+    });
+  }, [visibleDocuments, groupBySubject]);
 
   // 阅读进度只存在 localStorage（按 documentId 记当前页/slide），列表在客户端汇总。
   useEffect(() => {
@@ -212,6 +229,69 @@ export function MapList({ documents, searchAvailable }: Props) {
     }
   }
 
+  function renderDocumentRow(document: MapListItem) {
+    const unit = readerUnits[document.id] ?? 0;
+    const overall = document.progress ? overallPercent(document.progress, unit) : null;
+    return (
+      <li
+        key={document.id}
+        className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface px-4 py-3"
+      >
+        <div className="min-w-0 flex-1">
+          <p className="truncate text-body font-medium text-ink">{document.filename}</p>
+          <p className="mt-0.5 text-meta app-subtle">
+            {document.mapId === null
+              ? '未建图'
+              : `${document.subject ?? '未填写学科'} · ${document.nodeCount} 个节点`}
+          </p>
+        </div>
+
+        {document.mapId === null ? (
+          <span className="shrink-0 rounded-full border border-line bg-canvas px-3 py-1 text-meta text-muted">
+            未建图
+          </span>
+        ) : (
+          <div className="flex w-40 shrink-0 items-center gap-2">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-canvas">
+              <div className="h-full bg-brand" style={{ width: `${overall ?? 0}%` }} />
+            </div>
+            <span className="w-10 text-right text-meta app-subtle">
+              {overall === null ? '—' : `${overall}%`}
+            </span>
+          </div>
+        )}
+
+        <div className="flex shrink-0 items-center gap-2">
+          {document.mapId === null ? (
+            <button
+              type="button"
+              onClick={() => openWizard(document)}
+              className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85"
+            >
+              去建图
+            </button>
+          ) : (
+            <>
+              <Link
+                href={`/map/${document.mapId}`}
+                className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85"
+              >
+                查看地图
+              </Link>
+              <button
+                type="button"
+                onClick={() => openWizard(document)}
+                className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+              >
+                重新建图
+              </button>
+            </>
+          )}
+        </div>
+      </li>
+    );
+  }
+
   return (
     <div className="mt-5">
       <div className="flex flex-wrap items-center gap-2">
@@ -252,6 +332,14 @@ export function MapList({ documents, searchAvailable }: Props) {
             <option value="updated">最近更新</option>
             <option value="name">名称 A→Z</option>
           </select>
+          <label className="inline-flex items-center gap-1.5 rounded-control border border-line-strong bg-surface px-2.5 py-1.5 text-meta text-muted">
+            <input
+              type="checkbox"
+              checked={groupBySubject}
+              onChange={(event) => setGroupBySubject(event.target.checked)}
+            />
+            按学科分组
+          </label>
           <span className="text-meta app-subtle">
             显示 {visibleDocuments.length} / 共 {documents.length}
           </span>
@@ -275,73 +363,22 @@ export function MapList({ documents, searchAvailable }: Props) {
         <p className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-10 text-center text-body app-subtle">
           没有符合条件的资料，调整搜索或筛选条件试试。
         </p>
+      ) : subjectGroups ? (
+        <div className="mt-3 space-y-5">
+          {subjectGroups.map(([subject, docs]) => (
+            <section key={subject}>
+              <h3 className="text-meta font-medium app-subtle">
+                {subject}（{docs.length}）
+              </h3>
+              <ul className="mt-2 space-y-2">
+                {docs.map((document) => renderDocumentRow(document))}
+              </ul>
+            </section>
+          ))}
+        </div>
       ) : (
         <ul className="mt-3 space-y-2">
-          {visibleDocuments.map((document) => {
-            const unit = readerUnits[document.id] ?? 0;
-            const overall = document.progress ? overallPercent(document.progress, unit) : null;
-            return (
-              <li
-                key={document.id}
-                className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface px-4 py-3"
-              >
-                <div className="min-w-0 flex-1">
-                  <p className="truncate text-body font-medium text-ink">{document.filename}</p>
-                  <p className="mt-0.5 text-meta app-subtle">
-                    {document.mapId === null
-                      ? '未建图'
-                      : `${document.subject ?? '未填写学科'} · ${document.nodeCount} 个节点`}
-                  </p>
-                </div>
-
-                {document.mapId === null ? (
-                  <span className="shrink-0 rounded-full border border-line bg-canvas px-3 py-1 text-meta text-muted">
-                    未建图
-                  </span>
-                ) : (
-                  <div className="flex w-40 shrink-0 items-center gap-2">
-                    <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-canvas">
-                      <div
-                        className="h-full bg-brand"
-                        style={{ width: `${overall ?? 0}%` }}
-                      />
-                    </div>
-                    <span className="w-10 text-right text-meta app-subtle">
-                      {overall === null ? '—' : `${overall}%`}
-                    </span>
-                  </div>
-                )}
-
-                <div className="flex shrink-0 items-center gap-2">
-                  {document.mapId === null ? (
-                    <button
-                      type="button"
-                      onClick={() => openWizard(document)}
-                      className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85"
-                    >
-                      去建图
-                    </button>
-                  ) : (
-                    <>
-                      <Link
-                        href={`/map/${document.mapId}`}
-                        className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85"
-                      >
-                        查看地图
-                      </Link>
-                      <button
-                        type="button"
-                        onClick={() => openWizard(document)}
-                        className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
-                      >
-                        重新建图
-                      </button>
-                    </>
-                  )}
-                </div>
-              </li>
-            );
-          })}
+          {visibleDocuments.map((document) => renderDocumentRow(document))}
         </ul>
       )}
 

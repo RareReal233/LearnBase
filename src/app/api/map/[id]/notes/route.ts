@@ -5,6 +5,7 @@ import {
   deleteMapNote,
   listMapNotes,
   mapExists,
+  restoreMapNote,
   updateMapNote,
 } from '@/lib/map/repository';
 
@@ -82,11 +83,19 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
   }
 
   const body = (await request.json().catch(() => null)) as
-    | { noteId?: unknown; text?: unknown; x?: unknown; y?: unknown }
+    | { noteId?: unknown; text?: unknown; x?: unknown; y?: unknown; restore?: unknown }
     | null;
   const noteId = Number(body?.noteId);
   if (!Number.isInteger(noteId) || noteId <= 0) {
     return NextResponse.json({ ok: false, error: '无效的便签 ID。' }, { status: 400, headers: NO_STORE });
+  }
+
+  // 撤销删除：复用原 id 恢复软删的便签。
+  if (body?.restore === true) {
+    if (!restoreMapNote(mapId, noteId)) {
+      return NextResponse.json({ ok: false, error: '便签不存在或未删除。' }, { status: 404, headers: NO_STORE });
+    }
+    return NextResponse.json({ ok: true }, { headers: NO_STORE });
   }
 
   const result = updateMapNote(mapId, noteId, {

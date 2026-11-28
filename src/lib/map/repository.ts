@@ -592,6 +592,72 @@ export function softDeleteNode(nodeId: number): { ok: true; deleted: number } | 
   return { ok: true, deleted };
 }
 
+/** 批量软删除节点及其后代（同一时间戳；重叠的父子节点只删一次）。 */
+export function softDeleteNodes(
+  mapId: number,
+  nodeIds: number[],
+): { ok: true; deleted: number } | { ok: false; error: string } {
+  const db = getDb();
+  const roots = [...new Set(nodeIds)];
+  if (roots.length === 0) return { ok: false, error: '请选择要删除的节点。' };
+
+  const rows = db
+    .prepare('SELECT id FROM map_nodes WHERE map_id = ? AND deleted_at IS NULL')
+    .all(mapId) as Array<{ id: number }>;
+  const valid = new Set(rows.map((row) => row.id));
+  for (const id of roots) {
+    if (!valid.has(id)) return { ok: false, error: '存在不属于该地图的节点。' };
+  }
+
+  const now = new Date().toISOString();
+  let deleted = 0;
+  const mark = db.prepare('UPDATE map_nodes SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL');
+  const collect = (id: number): void => {
+    const info = mark.run(now, id);
+    if (info.changes === 0) return;
+    deleted += 1;
+    const children = db
+      .prepare('SELECT id FROM map_nodes WHERE parent_id = ? AND deleted_at IS NULL')
+      .all(id) as Array<{ id: number }>;
+    for (const child of children) collect(child.id);
+  };
+
+  db.transaction(() => {
+    for (const id of roots) collect(id);
+  })();
+
+  return { ok: true, deleted };
+}
+
+/** 清空某节点及其全部后代的自定义坐标，让子树回到自动布局。 */
+export function resetNodeSubtreePositions(
+  mapId: number,
+  nodeId: number,
+): { ok: true; reset: number } | { ok: false; error: string } {
+  const db = getDb();
+  const row = db
+    .prepare('SELECT id FROM map_nodes WHERE id = ? AND map_id = ? AND deleted_at IS NULL')
+    .get(nodeId, mapId);
+  if (!row) return { ok: false, error: '节点不存在或已在回收站。' };
+
+  const ids: number[] = [];
+  const collect = (id: number): void => {
+    ids.push(id);
+    const children = db
+      .prepare('SELECT id FROM map_nodes WHERE parent_id = ? AND deleted_at IS NULL')
+      .all(id) as Array<{ id: number }>;
+    for (const child of children) collect(child.id);
+  };
+  collect(nodeId);
+
+  const update = db.prepare('UPDATE map_nodes SET pos_x = NULL, pos_y = NULL WHERE id = ?');
+  db.transaction(() => {
+    for (const id of ids) update.run(id);
+  })();
+
+  return { ok: true, reset: ids.length };
+}
+
 export type MapNoteRecord = {
   id: number;
   mapId: number;
@@ -700,5 +766,13 @@ export function deleteMapNote(mapId: number, noteId: number): boolean {
   const info = getDb()
     .prepare('UPDATE map_notes SET deleted_at = ? WHERE id = ? AND map_id = ? AND deleted_at IS NULL')
     .run(new Date().toISOString(), noteId, mapId);
+  return info.changes > 0;
+}
+
+/** 撤销删除：复用原便签 id 恢复（避免重复软删记录）。 */
+export function restoreMapNote(mapId: number, noteId: number): boolean {
+  const info = getDb()
+    .prepare('UPDATE map_notes SET deleted_at = NULL WHERE id = ? AND map_id = ? AND deleted_at IS NOT NULL')
+    .run(noteId, mapId);
   return info.changes > 0;
 }
