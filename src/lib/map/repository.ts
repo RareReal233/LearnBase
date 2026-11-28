@@ -497,6 +497,37 @@ export function resetMapNodePositions(mapId: number): number {
   return info.changes;
 }
 
+/** 批量写入坐标（拖动子树 / 多选移动），任一节点不属于该地图则整批失败。 */
+export function setNodePositions(
+  mapId: number,
+  positions: Array<{ id: number; x: number; y: number }>,
+): { ok: true } | { ok: false; error: string } {
+  const db = getDb();
+  const valid = new Set(
+    (
+      db
+        .prepare('SELECT id FROM map_nodes WHERE map_id = ? AND deleted_at IS NULL')
+        .all(mapId) as Array<{ id: number }>
+    ).map((row) => row.id),
+  );
+
+  for (const item of positions) {
+    if (!valid.has(item.id)) return { ok: false, error: '存在不属于该地图的节点。' };
+    if (!Number.isFinite(item.x) || !Number.isFinite(item.y)) {
+      return { ok: false, error: '节点坐标无效。' };
+    }
+  }
+
+  const update = db.prepare('UPDATE map_nodes SET pos_x = ?, pos_y = ? WHERE id = ? AND map_id = ?');
+  const run = db.transaction(() => {
+    for (const item of positions) {
+      update.run(Math.round(item.x), Math.round(item.y), item.id, mapId);
+    }
+  });
+  run();
+  return { ok: true };
+}
+
 export function getNodeMapId(nodeId: number): number | null {
   const row = getDb()
     .prepare('SELECT map_id AS mapId FROM map_nodes WHERE id = ?')

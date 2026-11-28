@@ -12,6 +12,7 @@ import {
   setNodeDone,
   setNodeLocation,
   setNodePosition,
+  setNodePositions,
   softDeleteNode,
   type MapLevel,
 } from '@/lib/map/repository';
@@ -105,9 +106,35 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         orderedIds?: unknown;
         posX?: unknown;
         posY?: unknown;
+        positions?: unknown;
         resetPositions?: unknown;
       }
     | null;
+
+  // 批量写入坐标（拖动子树 / 多选移动）。
+  if (Array.isArray(body?.positions)) {
+    const items = body.positions.map((entry) => {
+      const item = entry as { id?: unknown; x?: unknown; y?: unknown };
+      return { id: Number(item.id), x: Number(item.x), y: Number(item.y) };
+    });
+    if (
+      items.length === 0 ||
+      items.some(
+        (item) =>
+          !Number.isInteger(item.id) ||
+          item.id <= 0 ||
+          !Number.isFinite(item.x) ||
+          !Number.isFinite(item.y),
+      )
+    ) {
+      return NextResponse.json({ ok: false, error: '无效的坐标列表。' }, { status: 400, headers: NO_STORE });
+    }
+    const result = setNodePositions(mapId, items);
+    if (!result.ok) {
+      return NextResponse.json({ ok: false, error: result.error }, { status: 400, headers: NO_STORE });
+    }
+    return NextResponse.json({ ok: true }, { headers: NO_STORE });
+  }
 
   // 重排 / 清空自定义坐标。
   if (body?.resetPositions === true) {

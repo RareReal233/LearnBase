@@ -65,10 +65,39 @@ export function MapList({ documents, searchAvailable }: Props) {
   const [wizardError, setWizardError] = useState<string | null>(null);
   const [useSearch, setUseSearch] = useState(false);
 
+  const [query, setQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | 'built' | 'unbuilt'>('all');
+  const [sortMode, setSortMode] = useState<'built' | 'updated' | 'name'>('built');
+
   const builtCount = useMemo(
     () => documents.filter((document) => document.mapId !== null).length,
     [documents],
   );
+
+  const visibleDocuments = useMemo(() => {
+    const keyword = query.trim().toLowerCase();
+    const filtered = documents.filter((document) => {
+      if (statusFilter === 'built' && document.mapId === null) return false;
+      if (statusFilter === 'unbuilt' && document.mapId !== null) return false;
+      if (keyword && !document.filename.toLowerCase().includes(keyword)) return false;
+      return true;
+    });
+
+    const sorted = [...filtered];
+    if (sortMode === 'name') {
+      sorted.sort((a, b) => a.filename.localeCompare(b.filename, 'zh-Hans-CN'));
+    } else if (sortMode === 'updated') {
+      sorted.sort((a, b) => {
+        if ((a.mapId !== null) !== (b.mapId !== null)) return a.mapId !== null ? -1 : 1;
+        if (a.mapId !== null && b.mapId !== null) {
+          return (b.updatedAt ?? '').localeCompare(a.updatedAt ?? '') || b.id - a.id;
+        }
+        return b.id - a.id;
+      });
+    }
+    // 「有图优先」沿用服务端排序（有图 → 最近更新 → 文档 id）。
+    return sorted;
+  }, [documents, query, statusFilter, sortMode]);
 
   // 阅读进度只存在 localStorage（按 documentId 记当前页/slide），列表在客户端汇总。
   useEffect(() => {
@@ -192,6 +221,43 @@ export function MapList({ documents, searchAvailable }: Props) {
         <span className="text-meta app-subtle">有地图的资料排在前面；点击「去建图」按资料生成路线。</span>
       </div>
 
+      {documents.length > 0 ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <input
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="搜索资料名"
+            aria-label="搜索资料名"
+            className="h-8 w-56 rounded-control border border-line-strong bg-surface px-2 text-meta text-ink"
+          />
+          <select
+            value={statusFilter}
+            onChange={(event) =>
+              setStatusFilter(event.target.value as 'all' | 'built' | 'unbuilt')
+            }
+            aria-label="按建图状态筛选"
+            className="h-8 rounded-control border border-line-strong bg-surface px-2 text-meta text-ink"
+          >
+            <option value="all">全部状态</option>
+            <option value="built">已建图</option>
+            <option value="unbuilt">未建图</option>
+          </select>
+          <select
+            value={sortMode}
+            onChange={(event) => setSortMode(event.target.value as 'built' | 'updated' | 'name')}
+            aria-label="排序方式"
+            className="h-8 rounded-control border border-line-strong bg-surface px-2 text-meta text-ink"
+          >
+            <option value="built">有图优先</option>
+            <option value="updated">最近更新</option>
+            <option value="name">名称 A→Z</option>
+          </select>
+          <span className="text-meta app-subtle">
+            显示 {visibleDocuments.length} / 共 {documents.length}
+          </span>
+        </div>
+      ) : null}
+
       {documents.length === 0 ? (
         <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
           <p className="text-body font-medium text-ink">还没有资料</p>
@@ -205,9 +271,13 @@ export function MapList({ documents, searchAvailable }: Props) {
             去导入资料
           </Link>
         </div>
+      ) : visibleDocuments.length === 0 ? (
+        <p className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-10 text-center text-body app-subtle">
+          没有符合条件的资料，调整搜索或筛选条件试试。
+        </p>
       ) : (
         <ul className="mt-3 space-y-2">
-          {documents.map((document) => {
+          {visibleDocuments.map((document) => {
             const unit = readerUnits[document.id] ?? 0;
             const overall = document.progress ? overallPercent(document.progress, unit) : null;
             return (

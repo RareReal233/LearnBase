@@ -20,6 +20,7 @@ import { locationToFocusToken } from '@/lib/source-location';
 
 const FREE_MODE_KEY = 'learnbase.map.freeMode';
 const VIEWPORT_PREFIX = 'learnbase.map.canvas.';
+const DRAG_SUBTREE_KEY = 'learnbase.map.dragSubtree';
 
 type DisplayMode = 'normal' | 'free' | 'sprint';
 
@@ -54,6 +55,8 @@ type NodeDragState = {
   lastX: number;
   lastY: number;
   moved: boolean;
+  /** 与主节点一起移动的节点（子树或多选），含初始坐标。 */
+  group: Array<{ id: number; x: number; y: number }>;
 };
 
 type NoteDragState = {
@@ -212,6 +215,22 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
   const [addError, setAddError] = useState<string | null>(null);
 
   const [displayMode, setDisplayMode] = useState<DisplayMode>('normal');
+  const [dragSubtree, setDragSubtree] = useState(false);
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [selectionBox, setSelectionBox] = useState<{
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const selectionRef = useRef<{
+    startX: number;
+    startY: number;
+    currentX: number;
+    currentY: number;
+    moved: boolean;
+  } | null>(null);
   const [focusNodeId, setFocusNodeId] = useState<number | null>(null);
   const focusReturnRef = useRef<HTMLElement | null>(null);
 
@@ -251,6 +270,8 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
   // 便签：本地状态与服务端同步，支持乐观新增与内联编辑。
   const [noteItems, setNoteItems] = useState<MapNoteRecord[]>(initialNotes);
   const [noteDrafts, setNoteDrafts] = useState<Record<number, string>>({});
+  const [undoNote, setUndoNote] = useState<MapNoteRecord | null>(null);
+  const undoTimerRef = useRef<number | null>(null);
   const noteDragRef = useRef<NoteDragState | null>(null);
   const [draggingNoteId, setDraggingNoteId] = useState<number | null>(null);
 
@@ -294,6 +315,57 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
   );
 
   const nodeById = useMemo(() => new Map(nodes.map((node) => [node.id, node])), [nodes]);
+
+  const childrenIds = useMemo(() => {
+    const map = new Map<number | null, number[]>();
+    for (const node of nodes) {
+      const list = map.get(node.parentId) ?? [];
+      list.push(node.id);
+      map.set(node.parentId, list);
+    }
+    return map;
+  }, [nodes]);
+
+  const descendantIds = useCallback(
+    (id: number): number[] => {
+      const result: number[] = [];
+      const walk = (parentId: number) => {
+        for (const childId of childrenIds.get(parentId) ?? []) {
+          result.push(childId);
+          walk(childId);
+        }
+      };
+      walk(id);
+      return result;
+    },
+    [childrenIds],
+  );
+
+  // DOM/键盘顺序按树深度优先，保证 Tab 顺序与思维导图结构一致。
+  const renderNodes = useMemo(() => {
+    const byParent = new Map<number | null, MapNodeRecord[]>();
+    for (const node of nodes) {
+      const list = byParent.get(node.parentId) ?? [];
+      list.push(node);
+      byParent.set(node.parentId, list);
+    }
+    for (const list of byParent.values()) {
+      list.sort((a, b) => a.ordinal - b.ordinal || a.id - b.id);
+    }
+    const ordered: MapNodeRecord[] = [];
+    const walk = (parentId: number | null) => {
+      for (const node of byParent.get(parentId) ?? []) {
+        ordered.push(node);
+        walk(node.id);
+      }
+    };
+    walk(null);
+    const seen = new Set(ordered.map((node) => node.id));
+    for (const node of nodes) {
+      if (!seen.has(node.id)) ordered.push(node);
+    }
+    return ordered;
+  }, [nodes]);
 
   // 服务端刷新后同步便签；节点坐标落库后清掉本地拖拽覆盖。
   useEffect(() => {
@@ -348,6 +420,31 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
       // localStorage 不可用时仅当前会话生效。
     }
   }
+
+  // 「带动子树」开关持久化。
+  useEffect(() => {
+    try {
+      setDragSubtree(window.localStorage.getItem(DRAG_SUBTREE_KEY) === '1');
+    } catch {
+      setDragSubtree(false);
+    }
+  }, []);
+
+  function updateDragSubtree(next: boolean) {
+    setDragSubtree(next);
+    try {
+      window.localStorage.setItem(DRAG_SUBTREE_KEY, next ? '1' : '0');
+    } catch {
+      // localStorage 不可用时仅当前会话生效。
+    }
+  }
+
+  // 便签撤销提示的定时清理。
+  useEffect(() => {
+    return () => {
+      if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+    };
+  }, []);
 
   /** 关闭聚焦面板并把焦点还给打开它的节点（Esc 与「关闭」共用）。 */
   const closeFocus = useCallback(() => {
@@ -497,10 +594,24 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
       });
     }
     element.addEventListener('wheel', onWheel, { passive: false });
-    return () => element.removeEventListener('wheel', onWheel);  }, []);
+    return () => element.removeEventListener('wheel', onWheel);
+  }, []);
 
   function beginPan(event: ReactPointerEvent<HTMLDivElement>) {
     if (event.button !== 0) return;
+
+    if (selectionMode) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const startX = event.clientX - rect.left;
+      const startY = event.clientY - rect.top;
+      selectionRef.current = { startX, startY, currentX: startX, currentY: startY, moved: false };
+      setSelectionBox({ x: startX, y: startY, width: 0, height: 0 });
+      event.currentTarget.setPointerCapture(event.pointerId);
+      return;
+    }
+
+    // 点击空白处取消多选。
+    if (selectedIds.length > 0) setSelectedIds([]);
     event.currentTarget.setPointerCapture(event.pointerId);
     panRef.current = {
       startClientX: event.clientX,
@@ -512,6 +623,23 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
   }
 
   function movePan(event: ReactPointerEvent<HTMLDivElement>) {
+    const selection = selectionRef.current;
+    if (selection) {
+      const rect = event.currentTarget.getBoundingClientRect();
+      const currentX = event.clientX - rect.left;
+      const currentY = event.clientY - rect.top;
+      selection.currentX = currentX;
+      selection.currentY = currentY;
+      selection.moved = true;
+      setSelectionBox({
+        x: Math.min(selection.startX, currentX),
+        y: Math.min(selection.startY, currentY),
+        width: Math.abs(currentX - selection.startX),
+        height: Math.abs(currentY - selection.startY),
+      });
+      return;
+    }
+
     const pan = panRef.current;
     if (!pan) return;
     setViewport((current) => ({
@@ -522,6 +650,34 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
   }
 
   function endPan() {
+    const selection = selectionRef.current;
+    if (selection) {
+      selectionRef.current = null;
+      setSelectionBox(null);
+      if (selection.moved) {
+        const worldX1 = (Math.min(selection.startX, selection.currentX) - viewport.x) / viewport.scale;
+        const worldX2 = (Math.max(selection.startX, selection.currentX) - viewport.x) / viewport.scale;
+        const worldY1 = (Math.min(selection.startY, selection.currentY) - viewport.y) / viewport.scale;
+        const worldY2 = (Math.max(selection.startY, selection.currentY) - viewport.y) / viewport.scale;
+        const ids = nodes
+          .filter((node) => {
+            const box = layout.byId.get(node.id);
+            if (!box) return false;
+            return (
+              box.x < worldX2 &&
+              box.x + box.width > worldX1 &&
+              box.y < worldY2 &&
+              box.y + box.height > worldY1
+            );
+          })
+          .map((node) => node.id);
+        setSelectedIds(ids);
+      } else {
+        setSelectedIds([]);
+      }
+      return;
+    }
+
     panRef.current = null;
     setIsPanning(false);
   }
@@ -546,6 +702,22 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     if (event.button !== 0) return;
     event.stopPropagation();
     event.currentTarget.setPointerCapture(event.pointerId);
+
+    const isSelected = selectedIds.includes(node.id);
+    if (!isSelected && selectedIds.length > 0) setSelectedIds([]);
+
+    const groupIds =
+      isSelected && selectedIds.length > 1
+        ? selectedIds
+        : dragSubtree
+          ? [node.id, ...descendantIds(node.id)]
+          : [node.id];
+
+    const group = groupIds.flatMap((id) => {
+      const target = layout.byId.get(id);
+      return target ? [{ id, x: target.x, y: target.y }] : [];
+    });
+
     nodeDragRef.current = {
       id: node.id,
       startClientX: event.clientX,
@@ -555,6 +727,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
       lastX: box.x,
       lastY: box.y,
       moved: false,
+      group,
     };
     suppressClickRef.current = 0;
     setDraggingNodeId(node.id);
@@ -569,10 +742,13 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     drag.moved = true;
     drag.lastX = drag.originX + dx;
     drag.lastY = drag.originY + dy;
-    setLocalPositions((current) => ({
-      ...current,
-      [drag.id]: { x: drag.lastX, y: drag.lastY },
-    }));
+    setLocalPositions((current) => {
+      const next = { ...current };
+      for (const item of drag.group) {
+        next[item.id] = { x: item.x + dx, y: item.y + dy };
+      }
+      return next;
+    });
   }
 
   async function endNodeDrag(
@@ -586,15 +762,27 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     if (!drag.moved) return;
 
     suppressClickRef.current = Date.now() + 300;
-    const result = await callNodes('PATCH', {
-      nodeId: node.id,
-      posX: Math.round(drag.lastX),
-      posY: Math.round(drag.lastY),
-    });
+    const dx = drag.lastX - drag.originX;
+    const dy = drag.lastY - drag.originY;
+    const result =
+      drag.group.length > 1
+        ? await callNodes('PATCH', {
+            positions: drag.group.map((item) => ({
+              id: item.id,
+              x: Math.round(item.x + dx),
+              y: Math.round(item.y + dy),
+            })),
+          })
+        : await callNodes('PATCH', {
+            nodeId: node.id,
+            posX: Math.round(drag.lastX),
+            posY: Math.round(drag.lastY),
+          });
+
     if (!result) {
       setLocalPositions((current) => {
         const next = { ...current };
-        delete next[node.id];
+        for (const item of drag.group) delete next[item.id];
         return next;
       });
     }
@@ -640,8 +828,12 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     }
   }
 
-  async function createNote(nodeId: number | null, x: number, y: number) {
-    const text = '双击便签编辑内容…';
+  async function createNote(
+    nodeId: number | null,
+    x: number,
+    y: number,
+    text = '双击便签编辑内容…',
+  ) {
     setError(null);
     try {
       const response = await fetch(`/api/map/${map.id}/notes`, {
@@ -693,13 +885,13 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
     await patchNote(note.id, { text });
   }
 
-  async function removeNote(noteId: number) {
+  async function removeNote(note: MapNoteRecord) {
     if (!window.confirm('删除这条便签？')) return;
     try {
       const response = await fetch(`/api/map/${map.id}/notes`, {
         method: 'DELETE',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ noteId }),
+        body: JSON.stringify({ noteId: note.id }),
       });
       const data = (await response.json().catch(() => null)) as
         | { ok?: boolean; error?: string }
@@ -708,11 +900,28 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
         setError(data?.error ?? `删除便签失败（HTTP ${response.status}）。`);
         return;
       }
-      setNoteItems((current) => current.filter((note) => note.id !== noteId));
+      setNoteItems((current) => current.filter((item) => item.id !== note.id));
+      setUndoNote(note);
+      if (undoTimerRef.current !== null) window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = window.setTimeout(() => {
+        setUndoNote(null);
+        undoTimerRef.current = null;
+      }, 8000);
       router.refresh();
     } catch {
       setError('请求失败，请确认本地服务仍在运行。');
     }
+  }
+
+  async function undoDeleteNote() {
+    const note = undoNote;
+    if (!note) return;
+    if (undoTimerRef.current !== null) {
+      window.clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+    setUndoNote(null);
+    await createNote(note.nodeId, note.x, note.y, note.text);
   }
 
   function beginNoteDrag(event: ReactPointerEvent<HTMLElement>, note: MapNoteRecord) {
@@ -1047,6 +1256,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
           ? 'next'
           : 'idle';
     const dimmed = displayMode === 'sprint' && node.doneByUser;
+    const selected = selectedIds.includes(node.id);
 
     return (
       <div
@@ -1059,6 +1269,14 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
           type="button"
           onClick={() => {
             if (Date.now() < suppressClickRef.current) return;
+            if (selectionMode) {
+              setSelectedIds((current) =>
+                current.includes(node.id)
+                  ? current.filter((id) => id !== node.id)
+                  : [...current, node.id],
+              );
+              return;
+            }
             requestFocus(node);
           }}
           onPointerDown={(event) => beginNodeDrag(event, node, box)}
@@ -1066,9 +1284,10 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
           onPointerUp={(event) => void endNodeDrag(event, node)}
           className={`${nodeCardClass(state, dimmed)} h-full cursor-grab touch-none ${
             draggingNodeId === node.id ? 'cursor-grabbing shadow-card' : ''
-          }`}
+          } ${selected ? 'outline outline-2 outline-offset-2 outline-accent' : ''}`}
           title={node.title}
           aria-label={`${LEVEL_LABELS[node.level]} ${node.title}（${stateLabel(state)}）`}
+          aria-pressed={selectionMode ? selected : undefined}
         >
           <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-meta app-subtle">
             {node.ordinal + 1}
@@ -1321,7 +1540,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
             </div>
           </div>
 
-          {nodes.map((node) => {
+          {renderNodes.map((node) => {
             const box = layout.byId.get(node.id);
             return box ? renderNodeCard(node, box) : null;
           })}
@@ -1349,7 +1568,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
                   </span>
                   <button
                     type="button"
-                    onClick={() => void removeNote(note.id)}
+                    onClick={() => void removeNote(note)}
                     className="rounded px-1 text-meta text-danger hover:bg-danger-surface"
                     aria-label="删除便签"
                   >
@@ -1369,6 +1588,18 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
             );
           })}
         </div>
+
+        {selectionBox ? (
+          <div
+            className="pointer-events-none absolute z-30 rounded-sm border-2 border-brand bg-brand/10"
+            style={{
+              left: selectionBox.x,
+              top: selectionBox.y,
+              width: selectionBox.width,
+              height: selectionBox.height,
+            }}
+          />
+        ) : null}
 
         <div
           className="absolute left-3 top-3 flex flex-wrap items-center gap-1.5 rounded-control border border-line bg-surface/95 px-2 py-1.5 text-meta shadow-sm backdrop-blur"
@@ -1391,6 +1622,38 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
           </button>
           <button
             type="button"
+            aria-pressed={selectionMode}
+            onClick={() => {
+              setSelectionMode((current) => !current);
+              if (selectionMode) setSelectedIds([]);
+            }}
+            className={`inline-flex h-7 items-center rounded-control border px-2.5 ${
+              selectionMode
+                ? 'border-accent bg-accent-surface text-accent'
+                : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+            }`}
+          >
+            框选
+          </button>
+          {selectedIds.length > 0 ? (
+            <button
+              type="button"
+              onClick={() => setSelectedIds([])}
+              className="inline-flex h-7 items-center rounded-control border border-accent-line bg-accent-surface px-2.5 text-accent"
+            >
+              清除选择 {selectedIds.length}
+            </button>
+          ) : null}
+          <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-muted">
+            <input
+              type="checkbox"
+              checked={dragSubtree}
+              onChange={(event) => updateDragSubtree(event.target.checked)}
+            />
+            带动子树
+          </label>
+          <button
+            type="button"
             onClick={() => {
               const element = canvasRef.current;
               if (!element) return;
@@ -1410,7 +1673,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
           >
             + 章
           </button>
-          <span className="hidden text-meta app-subtle lg:inline">拖动空白平移 · 滚轮缩放 · 拖动节点定位 · 双击空白加便签</span>
+          <span className="hidden text-meta app-subtle xl:inline">拖动空白平移 · 滚轮缩放 · 拖动节点定位 · 框选后拖动批量移动 · 双击空白加便签</span>
         </div>
 
         <div className="absolute bottom-3 right-3 flex flex-col items-end gap-2">
@@ -1450,6 +1713,26 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
           {Math.round(viewport.scale * 100)}%
         </span>
       </div>
+
+      {undoNote ? (
+        <div className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-control border border-line bg-surface px-4 py-2 text-body shadow-card">
+          <span>便签已删除</span>
+          <button
+            type="button"
+            onClick={() => void undoDeleteNote()}
+            className="font-medium text-brand underline decoration-brand underline-offset-4 hover:text-ink"
+          >
+            撤销
+          </button>
+          <button
+            type="button"
+            onClick={() => setUndoNote(null)}
+            className="text-meta app-subtle hover:text-ink"
+          >
+            关闭
+          </button>
+        </div>
+      ) : null}
 
       {focusNode ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
