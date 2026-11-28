@@ -53,6 +53,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 4.0 | 学习地图：建图向导（学科判断→路线规划）、章/节/小节三段节点横版地图、资料之外区、手工自治 | 已完成 |
 | Stage 4.1 | 联网检索（默认关）与外部资源保存、节点跳转原文 | 已完成 |
 | Stage 4.2 | 地图进度联动（阅读/复习/习题）、AI 按章分批绑定知识点/题目/闪卡、下一步建议 | 已完成 |
+| Stage 4.3 | 地图视觉重构（Turing Complete 式：分区虚线、垂直轨道、SVG 折线、锁引导、自由模式） | 已完成 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3-export。
 
@@ -72,6 +73,8 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - Stage 4.0 实现：`maps`（document_id UNIQUE）、`map_nodes`（章/节/小节三段树，含 `deleted_at` 软删）、`map_node_bindings`（本轮仅建表）在 `src/lib/db.ts`；目录识别在 `src/lib/map/catalog.ts`（行级匹配章节标题，识别不到由用户填写学科）；建图 AI 在 `src/lib/map/ai.ts` + `POST /api/map/generate`（两步 detect/plan，有目录时根节点必须落在已识别章节内，超范围章节被丢弃，匹配不到时回退为「仅章」路线）；节点 CRUD/重排/软删在 `src/lib/map/repository.ts` + `src/app/api/map/[id]/nodes`；`/map` 页面横版章节列 + 纵向节/小节、难度徽标、下一步提示、资料之外区、HTML5 拖拽排序。地图节点软删进回收站类型 `map_node`（删除连同后代同一时间戳，恢复时连带恢复；彻底删除物理删除）。
 - Stage 4.1 实现：设置页新增「联网检索」（`settings.search_enabled` / `search_api_key`，Key 加密、只回掩码）；检索客户端 `src/lib/search/client.ts` 直调 Tavily（`TAVILY_SEARCH_ENDPOINT` 仅供本地验收覆盖），query 只含科目/章节标题；规划页可选勾选 `useSearch`（默认关，未配置时置灰），失败降级为仅模型知识并在页面提示；`node_resources` 表 + `POST/DELETE /api/map/[id]/resources` 按章/节/小节分批搜索、保存标题/URL/来源并支持删除；节点可绑定 `document_id/location`（`PATCH /api/map/[id]/nodes` 校验 location 属于该文档），标题点击跳转 `/documents/[id]?focus=...`。
 - Stage 4.2 实现：进度口径在 `src/lib/map/progress.ts` —— 阅读按「节点及后代 location 页码区间 vs `learnbase.reader.page.<docId>`」计算（无记录为 0，仅分页阅读器写入）；复习按绑定闪卡/题目掌握度均值（`interval/(interval+7) × (1 - min(lapses,5)/5)`）；习题按绑定题目的 attempts 正确率（无作答为 —）；总体取可得维度均值，章/节聚合整棵子树。AI 按章绑定在 `src/lib/map/bindings.ts` + `POST /api/map/[id]/bindings/suggest`（单次仅一章、只返回草稿）与 `POST /api/map/[id]/bindings`（确认写入，限本章小节）；前端 `map-workspace.tsx` 展示迷你进度条、绑定徽标/预览弹层；「下一步」按章寻找第一个未完成且总体 <100% 的节/小节，跳过 done_by_user。
+- Stage 4.3 决策：地图视觉重构为 Turing Complete 式——章区块用横贯全宽虚线分隔（虚线旁标章号+章名），章内小节沿垂直轨道排列（轨道可并行、各自独立推进），资料根节点（资料名+科目）置顶，节点间用 SVG 正交折线连接（禁止力导向/自动布线）；节点卡高约 64px（序号+标题+难度徽标+完成状态），锁定灰红带锁图标、完成绿勾/主题色、进行中高亮描边；统计与编辑删除收进点开节点的聚焦面板（阅读/复习/习题任务+绑定资料+跳原文+编辑删除），地图上不常驻；解锁=章内按序（上一小节 done_by_user 勾选后解锁，章首默认解锁，章间互不锁），锁只引导不拦截（点锁节点弹确认框「前置小节 XX 还没完成，仍要进入？」后可进）；「自由模式」开关存 localStorage（隐藏全部锁）；「下一步学什么」= 每条轨道最上面的未完成且已解锁节点，地图与概览共用同一函数。
+- Stage 4.3 实现：解锁/下一步口径抽到 `src/lib/map/next-step.ts`（`buildZones` 以「节」为轨道、`computeLocks` 章内按序、`nextStepForMap` 取每轨道最上未完成且未解锁节点、`chapterLabel` 输出「第 N 章 · 章名」）；`map-workspace.tsx` 改为分区关卡图（资料根节点置顶、章区块横贯虚线 + 章名按钮、轨道 `w-72` 多列横向滚动、相邻节点间 `TrackConnector` SVG 正交折线、64px 节点卡），地图上不再常驻迷你进度与编辑删除；点击节点（锁定时先 `window.confirm` 确认）打开聚焦面板，聚合三项进度、绑定资料、AI 绑定（章）、外部资源、跳原文、自判完成、上移/下移与编辑/删除；自由模式读写 `localStorage['learnbase.map.freeMode']`；`/overview` 新增「学习地图下一步」区块，服务端用同一 `nextStepForMap(nodes,false)` 计算，保证与地图页一致。
 - 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
 - 关键文件：
   - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。

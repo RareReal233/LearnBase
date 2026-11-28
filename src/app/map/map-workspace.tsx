@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState, type DragEvent } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import type {
   LearningMap,
   LocationOption,
@@ -10,7 +10,16 @@ import type {
   MapNodeRecord,
   MapSummary,
 } from '@/lib/map/repository';
+import {
+  buildZones,
+  chapterLabel,
+  computeLocks,
+  nextStepForMap,
+  type Track,
+} from '@/lib/map/next-step';
 import { locationToFocusToken } from '@/lib/source-location';
+
+const FREE_MODE_KEY = 'learnbase.map.freeMode';
 
 type DocumentOption = { id: number; filename: string };
 
@@ -98,34 +107,59 @@ function MiniProgress({ node, readerUnit }: { node: MapNodeRecord; readerUnit: n
   );
 }
 
-/**
- * 下一步建议口径：按章顺序找第一个未自判完成、且尚未全部完成的章，
- * 在该章下按顺序取第一个未完成且总体进度 < 100% 的节/小节；没有子节点时取该章本身。
- */
-function findNextNode(nodes: MapNodeRecord[], readerUnit: number | null): MapNodeRecord | null {
-  const childrenOf = (parentId: number | null) =>
-    sortByOrdinal(nodes.filter((node) => node.parentId === parentId));
+type NodeVisualState = 'locked' | 'done' | 'next' | 'idle';
 
-  const collectDescendants = (parentId: number): MapNodeRecord[] => {
-    const result: MapNodeRecord[] = [];
-    for (const child of childrenOf(parentId)) {
-      result.push(child, ...collectDescendants(child.id));
-    }
-    return result;
-  };
+/** 节点卡视觉：锁定灰红、完成绿、下一步高亮描边。 */
+function nodeCardClass(state: NodeVisualState): string {
+  const base =
+    'flex h-16 w-full items-center gap-2 rounded-control border px-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand';
+  if (state === 'locked') return `${base} border-danger-line bg-danger-surface/50 text-muted hover:bg-danger-surface`;
+  if (state === 'done') return `${base} border-success-line bg-success-surface text-ink`;
+  if (state === 'next') return `${base} border-brand bg-brand/5 text-ink ring-2 ring-brand/40`;
+  return `${base} border-line bg-surface text-ink hover:border-line-strong hover:bg-canvas`;
+}
 
-  for (const chapter of childrenOf(null)) {
-    if (chapter.doneByUser) continue;
-    const descendants = collectDescendants(chapter.id);
-    const candidate =
-      descendants.find(
-        (node) => !node.doneByUser && (overallPercent(node, readerUnit) ?? 0) < 100,
-      ) ?? descendants.find((node) => !node.doneByUser);
-    if (candidate) return candidate;
-    if ((overallPercent(chapter, readerUnit) ?? 0) < 100) return chapter;
+/** 轨道内相邻节点之间的 SVG 正交折线（固定生成，不做自动布线）。 */
+function TrackConnector() {
+  return (
+    <div className="flex h-6 items-center justify-center" aria-hidden>
+      <svg width="28" height="24" viewBox="0 0 28 24" fill="none" className="text-warning">
+        <polyline
+          points="14,0 14,6 20,6 20,18 14,18 14,24"
+          stroke="currentColor"
+          strokeWidth="1.5"
+          strokeLinejoin="round"
+          strokeLinecap="round"
+        />
+      </svg>
+    </div>
+  );
+}
+
+function StatusIcon({ state }: { state: NodeVisualState }) {
+  if (state === 'locked') {
+    return (
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" className="text-danger" aria-hidden>
+        <rect x="3.5" y="7" width="9" height="6.5" rx="1.5" stroke="currentColor" strokeWidth="1.4" />
+        <path d="M5.6 7V5.4a2.4 2.4 0 0 1 4.8 0V7" stroke="currentColor" strokeWidth="1.4" />
+      </svg>
+    );
   }
-
+  if (state === 'done') {
+    return (
+      <svg width="12" height="12" viewBox="0 0 16 16" fill="none" className="text-success" aria-hidden>
+        <path d="M3 8.5 6.2 11.5 13 4.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
   return null;
+}
+
+function stateLabel(state: NodeVisualState): string {
+  if (state === 'locked') return '未解锁';
+  if (state === 'done') return '已完成';
+  if (state === 'next') return '下一步';
+  return '未完成';
 }
 
 function nodeTitleHref(node: MapNodeRecord): string | null {
@@ -178,7 +212,8 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
   const [addBusy, setAddBusy] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
-  const [drag, setDrag] = useState<{ id: number; parentId: number | null } | null>(null);
+  const [freeMode, setFreeMode] = useState(false);
+  const [focusNodeId, setFocusNodeId] = useState<number | null>(null);
 
   const [readerUnit, setReaderUnit] = useState<number | null>(null);
 
@@ -201,8 +236,14 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
   const [bindingTarget, setBindingTarget] = useState<MapNodeRecord | null>(null);
 
   const nodes = map?.nodes ?? [];
-  const chapters = useMemo(() => sortByOrdinal(nodes.filter((node) => node.level === 'chapter')), [nodes]);
-  const nextNode = useMemo(() => findNextNode(nodes, readerUnit), [nodes, readerUnit]);
+  const zones = useMemo(() => buildZones(nodes), [nodes]);
+  const locks = useMemo(() => computeLocks(nodes, freeMode), [nodes, freeMode]);
+  const nextStep = useMemo(() => nextStepForMap(nodes, freeMode), [nodes, freeMode]);
+  const focusNode = useMemo(
+    () => (focusNodeId === null ? null : nodes.find((node) => node.id === focusNodeId) ?? null),
+    [nodes, focusNodeId],
+  );
+  const focusLock = focusNode ? locks.get(focusNode.id) ?? null : null;
 
   const mapIds = useMemo(() => new Set(maps.map((item) => item.documentId)), [maps]);
 
@@ -220,6 +261,46 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
       setReaderUnit(null);
     }
   }, [map?.documentId, map?.updatedAt]);
+
+  // 自由模式：隐藏全部锁，刷新后保持（localStorage）。
+  useEffect(() => {
+    try {
+      setFreeMode(window.localStorage.getItem(FREE_MODE_KEY) === '1');
+    } catch {
+      setFreeMode(false);
+    }
+  }, []);
+
+  function updateFreeMode(next: boolean) {
+    setFreeMode(next);
+    try {
+      window.localStorage.setItem(FREE_MODE_KEY, next ? '1' : '0');
+    } catch {
+      // localStorage 不可用时仅当前会话生效。
+    }
+  }
+
+  /** 锁定节点先确认（锁只引导不拦截），确认后进入聚焦面板。 */
+  function requestFocus(node: MapNodeRecord) {
+    const info = locks.get(node.id);
+    if (info?.locked) {
+      const previous = info.previousTitle ?? '前置小节';
+      if (!window.confirm(`前置小节「${previous}」还没完成，仍要进入？`)) return;
+    }
+    setFocusNodeId(node.id);
+  }
+
+  /** 聚焦面板里的顺序调整（复用同父级重排接口）。 */
+  async function moveNode(node: MapNodeRecord, direction: -1 | 1) {
+    const siblings = sortByOrdinal(nodes.filter((item) => item.parentId === node.parentId));
+    const index = siblings.findIndex((item) => item.id === node.id);
+    const target = index + direction;
+    if (index < 0 || target < 0 || target >= siblings.length) return;
+
+    const ordered = siblings.map((item) => item.id);
+    [ordered[index], ordered[target]] = [ordered[target], ordered[index]];
+    await callNodes('PATCH', { parentId: node.parentId, orderedIds: ordered });
+  }
 
   function openWizard() {
     setWizardOpen(true);
@@ -518,44 +599,11 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
   async function remove(node: MapNodeRecord) {
     if (!window.confirm(`删除「${node.title}」及其子节点？可在回收站恢复。`)) return;
     await callNodes('DELETE', { nodeId: node.id });
+    setFocusNodeId((current) => (current === node.id ? null : current));
   }
 
   async function toggleDone(node: MapNodeRecord) {
     await callNodes('PATCH', { nodeId: node.id, doneByUser: !node.doneByUser });
-  }
-
-  function dropProps(node: MapNodeRecord) {
-    return {
-      draggable: true,
-      onDragStart: (event: DragEvent) => {
-        setDrag({ id: node.id, parentId: node.parentId });
-        event.dataTransfer.effectAllowed = 'move';
-        event.dataTransfer.setData('text/plain', String(node.id));
-      },
-      onDragEnd: () => setDrag(null),
-      onDragOver: (event: DragEvent) => {
-        if (drag && drag.parentId === node.parentId && drag.id !== node.id) {
-          event.preventDefault();
-        }
-      },
-      onDrop: (event: DragEvent) => {
-        event.preventDefault();
-        void handleDrop(node);
-      },
-    };
-  }
-
-  async function handleDrop(target: MapNodeRecord) {
-    if (!drag || drag.parentId !== target.parentId || drag.id === target.id) return;
-
-    const siblings = sortByOrdinal(nodes.filter((node) => node.parentId === target.parentId));
-    const ordered = siblings.map((node) => node.id).filter((id) => id !== drag.id);
-    const targetIndex = ordered.indexOf(target.id);
-    if (targetIndex < 0) return;
-    ordered.splice(targetIndex, 0, drag.id);
-
-    setDrag(null);
-    await callNodes('PATCH', { parentId: target.parentId, orderedIds: ordered });
   }
 
   function suggestionKey(suggestion: {
@@ -649,198 +697,75 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
     }
   }
 
-  function renderChildren(parent: MapNodeRecord, level: MapLevel) {
-    const children = sortByOrdinal(nodes.filter((node) => node.parentId === parent.id));
+  /** 单个节点卡（一行 64px）：序号 + 标题 + 难度徽标 + 完成状态。 */
+  function renderNodeCard(node: MapNodeRecord) {
+    const info = locks.get(node.id);
+    const isNext = nextStep?.node.id === node.id;
+    const state: NodeVisualState = info?.locked
+      ? 'locked'
+      : node.doneByUser
+        ? 'done'
+        : isNext
+          ? 'next'
+          : 'idle';
 
     return (
-      <ul className="mt-2 space-y-2">
-        {children.map((child) => {
-          const grandchildren = sortByOrdinal(nodes.filter((node) => node.parentId === child.id));
-          return (
-            <li key={child.id} className="rounded-control border border-line bg-canvas p-2">
-              <div
-                {...dropProps(child)}
-                className={`flex flex-wrap items-center gap-2 text-meta ${
-                  child.doneByUser ? 'opacity-60' : ''
-                }`}
-              >
-                <input
-                  type="checkbox"
-                  checked={child.doneByUser}
-                  onChange={() => void toggleDone(child)}
-                  aria-label={`完成 ${child.title}`}
-                />
-                <span className="cursor-grab text-subtle" title="拖动调整顺序">
-                  ⋮⋮
-                </span>
-                {nodeTitleHref(child) ? (
-                  <Link
-                    href={nodeTitleHref(child)!}
-                    className={`min-w-0 flex-1 text-body text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink ${
-                      child.doneByUser ? 'line-through' : ''
-                    }`}
-                    title="跳转到原文位置"
-                  >
-                    {child.title}
-                  </Link>
-                ) : (
-                  <span
-                    className={`min-w-0 flex-1 text-body text-ink ${
-                      child.doneByUser ? 'line-through' : ''
-                    }`}
-                  >
-                    {child.title}
-                  </span>
-                )}
-                <span
-                  className={`inline-flex h-6 items-center rounded-full border px-2 text-meta ${difficultyClass(
-                    child.difficulty,
-                  )}`}
-                  title="难度（1 最易，5 最难）"
-                >
-                  难度 {child.difficulty}
-                </span>
-                <div className="flex items-center gap-1">
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => openEdit(child)}
-                    className="rounded-control border border-line-strong px-2 py-0.5 text-meta text-muted hover:bg-surface hover:text-ink"
-                  >
-                    编辑
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void remove(child)}
-                    className="rounded-control border border-danger-line px-2 py-0.5 text-meta text-danger hover:bg-danger-surface"
-                  >
-                    删除
-                  </button>
-                  {child.resources.length > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => setResourceTarget(child)}
-                      className="rounded-control border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent"
-                    >
-                      资源 {child.resources.length}
-                    </button>
-                  ) : null}
-                </div>
-              </div>
+      <button
+        type="button"
+        onClick={() => requestFocus(node)}
+        className={nodeCardClass(state)}
+        title={node.title}
+        aria-label={`${LEVEL_LABELS[node.level]} ${node.title}（${stateLabel(state)}）`}
+      >
+        <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-meta app-subtle">
+          {node.ordinal + 1}
+        </span>
+        <span
+          className={`min-w-0 flex-1 truncate text-body ${node.doneByUser ? 'line-through' : ''}`}
+        >
+          {node.title}
+        </span>
+        <span
+          className={`shrink-0 rounded-full border px-1.5 py-0.5 text-meta ${difficultyClass(node.difficulty)}`}
+          title={`难度 ${node.difficulty}（1 最易，5 最难）`}
+        >
+          {node.difficulty}
+        </span>
+        <span className="flex w-14 shrink-0 items-center justify-end gap-1 text-meta app-subtle">
+          <StatusIcon state={state} />
+          <span className={state === 'locked' ? 'text-danger' : state === 'next' ? 'text-brand' : ''}>
+            {stateLabel(state)}
+          </span>
+        </span>
+      </button>
+    );
+  }
 
-              <MiniProgress node={child} readerUnit={readerUnit} />
-              {child.progress.bindingCount > 0 ? (
-                <button
-                  type="button"
-                  onClick={() => setBindingTarget(child)}
-                  className="mt-1 rounded-control border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent"
-                >
-                  绑定 {child.progress.bindingCount}
-                </button>
-              ) : null}
+  /** 一条轨道：节 + 其下小节自上而下排列，节点间用 SVG 正交折线连接。 */
+  function renderTrack(track: Track<MapNodeRecord>, chapter: MapNodeRecord) {
+    if (!track.section) {
+      return (
+        <button
+          key={`empty-${chapter.id}`}
+          type="button"
+          disabled={busy}
+          onClick={() => openAdd(chapter, 'section')}
+          className="flex h-16 w-72 shrink-0 items-center justify-center rounded-control border border-dashed border-line-strong bg-canvas text-meta text-muted hover:border-brand hover:text-brand disabled:opacity-60"
+        >
+          本章还没有节，点此新增
+        </button>
+      );
+    }
 
-              {grandchildren.length > 0 ? (
-                <ul className="mt-2 space-y-1 border-l border-line pl-3">
-                  {grandchildren.map((sub) => (
-                    <li
-                      key={sub.id}
-                      {...dropProps(sub)}
-                      className={`flex flex-wrap items-center gap-2 rounded-control bg-surface px-2 py-1 text-meta ${
-                        sub.doneByUser ? 'opacity-60' : ''
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={sub.doneByUser}
-                        onChange={() => void toggleDone(sub)}
-                        aria-label={`完成 ${sub.title}`}
-                      />
-                      <span className="cursor-grab text-subtle" title="拖动调整顺序">
-                        ⋮⋮
-                      </span>
-                      {nodeTitleHref(sub) ? (
-                        <Link
-                          href={nodeTitleHref(sub)!}
-                          className={`min-w-0 flex-1 text-body text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink ${
-                            sub.doneByUser ? 'line-through' : ''
-                          }`}
-                          title="跳转到原文位置"
-                        >
-                          {sub.title}
-                        </Link>
-                      ) : (
-                        <span
-                          className={`min-w-0 flex-1 text-body text-ink ${
-                            sub.doneByUser ? 'line-through' : ''
-                          }`}
-                        >
-                          {sub.title}
-                        </span>
-                      )}
-                      <span
-                        className={`inline-flex h-5 items-center rounded-full border px-2 text-meta ${difficultyClass(
-                          sub.difficulty,
-                        )}`}
-                      >
-                        难度 {sub.difficulty}
-                      </span>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => openEdit(sub)}
-                        className="rounded-control border border-line-strong px-2 py-0.5 text-meta text-muted hover:bg-canvas hover:text-ink"
-                      >
-                        编辑
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy}
-                        onClick={() => void remove(sub)}
-                        className="rounded-control border border-danger-line px-2 py-0.5 text-meta text-danger hover:bg-danger-surface"
-                      >
-                        删除
-                      </button>
-                      {sub.resources.length > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => setResourceTarget(sub)}
-                          className="rounded-control border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent"
-                        >
-                          资源 {sub.resources.length}
-                        </button>
-                      ) : null}
-                      <div className="w-full">
-                        <MiniProgress node={sub} readerUnit={readerUnit} />
-                        {sub.progress.bindingCount > 0 ? (
-                          <button
-                            type="button"
-                            onClick={() => setBindingTarget(sub)}
-                            className="mt-1 rounded-control border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent"
-                          >
-                            绑定 {sub.progress.bindingCount}
-                          </button>
-                        ) : null}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
-
-              {level === 'section' ? (
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => openAdd(child, 'subsection')}
-                  className="mt-2 text-meta text-brand hover:underline"
-                >
-                  + 新增小节
-                </button>
-              ) : null}
-            </li>
-          );
-        })}
-      </ul>
+    return (
+      <div key={`track-${track.section.id}`} className="flex w-72 shrink-0 flex-col">
+        {track.nodes.map((node, index) => (
+          <div key={node.id} className="flex flex-col">
+            {index > 0 ? <TrackConnector /> : null}
+            {renderNodeCard(node)}
+          </div>
+        ))}
+      </div>
     );
   }
 
@@ -939,180 +864,300 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
         </div>
       ) : (
         <>
-          <div className="mt-5 rounded-card border border-line bg-surface px-4 py-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 className="app-subheading break-all">{map.filename}</h2>
-              <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
-                {map.subject}
-                {map.edition ? ` · ${map.edition}` : ''}
+          <div className="mt-4 flex flex-wrap items-center gap-3">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-control border border-line bg-surface px-3 py-1.5 text-meta text-ink">
+              <input
+                type="checkbox"
+                checked={freeMode}
+                onChange={(event) => updateFreeMode(event.target.checked)}
+              />
+              自由模式（隐藏锁）
+            </label>
+            <span className="flex flex-wrap items-center gap-3 text-meta app-subtle">
+              <span className="inline-flex items-center gap-1">
+                <StatusIcon state="locked" />
+                未解锁
               </span>
-              <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+              <span className="inline-flex items-center gap-1">
+                <StatusIcon state="done" />
+                已完成
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-2 rounded-full bg-brand" aria-hidden />
+                下一步
+              </span>
+            </span>
+          </div>
+
+          <div className="mt-3 rounded-control border border-brand/40 bg-brand/5 px-3 py-2 text-body">
+            {nextStep ? (
+              <>
+                下一步学什么：
+                <button
+                  type="button"
+                  onClick={() => requestFocus(nextStep.node)}
+                  className="font-semibold text-ink underline decoration-brand underline-offset-4 hover:text-brand"
+                >
+                  {nextStep.node.title}
+                </button>
+                <span className="ml-1 text-meta app-subtle">
+                  （{LEVEL_LABELS[nextStep.node.level]} · {nextStep.chapter.title}）
+                </span>
+              </>
+            ) : (
+              <span className="app-muted">路线上的节点都已标记完成。</span>
+            )}
+          </div>
+
+          <div className="mt-4 rounded-card border border-line bg-surface pb-4">
+            {/* 资料根节点置顶 */}
+            <div className="flex items-center gap-3 border-b border-line px-4 py-4">
+              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-brand text-body font-semibold text-brand-contrast">
+                根
+              </span>
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-body font-semibold text-ink">{map.filename}</p>
+                <p className="mt-0.5 text-meta app-subtle">
+                  {map.subject}
+                  {map.edition ? ` · ${map.edition}` : ''}
+                </p>
+              </div>
+              <span className="hidden shrink-0 rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle sm:inline-flex">
                 {map.hasCatalog ? '已识别目录' : '未识别目录（学科由你填写）'}
               </span>
             </div>
-            <p className="mt-2 text-body app-muted">
-              {nextNode ? (
-                <>
-                  下一步学什么：<strong className="text-ink">{nextNode.title}</strong>
-                  <span className="ml-1 text-meta app-subtle">（{LEVEL_LABELS[nextNode.level]}）</span>
-                </>
-              ) : (
-                '路线上的节点都已标记完成。'
-              )}
-            </p>
-            {nextNode?.location ? (
-              <p className="mt-1 text-meta app-subtle">原文位置：{nextNode.location}</p>
+
+            {zones.length === 0 ? (
+              <p className="px-4 py-6 text-body app-subtle">
+                这张地图还没有章，先点下方「+ 新增章」或重新建图。
+              </p>
             ) : null}
-          </div>
 
-          <div className="mt-5 flex items-start gap-4 overflow-x-auto pb-3">
-            {chapters.map((chapter) => (
-              <section
-                key={chapter.id}
-                className="flex w-72 shrink-0 flex-col rounded-card border border-line bg-surface p-3"
-                aria-label={chapter.title}
-              >
-                <div
-                  {...dropProps(chapter)}
-                  className={`flex flex-wrap items-center gap-2 ${chapter.doneByUser ? 'opacity-60' : ''}`}
-                >
-                  <input
-                    type="checkbox"
-                    checked={chapter.doneByUser}
-                    onChange={() => void toggleDone(chapter)}
-                    aria-label={`完成 ${chapter.title}`}
-                  />
-                  <span className="cursor-grab text-subtle" title="拖动调整顺序">
-                    ⋮⋮
-                  </span>
-                  {nodeTitleHref(chapter) ? (
-                    <Link
-                      href={nodeTitleHref(chapter)!}
-                      className={`min-w-0 flex-1 text-body font-semibold text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink ${
-                        chapter.doneByUser ? 'line-through' : ''
-                      }`}
-                      title="跳转到原文位置"
-                    >
-                      {chapter.title}
-                    </Link>
-                  ) : (
-                    <h3
-                      className={`min-w-0 flex-1 text-body font-semibold text-ink ${
-                        chapter.doneByUser ? 'line-through' : ''
-                      }`}
-                    >
-                      {chapter.title}
-                    </h3>
-                  )}
-                  <span
-                    className={`inline-flex h-6 items-center rounded-full border px-2 text-meta ${difficultyClass(
-                      chapter.difficulty,
-                    )}`}
-                    title="难度（1 最易，5 最难）"
+            {zones.map((zone, zoneIndex) => (
+              <section key={zone.chapter.id} className="relative" aria-label={zone.chapter.title}>
+                {/* 章区块横贯虚线 + 章名（点击打开本章聚焦面板） */}
+                <div className="relative mt-7 border-t border-dashed border-line-strong">
+                  <button
+                    type="button"
+                    onClick={() => requestFocus(zone.chapter)}
+                    className={`absolute -top-3.5 left-4 inline-flex items-center gap-1.5 rounded-full border bg-surface px-3 py-1 text-meta shadow-sm transition-colors ${
+                      nextStep?.node.id === zone.chapter.id
+                        ? 'border-brand text-brand ring-2 ring-brand/40'
+                        : zone.chapter.doneByUser
+                          ? 'border-success-line text-success'
+                          : 'border-line-strong text-ink hover:border-brand hover:text-brand'
+                    }`}
+                    title="打开本章聚焦面板"
                   >
-                    难度 {chapter.difficulty}
-                  </span>
+                    <span>{chapterLabel(zone.chapter.title, zoneIndex)}</span>
+                    {zone.chapter.doneByUser ? <StatusIcon state="done" /> : null}
+                  </button>
                 </div>
 
-                <MiniProgress node={chapter} readerUnit={readerUnit} />
-
-                <div className="mt-1 flex flex-wrap items-center gap-1">
+                <div className="flex items-start gap-4 overflow-x-auto px-4 pb-2 pt-6">
+                  {zone.tracks.map((track) => renderTrack(track, zone.chapter))}
                   <button
                     type="button"
                     disabled={busy}
-                    onClick={() => void openBind(chapter)}
-                    className="rounded-control border border-brand px-2 py-0.5 text-meta text-brand hover:bg-brand/5 disabled:opacity-60"
+                    onClick={() => openAdd(zone.chapter, 'section')}
+                    className="flex h-16 w-24 shrink-0 items-center justify-center rounded-control border border-dashed border-line-strong bg-canvas text-meta text-muted hover:border-brand hover:text-brand disabled:opacity-60"
                   >
-                    AI 绑定
+                    + 新增节
                   </button>
-                  {chapter.progress.bindingCount > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => setBindingTarget(chapter)}
-                      className="rounded-control border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent"
-                    >
-                      绑定 {chapter.progress.bindingCount}
-                    </button>
-                  ) : null}
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => openEdit(chapter)}
-                    className="rounded-control border border-line-strong px-2 py-0.5 text-meta text-muted hover:bg-canvas hover:text-ink"
-                  >
-                    编辑
-                  </button>
-                  <button
-                    type="button"
-                    disabled={busy}
-                    onClick={() => void remove(chapter)}
-                    className="rounded-control border border-danger-line px-2 py-0.5 text-meta text-danger hover:bg-danger-surface"
-                  >
-                    删除
-                  </button>
-                  {chapter.resources.length > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => setResourceTarget(chapter)}
-                      className="rounded-control border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent"
-                    >
-                      资源 {chapter.resources.length}
-                    </button>
-                  ) : null}
                 </div>
-
-                {renderChildren(chapter, 'section')}
-
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => openAdd(chapter, 'section')}
-                  className="mt-3 text-meta text-brand hover:underline"
-                >
-                  + 新增节
-                </button>
               </section>
             ))}
 
-            <button
-              type="button"
-              onClick={() => openAdd(null, 'chapter')}
-              className="flex h-32 w-40 shrink-0 items-center justify-center rounded-card border border-dashed border-line-strong bg-surface text-meta text-muted hover:border-brand hover:text-brand"
-            >
-              + 新增章
-            </button>
-          </div>
-
-          <section className="mt-6 app-card app-card-pad" aria-labelledby="map-out-of-scope">
-            <div className="flex flex-wrap items-center gap-2">
-              <h2 id="map-out-of-scope" className="app-subheading">
-                资料之外
-              </h2>
-              <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
-                {map.outOfScope.length} 个主题
-              </span>
+            <div className="mt-4 px-4">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => openAdd(null, 'chapter')}
+                className="inline-flex h-9 items-center rounded-control border border-dashed border-line-strong bg-canvas px-4 text-meta text-muted hover:border-brand hover:text-brand disabled:opacity-60"
+              >
+                + 新增章
+              </button>
             </div>
-            <p className="mt-1 text-meta app-subtle">
-              按学科常规应有、但你手上这份资料没有覆盖的后续主题（不在上方路线中）。
-            </p>
-            {map.outOfScope.length === 0 ? (
-              <p className="mt-3 text-body app-subtle">AI 未给出资料之外的主题。</p>
-            ) : (
-              <ul className="mt-3 grid gap-2 md:grid-cols-2">
-                {map.outOfScope.map((topic) => (
-                  <li
-                    key={topic.title}
-                    className="rounded-control border border-dashed border-line-strong bg-canvas px-3 py-2"
-                  >
-                    <p className="text-body font-medium text-ink">{topic.title}</p>
-                    {topic.reason ? <p className="mt-1 text-meta app-muted">{topic.reason}</p> : null}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+
+            {/* 资料之外：排在最后一个章区块之后，同样用虚线分隔 */}
+            <section className="relative mt-6" aria-labelledby="map-out-of-scope">
+              <div className="border-t border-dashed border-line-strong pt-5">
+                <span className="absolute -top-3 left-4 rounded-full border border-line bg-surface px-3 py-1 text-meta app-subtle">
+                  资料之外 · {map.outOfScope.length} 个主题
+                </span>
+              </div>
+              <div className="px-4 pt-2">
+                <p className="text-meta app-subtle">
+                  按学科常规应有、但你手上这份资料没有覆盖的后续主题（不在上方路线中）。
+                </p>
+                {map.outOfScope.length === 0 ? (
+                  <p className="mt-3 text-body app-subtle">AI 未给出资料之外的主题。</p>
+                ) : (
+                  <ul className="mt-3 grid gap-2 md:grid-cols-2">
+                    {map.outOfScope.map((topic) => (
+                      <li
+                        key={topic.title}
+                        className="rounded-control border border-dashed border-line-strong bg-canvas px-3 py-2"
+                      >
+                        <p className="text-body font-medium text-ink">{topic.title}</p>
+                        {topic.reason ? <p className="mt-1 text-meta app-muted">{topic.reason}</p> : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </section>
+          </div>
         </>
       )}
+
+      {focusNode ? (
+        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
+          <div className="w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-card">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <p className="text-meta app-subtle">
+                  {LEVEL_LABELS[focusNode.level]}
+                  {focusNode.parentId !== null
+                    ? ` · ${nodes.find((item) => item.id === focusNode.parentId)?.title ?? ''}`
+                    : ''}
+                </p>
+                <h3 className="mt-1 break-all text-body font-semibold text-ink">{focusNode.title}</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setFocusNodeId(null)}
+                className="shrink-0 rounded-control border border-line-strong px-2.5 py-1 text-meta text-muted hover:bg-canvas hover:text-ink"
+              >
+                关闭
+              </button>
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2 text-meta">
+              <span
+                className={`rounded-full border px-2 py-0.5 ${difficultyClass(focusNode.difficulty)}`}
+              >
+                难度 {focusNode.difficulty}
+              </span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void toggleDone(focusNode)}
+                className={`inline-flex h-7 items-center rounded-control border px-2.5 disabled:opacity-60 ${
+                  focusNode.doneByUser
+                    ? 'border-success-line bg-success-surface text-success'
+                    : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+                }`}
+              >
+                {focusNode.doneByUser ? '已完成（取消）' : '自判完成'}
+              </button>
+              {focusLock?.locked ? (
+                <span className="inline-flex items-center gap-1 text-danger">
+                  <StatusIcon state="locked" />
+                  前置「{focusLock.previousTitle}」未完成
+                </span>
+              ) : null}
+            </div>
+
+            <div className="mt-3 rounded-control border border-line bg-canvas px-3 py-2">
+              <MiniProgress node={focusNode} readerUnit={readerUnit} />
+            </div>
+
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+              {nodeTitleHref(focusNode) ? (
+                <Link
+                  href={nodeTitleHref(focusNode)!}
+                  className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5"
+                >
+                  跳转到原文位置
+                </Link>
+              ) : (
+                <span className="text-meta app-subtle">未绑定原文位置</span>
+              )}
+              {focusNode.level === 'chapter' ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void openBind(focusNode)}
+                  className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5 disabled:opacity-60"
+                >
+                  AI 绑定
+                </button>
+              ) : null}
+              {focusNode.progress.bindingCount > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setBindingTarget(focusNode)}
+                  className="inline-flex h-8 items-center rounded-control border border-accent-line bg-accent-surface px-3 text-meta text-accent"
+                >
+                  绑定资料 {focusNode.progress.bindingCount}
+                </button>
+              ) : null}
+              {focusNode.resources.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => setResourceTarget(focusNode)}
+                  className="inline-flex h-8 items-center rounded-control border border-accent-line bg-accent-surface px-3 text-meta text-accent"
+                >
+                  外部资源 {focusNode.resources.length}
+                </button>
+              ) : null}
+            </div>
+
+            <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
+              <span className="text-meta app-subtle">调整顺序</span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void moveNode(focusNode, -1)}
+                className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+              >
+                上移
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void moveNode(focusNode, 1)}
+                className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+              >
+                下移
+              </button>
+              {focusNode.level !== 'subsection' ? (
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    openAdd(focusNode, focusNode.level === 'chapter' ? 'section' : 'subsection')
+                  }
+                  className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5 disabled:opacity-60"
+                >
+                  + 新增{focusNode.level === 'chapter' ? '节' : '小节'}
+                </button>
+              ) : null}
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => openEdit(focusNode)}
+                className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+              >
+                编辑
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void remove(focusNode)}
+                className="inline-flex h-8 items-center rounded-control border border-danger-line bg-surface px-3 text-meta text-danger hover:bg-danger-surface disabled:opacity-60"
+              >
+                删除
+              </button>
+            </div>
+
+            <p className="mt-2 text-meta app-subtle">
+              阅读/复习/习题进度取该节点及子节点的原文区间与绑定资料；锁只作引导，确认后仍可进入。
+            </p>
+          </div>
+        </div>
+      ) : null}
 
       {wizardOpen ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">

@@ -1,5 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
+import { getLearningMap, listMaps } from '@/lib/map/repository';
+import { nextStepForMap } from '@/lib/map/next-step';
 import { getOverview } from '@/lib/overview/repository';
 import { getTagStats } from '@/lib/tags/stats';
 
@@ -8,6 +10,12 @@ export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {
   title: '学习概览',
 };
+
+const MAP_LEVEL_LABELS = {
+  chapter: '章',
+  section: '节',
+  subsection: '小节',
+} as const;
 
 function StatCard({
   label,
@@ -46,6 +54,13 @@ export default async function OverviewPage({
   const maxLog = Math.max(1, ...reviewLogs.days.map((day) => day.total));
   const today = new Date(overview.generatedAt);
   const dateLabel = `${today.getFullYear()} 年 ${today.getMonth() + 1} 月 ${today.getDate()} 日`;
+
+  // 与 /map 共用同一套解锁与下一步口径；概览按非自由模式（考虑锁）计算。
+  const mapSteps = listMaps().flatMap((summary) => {
+    const learningMap = getLearningMap(summary.id);
+    if (!learningMap) return [];
+    return [{ summary, next: nextStepForMap(learningMap.nodes, false) }];
+  });
 
   return (
     <main className="app-page">
@@ -120,6 +135,53 @@ export default async function OverviewPage({
             导入资料
           </Link>
         </div>
+      </section>
+
+      <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-map-heading">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 id="overview-map-heading" className="app-subheading">
+              学习地图下一步
+            </h2>
+            <p className="mt-1 text-meta app-subtle">
+              与学习地图页共用同一解锁口径（概览按非自由模式计算）。
+            </p>
+          </div>
+          <Link
+            href="/map"
+            className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+          >
+            打开学习地图
+          </Link>
+        </div>
+
+        {mapSteps.length === 0 ? (
+          <p className="mt-3 rounded-control border border-dashed border-line-strong px-3 py-6 text-center text-body app-subtle">
+            还没有学习地图；先到学习地图页按资料建图。
+          </p>
+        ) : (
+          <ul className="mt-3 space-y-2">
+            {mapSteps.map(({ summary, next }) => (
+              <li
+                key={summary.id}
+                className="flex flex-wrap items-center gap-2 rounded-control border border-line bg-canvas px-3 py-2"
+              >
+                <span className="min-w-0 flex-1 truncate text-body text-ink">{summary.filename}</span>
+                <span className="text-meta app-subtle">{summary.subject}</span>
+                {next ? (
+                  <Link
+                    href={`/map?map=${summary.id}`}
+                    className="text-meta text-brand underline decoration-brand underline-offset-4 hover:text-ink"
+                  >
+                    下一步：{next.node.title}（{MAP_LEVEL_LABELS[next.node.level]}）
+                  </Link>
+                ) : (
+                  <span className="text-meta text-success">路线已完成</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        )}
       </section>
 
       <section className="mt-6" aria-labelledby="overview-content-heading">
