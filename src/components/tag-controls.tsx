@@ -175,7 +175,7 @@ export function TagEditor({
       <TagChips tags={tags} onEdit={startEdit} />
       {open ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 px-4">
-          <div className="w-full max-w-sm rounded-card border border-line bg-surface p-5 shadow-card">
+          <div className="app-pop w-full max-w-sm rounded-card border border-line bg-surface p-5 shadow-overlay">
             <h3 className="text-body font-semibold text-ink">编辑认知标签</h3>
             <p className="mt-1 text-meta app-subtle">可多选，多个标签表示条目同时具备这些属性。</p>
             <div className="mt-3 space-y-2">

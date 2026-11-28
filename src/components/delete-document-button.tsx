@@ -86,7 +86,7 @@ export function DeleteDocumentButton({
 
       {open ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 px-4">
-          <div className="w-full max-w-md rounded-card border border-line bg-surface p-5 shadow-card">
+          <div className="app-pop w-full max-w-md rounded-card border border-line bg-surface p-5 shadow-overlay">
             <h3 className="text-body font-semibold text-ink">删除文档</h3>
             <p className="mt-1 break-all text-meta app-subtle">{filename}</p>
 

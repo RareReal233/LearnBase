@@ -1992,7 +1992,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
               <div
                 key={`note-${note.id}`}
                 data-canvas-item
-                className="absolute z-20 w-52 rounded-control border border-warning-line bg-warning-surface/95 p-2 shadow-card"
+                className="app-pop absolute z-20 w-52 rounded-control border border-warning-line bg-warning-surface/95 p-2 shadow-popover"
                 style={{ left: pos.x, top: pos.y }}
                 onPointerDown={(event) => event.stopPropagation()}
               >
@@ -2139,7 +2139,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
             <summary className="inline-flex control-sm cursor-pointer list-none items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink">
               导出 ▾
             </summary>
-            <div className="absolute left-0 top-full z-40 mt-1 w-64 space-y-2 rounded-card border border-line bg-surface p-3 text-meta shadow-card">
+            <div className="app-pop absolute left-0 top-full z-40 mt-1 w-64 space-y-2 rounded-card border border-line bg-surface p-3 text-meta shadow-popover">
               <label className="flex items-center gap-2">
                 <input
                   type="checkbox"
@@ -2231,7 +2231,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
           </button>
           {outOfScopeOpen ? (
             <div
-              className="max-h-64 w-80 overflow-y-auto rounded-card border border-line bg-surface p-3 shadow-card"
+              className="app-pop max-h-64 w-80 overflow-y-auto rounded-card border border-line bg-surface p-3 shadow-popover"
               onPointerDown={(event) => event.stopPropagation()}
             >
               <p className="text-meta app-subtle">资料未覆盖的后续主题（不在地图路线中）。</p>
@@ -2260,7 +2260,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
       </div>
 
       {undoNote ? (
-        <div className="fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-control border border-line bg-surface px-4 py-2 text-body shadow-card">
+        <div className="app-pop fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-control border border-line bg-surface px-4 py-2 text-body shadow-popover">
           <span>便签已删除</span>
           <button
             type="button"
@@ -2281,7 +2281,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
 
       {focusNode ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
-          <div className="w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-card">
+          <div className="app-pop w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-overlay">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-meta app-subtle">
@@ -2528,7 +2528,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
 
       {bindingTarget ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
-          <div className="w-full max-w-md rounded-card border border-line bg-surface p-5 shadow-card">
+          <div className="app-pop w-full max-w-md rounded-card border border-line bg-surface p-5 shadow-overlay">
             <h3 className="text-body font-semibold text-ink">已绑定条目</h3>
             <p className="mt-1 break-all text-meta app-subtle">{bindingTarget.title}</p>
             <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto">
@@ -2559,7 +2559,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
 
       {editTarget ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
-          <div className="w-full max-w-md rounded-card border border-line bg-surface p-5 shadow-card">
+          <div className="app-pop w-full max-w-md rounded-card border border-line bg-surface p-5 shadow-overlay">
             <h3 className="text-body font-semibold text-ink">编辑节点</h3>
             <div className="mt-3 space-y-3">
               <div>
@@ -2621,7 +2621,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
 
       {resourceTarget ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
-          <div className="w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-card">
+          <div className="app-pop w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-overlay">
             <h3 className="text-body font-semibold text-ink">外部资源</h3>
             <p className="mt-1 break-all text-meta app-subtle">{resourceTarget.title}</p>
             <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto">
@@ -2667,7 +2667,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
 
       {addTarget ? (
         <div className="fixed inset-0 z-50 grid place-items-center bg-black/30 px-4">
-          <div className="w-full max-w-sm rounded-card border border-line bg-surface p-5 shadow-card">
+          <div className="app-pop w-full max-w-sm rounded-card border border-line bg-surface p-5 shadow-overlay">
             <h3 className="text-body font-semibold text-ink">
               新增{LEVEL_LABELS[addTarget.level]}
             </h3>

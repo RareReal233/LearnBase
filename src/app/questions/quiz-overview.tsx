@@ -38,7 +38,7 @@ export function QuizOverview() {
 
       <ul className="mt-4 space-y-3">
         {documents.map((item) => (
-          <li key={item.id} className="app-card app-card-pad">
+          <li key={item.id} className="app-card app-card-hover app-card-pad">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div className="min-w-0">
                 <div className="flex flex-wrap items-center gap-2">

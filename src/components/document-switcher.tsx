@@ -52,7 +52,7 @@ export function DocumentSwitcher({ documents, currentDocumentId }: Props) {
       </button>
 
       {open ? (
-        <div className="absolute right-0 z-20 mt-2 w-80 rounded-card border border-line bg-surface p-3 shadow-card">
+        <div className="app-pop absolute right-0 z-20 mt-2 w-80 rounded-card border border-line bg-surface p-3 shadow-popover">
           <label htmlFor="switcher-filter" className="block text-meta app-subtle">
             按文件名或格式筛选
           </label>

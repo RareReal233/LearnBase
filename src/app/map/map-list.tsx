@@ -278,7 +278,7 @@ export function MapList({ documents, searchAvailable }: Props) {
     return (
       <li
         key={document.id}
-        className="flex flex-wrap items-center gap-3 rounded-card border border-line bg-surface px-4 py-3"
+        className="app-card app-card-hover flex flex-wrap items-center gap-3 px-4 py-3"
       >
         <div className="min-w-0 flex-1">
           <p className="truncate text-body font-medium text-ink">{document.filename}</p>
@@ -298,7 +298,7 @@ export function MapList({ documents, searchAvailable }: Props) {
             <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-track">
               <div className="h-full bg-brand" style={{ width: `${overall ?? 0}%` }} />
             </div>
-            <span className="w-10 text-right text-meta app-subtle">
+            <span className="w-10 text-right text-meta tabular-nums app-subtle">
               {overall === null ? '—' : `${overall}%`}
             </span>
           </div>
@@ -446,7 +446,7 @@ export function MapList({ documents, searchAvailable }: Props) {
 
       {wizardOpen && wizardDoc ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
-          <div className="w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-card">
+          <div className="app-pop w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-overlay">
             <h3 className="text-body font-semibold text-ink">建图向导</h3>
             <p className="mt-1 break-all text-meta app-subtle">资料：{wizardDoc.filename}</p>
 

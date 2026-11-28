@@ -178,7 +178,7 @@ export function PagedReader({
             }
           }}
           aria-label="跳转页码"
-          className="h-8 w-14 rounded-control border border-line-strong bg-surface px-2 text-center text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+          className="h-8 w-14 rounded-control border border-line-strong bg-surface px-2 text-center text-body tabular-nums text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
         />
         {isPage ? `/ ${totalUnits} 页` : `/ ${totalUnits}`}
       </label>

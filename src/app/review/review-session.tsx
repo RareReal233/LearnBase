@@ -162,8 +162,8 @@ export function ReviewSession({ initial }: Props) {
   }
 
   return (
-    <div className="mt-5">
-      <section className="app-card app-card-pad" aria-label="复习进度">
+    <div className="app-stagger mt-4">
+      <section className="app-card app-card-pad tabular-nums" aria-label="复习进度">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <p className="text-body font-medium text-ink">

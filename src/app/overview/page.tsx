@@ -24,9 +24,9 @@ function StatCard({
   hint: string;
 }) {
   return (
-    <div className="rounded-card border border-line bg-surface px-4 py-3">
+    <div className="app-card app-card-hover px-4 py-3">
       <p className="text-meta app-subtle">{label}</p>
-      <p className="mt-1 text-stat font-bold text-ink">{value}</p>
+      <p className="mt-1 text-stat font-bold tabular-nums text-ink">{value}</p>
       <p className="mt-1 text-meta app-muted">{hint}</p>
     </div>
   );
@@ -87,7 +87,7 @@ export default async function OverviewPage({
           </Badge>
         </div>
 
-        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        <div className="app-stagger mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <StatCard
             label="今日已复习"
             value={review.reviewedTotal}
@@ -155,7 +155,7 @@ export default async function OverviewPage({
         <h2 id="overview-content-heading" className="app-subheading">
           内容资产
         </h2>
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="app-stagger mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
           <StatCard
             label="资料与原文"
             value={content.documents}

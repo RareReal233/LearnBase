@@ -282,7 +282,7 @@ export function SearchClient({ initialQuery, initialScope, groups, counts }: Pro
                           <li key={hit.key}>
                             <Link
                               href={hitHref(hit)}
-                              className="app-card app-card-pad block transition-colors hover:border-line-strong hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                              className="app-card app-card-hover app-card-pad block hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
                             >
                               <div className="flex flex-wrap items-center gap-2 text-meta app-subtle">
                                 <Badge tone={meta.tone}>{meta.label}</Badge>

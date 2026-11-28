@@ -56,7 +56,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 4.3 | 地图视觉重构（Turing Complete 式：分区虚线、垂直轨道、SVG 折线、锁引导、自由模式） | 已完成 |
 | Stage 4.4 | 地图清单首页 + 思维导图自由画布（平移缩放、节点定位、画布备注） | 已完成 |
 | Stage 4.5 | 全站 UI 打磨：控件尺寸/圆角令牌化、交互反馈（cursor/hover/focus）、链接与状态标签组件化、概览图表可读性、布局溢出修复（依据浏览器实测审查） | 已完成 |
-| Stage 4.6 | 主题系统：蓝色主主题 + 多套可选配色（data-theme 切换）、三级阴影层次体系、CSS 动效规范、排版优化 | 进行中 |
+| Stage 4.6 | 主题系统：蓝色主主题 + 多套可选配色（data-theme 切换）、三级阴影层次体系、CSS 动效规范、排版优化 | 已完成 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3-export。
 
@@ -86,6 +86,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - Stage 4.4 补强（二）：便签撤销改为 `PATCH /api/map/[id]/notes { restore: true }` 复用原 id 恢复，避免重复软删记录；框选后支持 Delete / 「删除选中」批量软删（`DELETE nodes { nodeIds }`，沿用回收站 `map_node`）；聚焦面板新增「子树重置位置」（`resetSubtreePositions`，只清该节点及后代坐标）；清单页新增按学科分组；画布工具条支持无依赖导出 SVG / PNG（自绘节点、连线、便签，PNG 经 canvas 2x 栅格化）。
 - Stage 4.4 补强（三）：`map_notes` 接入回收站（新类型 `map_note`「画布便签」，支持搜索/筛选/恢复/彻底删除）；导出增加「资料之外 / 图例 / 整图或当前视口」选项，并新增打印 / 另存 PDF（隐藏 iframe + `@page landscape`，无新依赖）；框选支持 Shift 追加与「反选」；清单页分组开关与折叠状态存 `localStorage['learnbase.map.list.groups']`。
 - Stage 4.5 实现：`globals.css` 新增控件高度（`--spacing-control-sm/md/lg` = 32/36/40px）、字号（`--text-stat` 32px、`--text-section` 16px）、圆角（`--radius-badge` 6px）、颜色（`--color-brand-hover`、`--color-danger-hover`、`--color-success-hover`、`--color-track`）令牌，并提供 `.control-sm/md/lg`、`.app-btn(-primary/-secondary/-danger/-success)`、`.app-link`、`.app-badge` 组件类；`@layer base` 统一可点击元素 `cursor: pointer`、禁用态与全站 `focus-visible` 焦点环。新增 `src/components/badge.tsx`（底色 + 边框 + 6px 圆角，tone 覆盖 neutral/accent/success/warning/danger/brand 与文档格式色）和 `src/components/app-link.tsx`（主题色文字 + hover 下划线淡入，按钮类不覆盖）。`/documents` 表格改 `w-full table-fixed` 消除横向滚动、行尾补底边框、操作列 `whitespace-nowrap`、删除按钮归档 32px；`/overview` 趋势改为手写 SVG 柱状图（`src/app/overview/trend-chart.tsx`，含坐标轴/网格线/数值标签），统计数字 32px/700，卡片内 H2 降为 16px；`/review` 开始/继续按钮与状态徽标统一组件，浏览区卡片 padding 12px 16px，进度轨道改用 `bg-track`；知识库/题库/闪卡/搜索/回收站同步替换链接、徽标、控件高度与分组间距。**补强**：设置页与五个设置表单、错题本、文档详情知识点审核（`knowledge-panel`）、刷题页（`practice-runner`）全部清除 slate/rounded-lg/旧式深色按钮，统一改用 `app-card`、`control-*`、`app-btn-*`、`Badge`、`AppLink`；练习页自评「我答对了」使用新增 `.app-btn-success`。未改业务逻辑、路由、数据结构，未引入新依赖。
+- Stage 4.6 实现：`globals.css` 重构为「语义令牌 + `[data-theme]` 覆盖」——默认蓝色（`#2563eb`）、青绿、紫罗兰、暖橙、石墨暗色五套，每套覆盖 brand/accent/canvas/line/track/状态色与 canvas 光晕，石墨另设暗色三级阴影；阴影升级为 `--shadow-card` / `--shadow-popover` / `--shadow-overlay`，canvas 改为冷灰蓝并叠加随主题变化的径向光晕；动效新增 `--duration-fast/normal/slow`、`--ease-standard`、`.app-card-hover`（hover 上移 1px + 浮层阴影）、`.app-btn:active scale(0.98)`、`.app-stagger`（子项 50ms 阶梯入场）、`.app-pop` / `.app-fade`，并以 `prefers-reduced-motion` 关闭非必要动效；字号层级调整为 display 32 / stat 30 / title 18 / section 16 / body 14 / meta 12，统计数字与徽标启用 `tabular-nums`；字体栈优先 HarmonyOS Sans SC / MiSans / PingFang / 微软雅黑，构建环境无字体包时回退系统栈（未引入 next/font 下载）。主题清单与 localStorage 读写在新文件 `src/lib/theme.ts`（键 `learnbase.theme`），切换器 `src/components/theme-switcher.tsx` 挂在设置页「外观主题」；`layout.tsx` 在 `<head>` 内联脚本于首屏前写入 `data-theme` 防 FOUC。弹层统一 `shadow-overlay app-pop`（删除文档、AI 标签、标签编辑、地图各面板），下拉/浮层统一 `shadow-popover app-pop`；概览统计网格与复习页启用阶梯入场。
 - 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
 - 关键文件：
   - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。

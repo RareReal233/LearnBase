@@ -10,6 +10,7 @@ import { BackupRestoreForm } from '@/components/backup-restore-form';
 import { ReviewSettingsForm } from '@/components/review-settings-form';
 import { SearchSettingsForm } from '@/components/search-settings-form';
 import { SettingsForm } from '@/components/settings-form';
+import { ThemeSwitcher } from '@/components/theme-switcher';
 import { getPublicSearchSettings } from '@/lib/search/settings';
 
 export const dynamic = 'force-dynamic';
@@ -38,6 +39,8 @@ export default function SettingsPage() {
           配置存储在本机 <code className="rounded-badge bg-canvas px-1">data/learnbase.db</code>，读取顺序为「数据库 → .env → 报错」。
         </p>
       </header>
+
+      <ThemeSwitcher />
 
       <div className="mt-4">
         <SettingsForm presets={PROVIDER_PRESETS} initial={initial} />

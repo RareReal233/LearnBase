@@ -215,7 +215,7 @@ export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Pro
 
       {open ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
-          <div className="w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-card">
+          <div className="app-pop w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-overlay">
             <h3 className="text-body font-semibold text-ink">AI 标签建议</h3>
             <p className="mt-1 text-meta app-subtle">
               条目的标题/题干与内容摘要将发送到你配置的模型服务商；建议不会自动写入，勾选后点击「应用」。
