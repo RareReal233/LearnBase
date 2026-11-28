@@ -25,11 +25,13 @@ export default async function DocumentDetailPage({
   searchParams,
 }: {
   params: Promise<{ id: string }>;
-  searchParams: Promise<{ focus?: string | string[] }>;
+  searchParams: Promise<{ focus?: string | string[]; page?: string | string[]; note?: string | string[] }>;
 }) {
   const { id } = await params;
-  const { focus } = await searchParams;
+  const { focus, page, note } = await searchParams;
   const focusValue = Array.isArray(focus) ? focus[0] : focus;
+  const pageValue = Array.isArray(page) ? page[0] : page;
+  const noteValue = Array.isArray(note) ? note[0] : note;
   const documentId = Number.parseInt(id, 10);
 
   if (!Number.isInteger(documentId) || documentId <= 0) {
@@ -43,6 +45,18 @@ export default async function DocumentDetailPage({
 
   const { document, passages } = detail;
   const preview = await buildDocumentPreview(detail);
+
+  // 笔记汇总页用 ?page=N&note=ID 跳转；页码按解析件类型映射成 page-N / slide-N。
+  const pageTarget = pageValue && /^\d+$/.test(pageValue) ? Number(pageValue) : null;
+  const pageFocus =
+    pageTarget !== null && pageTarget > 0
+      ? preview.type === 'slides'
+        ? `slide-${pageTarget}`
+        : `page-${pageTarget}`
+      : null;
+  const effectiveFocus = pageFocus ?? focusValue;
+  const noteTarget = noteValue && /^\d+$/.test(noteValue) ? Number(noteValue) : null;
+  const noteFocus = noteTarget !== null && noteTarget > 0 ? noteTarget : undefined;
 
   const isPdf = document.filename.toLowerCase().endsWith('.pdf');
   let pdfPageCount: number | null = null;
@@ -175,7 +189,8 @@ export default async function DocumentDetailPage({
                 ordinal: passage.ordinal,
                 location: passage.location,
               }))}
-              focus={focusValue}
+              focus={effectiveFocus}
+              noteFocus={noteFocus}
             />
           ) : null}
 
@@ -195,7 +210,8 @@ export default async function DocumentDetailPage({
                 ordinal: passage.ordinal,
                 location: passage.location,
               }))}
-              focus={focusValue}
+              focus={effectiveFocus}
+              noteFocus={noteFocus}
             />
           ) : null}
 

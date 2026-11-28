@@ -49,6 +49,7 @@
   --color-trash-flashcard: var(--color-warning);
   --color-trash-map: var(--color-danger);
   --color-trash-note: color-mix(in srgb, var(--color-warning) 55%, var(--color-success));
+  --color-trash-reader-note: color-mix(in srgb, var(--color-accent) 70%, var(--color-brand));
 
   /* 间距 */
   --spacing-page: 2.5rem;

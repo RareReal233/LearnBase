@@ -12,6 +12,7 @@ const TYPE_LABELS: Record<TrashItemType, string> = {
   flashcard: '闪卡',
   map_node: '学习地图节点',
   map_note: '画布便签',
+  reader_note: '笔记',
 };
 
 const TYPE_ORDER: TrashItemType[] = [
@@ -21,6 +22,7 @@ const TYPE_ORDER: TrashItemType[] = [
   'flashcard',
   'map_node',
   'map_note',
+  'reader_note',
 ];
 
 const TYPE_COLORS: Record<TrashItemType, string> = {
@@ -30,6 +32,7 @@ const TYPE_COLORS: Record<TrashItemType, string> = {
   flashcard: 'var(--color-trash-flashcard)',
   map_node: 'var(--color-trash-map)',
   map_note: 'var(--color-trash-note)',
+  reader_note: 'var(--color-trash-reader-note)',
 };
 
 function TrashTypeIcon({ type }: { type: TrashItemType }) {
@@ -117,7 +120,8 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
     trash.counts.question +
     trash.counts.flashcard +
     trash.counts.map_node +
-    trash.counts.map_note;
+    trash.counts.map_note +
+    trash.counts.reader_note;
   const keyword = query.trim().toLowerCase();
 
   const visibleGroups = useMemo(
@@ -418,7 +422,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
           </select>
         </label>
         <div className="flex flex-wrap items-center gap-1">
-          {(['all', 'document', 'knowledge_point', 'question', 'flashcard', 'map_node', 'map_note'] as const).map((type) => (
+          {(['all', 'document', 'knowledge_point', 'question', 'flashcard', 'map_node', 'map_note', 'reader_note'] as const).map((type) => (
             <button
               key={type}
               type="button"
@@ -452,7 +456,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
       {total === 0 ? (
         <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
           <p className="text-body font-medium text-ink">回收站是空的</p>
-          <p className="mt-1 text-body app-subtle">删除的文档、知识点、题目、闪卡、地图节点与便签会先来到这里。</p>
+          <p className="mt-1 text-body app-subtle">删除的文档、知识点、题目、闪卡、地图节点、便签与笔记会先来到这里。</p>
         </div>
       ) : visibleTotal === 0 ? (
         <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">

@@ -7,7 +7,8 @@ export type TrashItemType =
   | 'question'
   | 'flashcard'
   | 'map_node'
-  | 'map_note';
+  | 'map_note'
+  | 'reader_note';
 
 export type TrashItem = {
   type: TrashItemType;
@@ -41,6 +42,7 @@ const GROUP_LABELS: Record<TrashItemType, string> = {
   flashcard: '闪卡',
   map_node: '学习地图节点',
   map_note: '画布便签',
+  reader_note: '笔记',
 };
 
 const LEVEL_LABELS: Record<string, string> = {
@@ -55,6 +57,34 @@ function noteTitle(text: string): string {
   return value.length > 40 ? `${value.slice(0, 40)}…` : value;
 }
 
+const READER_NOTE_KIND_LABELS: Record<string, string> = {
+  text: '文字便签',
+  highlight: '划选高亮',
+  draw: '手写记录',
+};
+
+/** 回收站笔记标题：文字取正文、高亮取引文、手写标记笔数。 */
+function readerNoteTitle(kind: string, rawPayload: string): string {
+  let payload: Record<string, unknown> | null = null;
+  try {
+    const parsed: unknown = JSON.parse(rawPayload);
+    payload = typeof parsed === 'object' && parsed !== null ? (parsed as Record<string, unknown>) : null;
+  } catch {
+    payload = null;
+  }
+
+  if (kind === 'highlight') {
+    const quote = typeof payload?.quote === 'string' ? payload.quote : '';
+    return noteTitle(quote || '（高亮）');
+  }
+  if (kind === 'draw') {
+    const strokes = Array.isArray(payload?.strokes) ? payload.strokes.length : 0;
+    return `手写记录（${strokes} 笔）`;
+  }
+  const text = typeof payload?.text === 'string' ? payload.text : '';
+  return noteTitle(text || '（空笔记）');
+}
+
 export const TRASH_GROUP_ORDER: TrashItemType[] = [
   'document',
   'knowledge_point',
@@ -62,6 +92,7 @@ export const TRASH_GROUP_ORDER: TrashItemType[] = [
   'flashcard',
   'map_node',
   'map_note',
+  'reader_note',
 ];
 
 type DocumentRow = {
@@ -119,6 +150,17 @@ type MapNoteRow = {
   deletedAt: string;
   nodeId: number | null;
   subject: string;
+  documentId: number;
+  filename: string | null;
+  documentDeleted: number | null;
+};
+
+type ReaderNoteRow = {
+  id: number;
+  kind: string;
+  payload: string;
+  page: number;
+  deletedAt: string;
   documentId: number;
   filename: string | null;
   documentDeleted: number | null;
@@ -312,6 +354,17 @@ export function getTrash(): TrashSnapshot {
     )
     .all() as MapNoteRow[];
 
+  const readerNotes = db
+    .prepare(
+      `SELECT n.id, n.kind, n.payload, n.page, n.deleted_at AS deletedAt,
+              n.document_id AS documentId, d.filename, d.deleted_at AS documentDeleted
+         FROM reader_notes n
+         LEFT JOIN documents d ON d.id = n.document_id
+        WHERE n.deleted_at IS NOT NULL
+        ORDER BY n.deleted_at DESC, n.id DESC`,
+    )
+    .all() as ReaderNoteRow[];
+
   const groups: TrashGroup[] = [
     {
       type: 'document',
@@ -401,6 +454,21 @@ export function getTrash(): TrashSnapshot {
         documentDeleted: Boolean(row.documentDeleted),
       })),
     },
+    {
+      type: 'reader_note',
+      label: GROUP_LABELS.reader_note,
+      items: readerNotes.map((row) => ({
+        type: 'reader_note',
+        id: row.id,
+        title: readerNoteTitle(row.kind, row.payload),
+        subtitle: `${READER_NOTE_KIND_LABELS[row.kind] ?? '笔记'} · 第 ${row.page} 页 · ${
+          row.filename ? `来源：${row.filename}` : '来源文档已删除'
+        }`,
+        deletedAt: row.deletedAt,
+        documentId: row.documentId,
+        documentDeleted: Boolean(row.documentDeleted),
+      })),
+    },
   ];
 
   return {
@@ -412,6 +480,7 @@ export function getTrash(): TrashSnapshot {
       flashcard: flashcards.length,
       map_node: mapNodes.length,
       map_note: mapNotes.length,
+      reader_note: readerNotes.length,
     },
   };
 }
@@ -431,7 +500,9 @@ export function restoreItem(type: TrashItemType, itemId: number): RestoreResult 
             ? 'flashcards'
             : type === 'map_node'
               ? 'map_nodes'
-              : 'map_notes';
+              : type === 'map_note'
+                ? 'map_notes'
+                : 'reader_notes';
   const row = db
     .prepare(`SELECT deleted_at AS deletedAt FROM ${table} WHERE id = ?`)
     .get(itemId) as { deletedAt: string | null } | undefined;
@@ -457,6 +528,16 @@ export function restoreItem(type: TrashItemType, itemId: number): RestoreResult 
     if (note.nodeId !== null) {
       const node = db.prepare('SELECT id FROM map_nodes WHERE id = ?').get(note.nodeId);
       if (!node) return { ok: false, error: '所属节点已被彻底删除，无法恢复该便签。' };
+    }
+  }
+
+  if (type === 'reader_note') {
+    const note = db
+      .prepare('SELECT document_id AS documentId FROM reader_notes WHERE id = ?')
+      .get(itemId) as { documentId: number } | undefined;
+    if (!note) return { ok: false, error: '笔记不存在或已被彻底删除。' };
+    if (!db.prepare('SELECT id FROM documents WHERE id = ?').get(note.documentId)) {
+      return { ok: false, error: '所属文档已被彻底删除，无法恢复该笔记。' };
     }
   }
 
@@ -564,6 +645,11 @@ export function restoreItem(type: TrashItemType, itemId: number): RestoreResult 
       return;
     }
 
+    if (type === 'reader_note') {
+      db.prepare('UPDATE reader_notes SET deleted_at = NULL WHERE id = ?').run(itemId);
+      return;
+    }
+
     db.prepare('UPDATE flashcards SET deleted_at = NULL WHERE id = ?').run(itemId);
   });
   run();
@@ -583,7 +669,9 @@ export function restoreType(type: TrashItemType): number {
             ? 'flashcards'
             : type === 'map_node'
               ? 'map_nodes'
-              : 'map_notes';
+              : type === 'map_note'
+                ? 'map_notes'
+                : 'reader_notes';
 
   if (type !== 'flashcard') {
     const rows = getDb()
@@ -728,6 +816,7 @@ export function purgeTrash(): TrashCounts {
     flashcard: 0,
     map_node: 0,
     map_note: 0,
+    reader_note: 0,
   };
 
   const run = db.transaction(() => {
@@ -783,6 +872,15 @@ export function purgeTrash(): TrashCounts {
       db.prepare('DELETE FROM map_nodes WHERE id = ?').run(row.id);
       counts.map_node += 1;
     }
+
+    // 阅读器笔记（文档整体彻底删除时其笔记已随之级联删除）。
+    const readerNoteRows = db
+      .prepare('SELECT id FROM reader_notes WHERE deleted_at IS NOT NULL')
+      .all() as Array<{ id: number }>;
+    for (const row of readerNoteRows) {
+      db.prepare('DELETE FROM reader_notes WHERE id = ?').run(row.id);
+      counts.reader_note += 1;
+    }
   });
   run();
   return counts;
@@ -800,6 +898,7 @@ export function purgeTrashItems(
     flashcard: 0,
     map_node: 0,
     map_note: 0,
+    reader_note: 0,
   };
 
   const tableOf = (type: TrashItemType): string =>
@@ -813,7 +912,9 @@ export function purgeTrashItems(
             ? 'flashcards'
             : type === 'map_node'
               ? 'map_nodes'
-              : 'map_notes';
+              : type === 'map_note'
+                ? 'map_notes'
+                : 'reader_notes';
 
   const run = db.transaction(() => {
     for (const item of items) {
@@ -829,7 +930,11 @@ export function purgeTrashItems(
       else if (item.type === 'map_node') {
         purgeMapNodeResources(item.id);
         db.prepare('DELETE FROM map_nodes WHERE id = ?').run(item.id);
-      } else db.prepare('DELETE FROM map_notes WHERE id = ?').run(item.id);
+      } else if (item.type === 'map_note') {
+        db.prepare('DELETE FROM map_notes WHERE id = ?').run(item.id);
+      } else {
+        db.prepare('DELETE FROM reader_notes WHERE id = ?').run(item.id);
+      }
       counts[item.type] += 1;
     }
   });

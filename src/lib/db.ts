@@ -302,6 +302,20 @@ CREATE TABLE IF NOT EXISTS map_notes (
 
 CREATE INDEX IF NOT EXISTS idx_map_notes_map
   ON map_notes (map_id, deleted_at);
+
+-- 阅读器笔记（Stage 6.1）：每页可有多条文字便签、划选高亮与手写记录。
+CREATE TABLE IF NOT EXISTS reader_notes (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  page        INTEGER NOT NULL,
+  kind        TEXT    NOT NULL,
+  payload     TEXT    NOT NULL,
+  created_at  TEXT    NOT NULL,
+  deleted_at  TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_reader_notes_document
+  ON reader_notes (document_id, page, deleted_at);
 `;
 
 type SqliteDb = Database.Database;
