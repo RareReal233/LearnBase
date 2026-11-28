@@ -20,6 +20,7 @@ export type NodeResource = {
   kind: string;
   source: NodeResourceSource;
   note: string;
+  broken: boolean;
   createdAt: string;
 };
 
@@ -159,7 +160,7 @@ export function getLearningMap(mapId: number): LearningMap | null {
 
   const resourceRows = db
     .prepare(
-      `SELECT r.id, r.node_id AS nodeId, r.title, r.url, r.kind, r.source, r.note,
+      `SELECT r.id, r.node_id AS nodeId, r.title, r.url, r.kind, r.source, r.note, r.broken,
               r.created_at AS createdAt
          FROM node_resources r
          JOIN map_nodes n ON n.id = r.node_id
@@ -178,6 +179,7 @@ export function getLearningMap(mapId: number): LearningMap | null {
       kind: row.kind,
       source: row.source === 'manual' ? 'manual' : row.source === 'ai_pick' ? 'ai_pick' : 'search',
       note: row.note ?? '',
+      broken: Boolean(row.broken),
       createdAt: row.createdAt,
     });
     resourcesByNode.set(row.nodeId, list);
@@ -302,7 +304,7 @@ export function addManualNodeResource(
 
   const row = db
     .prepare(
-      `SELECT id, title, url, kind, source, note, created_at AS createdAt
+      `SELECT id, title, url, kind, source, note, broken, created_at AS createdAt
          FROM node_resources WHERE id = ?`,
     )
     .get(Number(info.lastInsertRowid)) as NodeResource;
@@ -314,6 +316,7 @@ export function addManualNodeResource(
     kind: row.kind,
     source: 'manual',
     note: row.note,
+    broken: Boolean(row.broken),
     createdAt: row.createdAt,
   };
 }
@@ -363,6 +366,38 @@ export function deleteNodeResource(mapId: number, resourceId: number): boolean {
           AND node_id IN (SELECT id FROM map_nodes WHERE map_id = ?)`,
     )
     .run(resourceId, mapId);
+  return info.changes > 0;
+}
+
+/** 编辑外部资源的标题/备注/失效标记；只允许修改本图内的资源。 */
+export function updateNodeResource(
+  mapId: number,
+  resourceId: number,
+  patch: { title?: string; note?: string; broken?: boolean },
+): boolean {
+  const sets: string[] = [];
+  const values: Array<string | number> = [];
+  if (patch.title !== undefined) {
+    sets.push('title = ?');
+    values.push(patch.title);
+  }
+  if (patch.note !== undefined) {
+    sets.push('note = ?');
+    values.push(patch.note);
+  }
+  if (patch.broken !== undefined) {
+    sets.push('broken = ?');
+    values.push(patch.broken ? 1 : 0);
+  }
+  if (sets.length === 0) return false;
+
+  const info = getDb()
+    .prepare(
+      `UPDATE node_resources SET ${sets.join(', ')}
+        WHERE id = ?
+          AND node_id IN (SELECT id FROM map_nodes WHERE map_id = ?)`,
+    )
+    .run(...values, resourceId, mapId);
   return info.changes > 0;
 }
 

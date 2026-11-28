@@ -5,6 +5,7 @@ import {
   addNodeResourceEntries,
   deleteNodeResource,
   getLearningMap,
+  updateNodeResource,
 } from '@/lib/map/repository';
 
 export const runtime = 'nodejs';
@@ -130,6 +131,63 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
 
   const added = addNodeResourceEntries(entries);
   return NextResponse.json({ ok: true, added, skipped }, { headers: NO_STORE });
+}
+
+/** 编辑外部资源：标题 / 备注 / 失效标记。 */
+export async function PATCH(request: Request, context: { params: Promise<{ id: string }> }) {
+  const guard = assertSameOrigin(request);
+  if (!guard.ok) {
+    return NextResponse.json({ ok: false, error: guard.error }, { status: guard.status, headers: NO_STORE });
+  }
+
+  const limit = resourceLimiter();
+  if (!limit.ok) {
+    return NextResponse.json(
+      { ok: false, error: '资源操作过于频繁，请稍后再试。' },
+      { status: 429, headers: { ...NO_STORE, 'retry-after': String(limit.retryAfterSeconds) } },
+    );
+  }
+
+  const mapId = await parseMapId(context);
+  if (mapId === null) {
+    return NextResponse.json({ ok: false, error: '无效的地图 ID。' }, { status: 400, headers: NO_STORE });
+  }
+
+  const body = (await request.json().catch(() => null)) as
+    | { resourceId?: unknown; title?: unknown; note?: unknown; broken?: unknown }
+    | null;
+  const resourceId = Number(body?.resourceId);
+  if (!Number.isInteger(resourceId) || resourceId <= 0) {
+    return NextResponse.json({ ok: false, error: '无效的资源 ID。' }, { status: 400, headers: NO_STORE });
+  }
+
+  const patch: { title?: string; note?: string; broken?: boolean } = {};
+  if (body && Object.prototype.hasOwnProperty.call(body, 'title')) {
+    const title = normalizeText(body.title, MAX_TITLE_LENGTH);
+    if (!title) {
+      return NextResponse.json({ ok: false, error: '标题不能为空。' }, { status: 400, headers: NO_STORE });
+    }
+    patch.title = title;
+  }
+  if (body && Object.prototype.hasOwnProperty.call(body, 'note')) {
+    patch.note = normalizeText(body.note, MAX_NOTE_LENGTH);
+  }
+  if (body && Object.prototype.hasOwnProperty.call(body, 'broken')) {
+    patch.broken = Boolean(body.broken);
+  }
+
+  if (Object.keys(patch).length === 0) {
+    return NextResponse.json({ ok: false, error: '没有需要保存的修改。' }, { status: 400, headers: NO_STORE });
+  }
+
+  if (!updateNodeResource(mapId, resourceId, patch)) {
+    return NextResponse.json(
+      { ok: false, error: '资源不存在或不属于该地图。' },
+      { status: 404, headers: NO_STORE },
+    );
+  }
+
+  return NextResponse.json({ ok: true }, { headers: NO_STORE });
 }
 
 /** 删除单条外部资源。 */

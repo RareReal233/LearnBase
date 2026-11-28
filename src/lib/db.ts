@@ -246,6 +246,7 @@ CREATE TABLE IF NOT EXISTS node_resources (
   kind       TEXT    NOT NULL,
   source     TEXT    NOT NULL DEFAULT 'search',
   note       TEXT    NOT NULL DEFAULT '',
+  broken     INTEGER NOT NULL DEFAULT 0,
   created_at TEXT    NOT NULL
 );
 
@@ -415,7 +416,7 @@ function migrateMapTables(db: SqliteDb): void {
   }
 }
 
-/** 外部资源：旧库补 source / note（旧数据来源回填为 search）。 */
+/** 外部资源：旧库补 source / note / broken（旧数据来源回填为 search）。 */
 function migrateNodeResourceColumns(db: SqliteDb): void {
   const columns = db.prepare('PRAGMA table_info(node_resources)').all() as Array<{ name: string }>;
   if (columns.length === 0) return;
@@ -425,6 +426,9 @@ function migrateNodeResourceColumns(db: SqliteDb): void {
   }
   if (!names.has('note')) {
     db.exec("ALTER TABLE node_resources ADD COLUMN note TEXT NOT NULL DEFAULT ''");
+  }
+  if (!names.has('broken')) {
+    db.exec('ALTER TABLE node_resources ADD COLUMN broken INTEGER NOT NULL DEFAULT 0');
   }
   // AI 推荐可能没有 URL：空 URL 不参与唯一去重，非空 URL 仍按 (node_id, url) 唯一。
   db.exec('DROP INDEX IF EXISTS idx_node_resources_unique');
