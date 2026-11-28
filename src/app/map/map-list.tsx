@@ -295,7 +295,7 @@ export function MapList({ documents, searchAvailable }: Props) {
           </span>
         ) : (
           <div className="flex w-40 shrink-0 items-center gap-2">
-            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-canvas">
+            <div className="h-1.5 flex-1 overflow-hidden rounded-full bg-track">
               <div className="h-full bg-brand" style={{ width: `${overall ?? 0}%` }} />
             </div>
             <span className="w-10 text-right text-meta app-subtle">

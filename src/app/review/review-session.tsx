@@ -1,6 +1,7 @@
 'use client';
 
 import { useRef, useState } from 'react';
+import { Badge } from '@/components/badge';
 import { LatexText } from '@/components/latex-text';
 import { formatAnswer } from '@/lib/questions/types';
 import type { ReviewQueueItem, ReviewToday } from '@/lib/review/repository';
@@ -149,7 +150,7 @@ export function ReviewSession({ initial }: Props) {
               type="button"
               disabled={busy}
               onClick={() => void submitGrade(item, option.value)}
-              className={`inline-flex flex-col items-center justify-center rounded-control border px-3 py-2 text-meta transition-colors disabled:cursor-not-allowed disabled:opacity-60 ${option.className}`}
+              className={`app-btn flex-col rounded-control border px-3 py-2 text-meta ${option.className}`}
             >
               <span className="font-medium">{option.label}</span>
               <span className="mt-0.5 text-[11px] opacity-80">{option.hint}</span>
@@ -182,13 +183,11 @@ export function ReviewSession({ initial }: Props) {
               {stats.tomorrowQuestions}，其中错题 {stats.tomorrowWrongQuestions}）
             </p>
           </div>
-          <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
-            每日上限 到期 {stats.dueLimit} · 新卡 {stats.newLimit}
-          </span>
+          <Badge tone="neutral">每日上限 到期 {stats.dueLimit} · 新卡 {stats.newLimit}</Badge>
         </div>
 
         <div
-          className="mt-3 h-2 w-full overflow-hidden rounded-full bg-canvas"
+          className="mt-3 h-2 w-full overflow-hidden rounded-full bg-track"
           role="progressbar"
           aria-valuemin={0}
           aria-valuemax={100}
@@ -219,7 +218,7 @@ export function ReviewSession({ initial }: Props) {
               <button
                 type="button"
                 onClick={handleExit}
-                className="inline-flex h-10 items-center rounded-control border border-line-strong bg-surface px-5 text-body text-muted hover:bg-canvas hover:text-ink"
+                className="app-btn app-btn-secondary control-lg"
               >
                 退出会话
               </button>
@@ -227,7 +226,7 @@ export function ReviewSession({ initial }: Props) {
               <button
                 type="button"
                 onClick={handleStart}
-                className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85"
+                className="app-btn app-btn-primary control-lg"
               >
                 继续复习
               </button>
@@ -246,7 +245,7 @@ export function ReviewSession({ initial }: Props) {
                 <button
                   type="button"
                   onClick={handleStart}
-                  className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85"
+                  className="app-btn app-btn-primary control-lg"
                 >
                   开始新一轮
                 </button>
@@ -269,7 +268,7 @@ export function ReviewSession({ initial }: Props) {
                 type="button"
                 onClick={handleStart}
                 disabled={!ready || today.queue.length === 0}
-                className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:cursor-not-allowed disabled:opacity-60"
+                className="app-btn app-btn-primary control-lg"
               >
                 开始复习
               </button>
@@ -300,16 +299,20 @@ export function ReviewSession({ initial }: Props) {
         <section className="mt-4 app-card app-card-pad" aria-label="复习会话">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
-              <span className="rounded border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent">
+              <Badge tone="accent">
                 第 {Math.min(sessionIndex + 1, sessionTotal)} / {sessionTotal} 项
-              </span>
-              <span className="rounded border border-line bg-canvas px-2 py-0.5 text-meta app-muted">
+              </Badge>
+              <Badge
+                tone={
+                  current.kind === 'flashcard' ? 'neutral' : current.wrongCount > 0 ? 'danger' : 'neutral'
+                }
+              >
                 {current.kind === 'flashcard'
                   ? '闪卡'
                   : current.wrongCount > 0
                     ? '错题'
                     : '题'}
-              </span>
+              </Badge>
             </div>
             <span className="text-meta app-subtle">
               {current.kind === 'flashcard'
@@ -328,7 +331,7 @@ export function ReviewSession({ initial }: Props) {
               <button
                 type="button"
                 onClick={() => setRevealed((value) => !value)}
-                className="mt-3 inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+                className="app-btn app-btn-secondary control-sm mt-3"
               >
                 {revealed ? '收起背面' : '翻面看答案'}
               </button>
@@ -375,7 +378,7 @@ export function ReviewSession({ initial }: Props) {
               <button
                 type="button"
                 onClick={() => setRevealed((value) => !value)}
-                className="mt-3 inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+                className="app-btn app-btn-secondary control-sm mt-3"
               >
                 {revealed ? '收起答案' : '对照答案'}
               </button>
@@ -421,7 +424,7 @@ export function ReviewSession({ initial }: Props) {
 
       {finished ? (
         <section className="mt-4 app-card app-card-pad" aria-label="今日总结">
-          <h2 className="app-subheading">今日总结</h2>
+          <h2 className="app-subheading-sm">今日总结</h2>
           <div className="mt-2 grid gap-2 sm:grid-cols-3">
             <p className="text-body text-ink">
               今日已复习 <span className="font-semibold">{stats.reviewedFlashcards}</span> 卡 /{' '}

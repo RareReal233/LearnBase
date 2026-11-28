@@ -66,7 +66,7 @@ export function MapNextSteps({ items }: { items: MapNextStepItem[] }) {
               aria-pressed={mode === option.value}
               title={option.hint}
               onClick={() => setMode(option.value)}
-              className={`inline-flex h-7 items-center rounded-[6px] px-2.5 transition-colors ${
+              className={`inline-flex control-sm items-center rounded-[6px] px-2.5 transition-colors ${
                 mode === option.value
                   ? 'bg-brand text-brand-contrast'
                   : 'text-muted hover:bg-surface hover:text-ink'

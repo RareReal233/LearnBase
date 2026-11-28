@@ -296,7 +296,7 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
 
   return (
     <>
-      <div role="tablist" aria-label="闪卡类型" className="mt-5 flex flex-wrap items-center gap-2">
+      <div role="tablist" aria-label="闪卡类型" className="mt-4 flex flex-wrap items-center gap-2">
         {TABS.map((item) => {
           const count = cards.filter((card) => card.type === item.key).length;
           return (
@@ -341,7 +341,7 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
             <button
               type="button"
               onClick={() => setSelectedCardIds([])}
-              className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+              className="app-btn app-btn-secondary control-sm"
             >
               清除选择
             </button>
@@ -349,7 +349,7 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
               type="button"
               disabled={batchBusy}
               onClick={() => void removeSelected()}
-              className="inline-flex h-8 items-center rounded-control border border-danger-line px-3 text-meta text-danger hover:bg-danger-surface disabled:opacity-60"
+              className="app-btn app-btn-danger control-sm"
             >
               {batchBusy ? '删除中…' : '删除选中'}
             </button>
@@ -396,14 +396,14 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                   id="manual-note"
                   value={manualNote}
                   onChange={(event) => setManualNote(event.target.value)}
-                  className="mt-1 h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                  className="control-lg mt-1 w-full rounded-control border border-line-strong bg-surface px-3 text-ink"
                 />
               </div>
               <button
                 type="button"
                 disabled={manualBusy}
                 onClick={() => void saveManual()}
-                className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+                className="app-btn app-btn-primary control-md"
               >
                 {manualBusy ? '保存中…' : '保存记忆闪卡'}
               </button>
@@ -445,7 +445,7 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                 type="button"
                 disabled={aiBusy || !topic.trim()}
                 onClick={() => void generateDraft()}
-                className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+                className="app-btn app-btn-primary control-md"
               >
                 {aiBusy ? '生成中…' : draft ? '重新生成' : 'AI 代写'}
               </button>
@@ -487,7 +487,7 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                       type="button"
                       disabled={draftBusy}
                       onClick={() => void saveDraft()}
-                      className="inline-flex h-8 items-center rounded-control bg-brand px-3 text-meta text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+                      className="app-btn app-btn-primary control-sm"
                     >
                       {draftBusy ? '保存中…' : '保存草稿'}
                     </button>
@@ -495,7 +495,7 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                       type="button"
                       disabled={aiBusy}
                       onClick={() => void generateDraft()}
-                      className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas"
+                      className="app-btn app-btn-secondary control-sm"
                     >
                       重新生成
                     </button>
@@ -551,7 +551,7 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                 </button>
                 <h2 className="app-subheading break-all">{group.label}</h2>
                 {group.hint ? <span className="text-meta app-subtle">（{group.hint}）</span> : null}
-                <span className="rounded-full border border-line bg-surface px-3 py-1 text-meta app-subtle">
+                <span className="app-badge border-line bg-surface text-subtle">
                   {group.items.length} 张
                 </span>
               </div>
@@ -586,21 +586,21 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                             onChange={(event) => setEditNote(event.target.value)}
                             aria-label="解析/备注"
                             placeholder="解析/备注（可选）"
-                            className="h-9 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink"
+                            className="control-md w-full rounded-control border border-line-strong bg-surface px-3 text-ink"
                           />
                           <div className="flex flex-wrap gap-2">
                             <button
                               type="button"
                               disabled={busy}
                               onClick={() => void saveEdit(card.id)}
-                              className="inline-flex h-8 items-center rounded-control bg-brand px-3 text-meta text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+                              className="app-btn app-btn-primary control-sm"
                             >
                               保存
                             </button>
                             <button
                               type="button"
                               onClick={() => setEditingId(null)}
-                              className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas"
+                              className="app-btn app-btn-secondary control-sm"
                             >
                               取消
                             </button>
@@ -632,7 +632,7 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                             />
                           </div>
                           <div className="mt-3 flex flex-wrap gap-2">
-                            <label className="inline-flex h-8 items-center gap-1 rounded-control border border-line-strong px-3 text-meta text-muted">
+                            <label className="control-sm inline-flex items-center gap-1 rounded-control border border-line-strong px-3 text-muted">
                               <input
                                 type="checkbox"
                                 checked={selectedCardIds.includes(card.id)}
@@ -650,7 +650,7 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                             <button
                               type="button"
                               onClick={() => startEdit(card)}
-                              className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+                              className="app-btn app-btn-secondary control-sm"
                             >
                               编辑
                             </button>
@@ -658,7 +658,7 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                               type="button"
                               disabled={busy}
                               onClick={() => void remove(card.id)}
-                              className="inline-flex h-8 items-center rounded-control border border-danger-line px-3 text-meta text-danger hover:bg-danger-surface disabled:opacity-60"
+                              className="app-btn app-btn-danger control-sm"
                             >
                               删除
                             </button>

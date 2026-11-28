@@ -2,6 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
+import { Badge } from '@/components/badge';
 import type { TrashItemType, TrashSnapshot } from '@/lib/trash/repository';
 
 const TYPE_LABELS: Record<TrashItemType, string> = {
@@ -230,7 +231,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
   }
 
   return (
-    <div className="mt-5">
+    <div className="mt-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <p className="text-body app-muted">回收站共 {total} 项；恢复后内容与标签保持不变。</p>
         <div className="flex items-center gap-2">
@@ -238,7 +239,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
             type="button"
             disabled={selectedCount === 0 || busyKey !== null}
             onClick={() => void restoreSelected()}
-            className="inline-flex h-9 items-center rounded-control border border-brand px-4 text-body text-brand hover:bg-brand/5 disabled:cursor-not-allowed disabled:opacity-60"
+            className="app-btn control-md border border-brand text-brand hover:bg-brand/5"
           >
             {busyKey === 'batch' ? '恢复中…' : `恢复选中（${selectedCount}）`}
           </button>
@@ -246,7 +247,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
             <button
               type="button"
               onClick={() => setPurgeSelectedStep(0)}
-              className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+              className="app-btn app-btn-secondary control-md"
             >
               取消
             </button>
@@ -255,7 +256,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
             type="button"
             disabled={selectedCount === 0 || busyKey !== null}
             onClick={() => void purgeSelected()}
-            className="inline-flex h-9 items-center rounded-control border border-danger-line px-4 text-body font-medium text-danger hover:bg-danger-surface disabled:cursor-not-allowed disabled:opacity-60"
+            className="app-btn app-btn-danger control-md font-medium"
           >
             {busyKey === 'purge-selected'
               ? '删除中…'
@@ -267,7 +268,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
             <button
               type="button"
               onClick={() => setPurgeStep(0)}
-              className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+              className="app-btn app-btn-secondary control-md"
             >
               取消
             </button>
@@ -276,7 +277,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
             type="button"
             disabled={total === 0 || busyKey === 'purge'}
             onClick={() => void purge()}
-            className="inline-flex h-9 items-center rounded-control border border-danger-line px-4 text-body font-medium text-danger hover:bg-danger-surface disabled:cursor-not-allowed disabled:opacity-60"
+            className="app-btn app-btn-danger control-md font-medium"
           >
             {busyKey === 'purge'
               ? '清空中…'
@@ -298,7 +299,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="按名称或来源搜索回收站"
-            className="block h-10 w-full max-w-md rounded-control border border-line-strong bg-surface px-3 text-body text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            className="control-lg block w-full max-w-md rounded-control border border-line-strong bg-surface px-3 text-ink placeholder:text-subtle"
           />
         </div>
         <label className="flex items-center gap-2 text-meta app-subtle">
@@ -306,7 +307,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
           <select
             value={sortOrder}
             onChange={(event) => setSortOrder(event.target.value === 'asc' ? 'asc' : 'desc')}
-            className="h-9 rounded-control border border-line-strong bg-surface px-2 text-meta text-ink"
+            className="control-md rounded-control border border-line-strong bg-surface px-2 text-ink"
           >
             <option value="desc">最近删除优先</option>
             <option value="asc">最早删除优先</option>
@@ -319,10 +320,10 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
               type="button"
               aria-pressed={typeFilter === type}
               onClick={() => setTypeFilter(type)}
-              className={`inline-flex h-8 items-center rounded-full border px-3 text-meta ${
+              className={`app-btn control-sm rounded-full border ${
                 typeFilter === type
                   ? 'border-brand bg-brand text-brand-contrast'
-                  : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+                  : 'app-btn-secondary'
               }`}
             >
               {type === 'all' ? '全部' : TYPE_LABELS[type]}
@@ -360,7 +361,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
           const groupSelected = groupKeys.length > 0 && groupKeys.every((key) => selected.includes(key));
 
           return (
-            <section key={group.type} className="mt-6" aria-label={`回收站-${group.label}`}>
+            <section key={group.type} className="mt-4" aria-label={`回收站-${group.label}`}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2">
                   <label className="flex items-center gap-2 text-meta app-subtle">
@@ -379,16 +380,14 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
                     全选
                   </label>
                   <h2 className="app-subheading">{group.label}</h2>
-                  <span className="rounded-full border border-line bg-surface px-3 py-1 text-meta app-subtle">
-                    {group.items.length} 项
-                  </span>
+                  <Badge tone="neutral">{group.items.length} 项</Badge>
                 </div>
                 {group.items.length > 0 ? (
                   <button
                     type="button"
                     disabled={busyKey !== null}
                     onClick={() => void restore(group.type)}
-                    className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5 disabled:opacity-60"
+                    className="app-btn control-sm border border-brand text-brand hover:bg-brand/5"
                   >
                     全部恢复
                   </button>
@@ -424,7 +423,7 @@ export function TrashView({ initial }: { initial: TrashSnapshot }) {
                             type="button"
                             disabled={busyKey !== null}
                             onClick={() => void restore(item.type, item.id)}
-                            className="inline-flex h-8 shrink-0 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+                            className="app-btn app-btn-secondary control-sm shrink-0"
                           >
                             恢复
                           </button>

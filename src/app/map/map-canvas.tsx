@@ -125,7 +125,7 @@ function MiniProgress({ node, readerUnit }: { node: MapNodeRecord; readerUnit: n
       {rows.map((row) => (
         <div key={row.label} className="flex items-center gap-1 text-meta">
           <span className="w-6 shrink-0 app-subtle">{row.label}</span>
-          <div className="h-1 flex-1 overflow-hidden rounded-full bg-canvas">
+          <div className="h-1 flex-1 overflow-hidden rounded-full bg-track">
             <div className={`h-full ${row.color}`} style={{ width: `${row.value ?? 0}%` }} />
           </div>
           <span className="w-8 text-right app-subtle">
@@ -1871,7 +1871,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
               aria-pressed={displayMode === option.value}
               title={option.hint}
               onClick={() => updateDisplayMode(option.value)}
-              className={`inline-flex h-7 items-center rounded-[6px] px-2.5 transition-colors ${
+              className={`inline-flex control-sm items-center rounded-[6px] px-2.5 transition-colors ${
                 displayMode === option.value
                   ? 'bg-brand text-brand-contrast'
                   : 'text-muted hover:bg-canvas hover:text-ink'
@@ -2048,7 +2048,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
           <button
             type="button"
             onClick={fitView}
-            className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink"
+            className="inline-flex control-sm items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink"
           >
             回到中心
           </button>
@@ -2056,7 +2056,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
             type="button"
             disabled={busy}
             onClick={() => void resetPositions()}
-            className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+            className="inline-flex control-sm items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
           >
             重排
           </button>
@@ -2067,7 +2067,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
               setSelectionMode((current) => !current);
               if (selectionMode) setSelectedIds([]);
             }}
-            className={`inline-flex h-7 items-center rounded-control border px-2.5 ${
+            className={`inline-flex control-sm items-center rounded-control border px-2.5 ${
               selectionMode
                 ? 'border-accent bg-accent-surface text-accent'
                 : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
@@ -2080,7 +2080,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
               <button
                 type="button"
                 onClick={() => setSelectedIds([])}
-                className="inline-flex h-7 items-center rounded-control border border-accent-line bg-accent-surface px-2.5 text-accent"
+                className="inline-flex control-sm items-center rounded-control border border-accent-line bg-accent-surface px-2.5 text-accent"
               >
                 清除选择 {selectedIds.length}
               </button>
@@ -2088,7 +2088,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
                 type="button"
                 disabled={busy}
                 onClick={() => void deleteSelected()}
-                className="inline-flex h-7 items-center rounded-control border border-danger-line bg-danger-surface px-2.5 text-danger hover:bg-danger-surface/70 disabled:opacity-60"
+                className="inline-flex control-sm items-center rounded-control border border-danger-line bg-danger-surface px-2.5 text-danger hover:bg-danger-surface/70 disabled:opacity-60"
               >
                 删除选中 {selectedIds.length}
               </button>
@@ -2099,13 +2099,13 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
                     nodes.map((node) => node.id).filter((id) => !selectedIds.includes(id)),
                   )
                 }
-                className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-muted hover:bg-canvas hover:text-ink"
+                className="inline-flex control-sm items-center rounded-control border border-line-strong bg-surface px-2.5 text-muted hover:bg-canvas hover:text-ink"
               >
                 反选
               </button>
             </>
           ) : null}
-          <label className="inline-flex h-7 cursor-pointer items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-muted">
+          <label className="inline-flex control-sm cursor-pointer items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-muted">
             <input
               type="checkbox"
               checked={dragSubtree}
@@ -2122,7 +2122,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
               const worldY = (element.clientHeight / 2 - viewport.y) / viewport.scale;
               void createNote(null, worldX, worldY);
             }}
-            className="inline-flex h-7 items-center rounded-control border border-warning-line bg-warning-surface px-2.5 text-meta text-warning hover:bg-warning-surface/70"
+            className="inline-flex control-sm items-center rounded-control border border-warning-line bg-warning-surface px-2.5 text-meta text-warning hover:bg-warning-surface/70"
           >
             + 便签
           </button>
@@ -2130,13 +2130,13 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
             type="button"
             disabled={busy}
             onClick={() => openAdd(null, 'chapter')}
-            className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+            className="inline-flex control-sm items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
           >
             + 章
           </button>
           <span className="mx-0.5 h-4 w-px bg-line" aria-hidden />
           <details className="relative">
-            <summary className="inline-flex h-7 cursor-pointer list-none items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink">
+            <summary className="inline-flex control-sm cursor-pointer list-none items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink">
               导出 ▾
             </summary>
             <div className="absolute left-0 top-full z-40 mt-1 w-64 space-y-2 rounded-card border border-line bg-surface p-3 text-meta shadow-card">
@@ -2195,7 +2195,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
                 <button
                   type="button"
                   onClick={exportSvgFile}
-                  className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink"
+                  className="inline-flex control-sm items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink"
                 >
                   SVG
                 </button>
@@ -2203,14 +2203,14 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
                   type="button"
                   disabled={exporting}
                   onClick={() => void exportPngFile()}
-                  className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+                  className="inline-flex control-sm items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
                 >
                   {exporting ? '导出中…' : 'PNG'}
                 </button>
                 <button
                   type="button"
                   onClick={printExportPdf}
-                  className="inline-flex h-7 items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink"
+                  className="inline-flex control-sm items-center rounded-control border border-line-strong bg-surface px-2.5 text-meta text-muted hover:bg-canvas hover:text-ink"
                 >
                   打印 / PDF
                 </button>
@@ -2311,7 +2311,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, locations
                 type="button"
                 disabled={busy}
                 onClick={() => void toggleDone(focusNode)}
-                className={`inline-flex h-7 items-center rounded-control border px-2.5 disabled:opacity-60 ${
+                className={`inline-flex control-sm items-center rounded-control border px-2.5 disabled:opacity-60 ${
                   focusNode.doneByUser
                     ? 'border-success-line bg-success-surface text-success'
                     : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'

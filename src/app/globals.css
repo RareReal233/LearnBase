@@ -20,6 +20,7 @@
   --color-muted: #475569;
   --color-subtle: #64748b;
   --color-brand: #0f172a;
+  --color-brand-hover: #1e293b;
   --color-brand-contrast: #ffffff;
   --color-accent: #0369a1;
   --color-accent-surface: #f0f9ff;
@@ -32,31 +33,64 @@
   --color-warning-line: #fcd34d;
   --color-danger: #b91c1c;
   --color-danger-surface: #fef2f2;
+  --color-danger-hover: #fee2e2;
   --color-danger-line: #fecaca;
+  --color-track: #e2e8f0;
 
   /* 间距 */
   --spacing-page: 2.5rem;
   --spacing-card: 1.5rem;
+  --spacing-card-gap: 1rem;
   --spacing-stack: 0.75rem;
+
+  /* 控件高度（同类操作统一三档） */
+  --spacing-control-sm: 2rem; /* 32px */
+  --spacing-control-md: 2.25rem; /* 36px */
+  --spacing-control-lg: 2.5rem; /* 40px */
 
   /* 字号层级 */
   --text-display: 1.75rem;
   --text-display--line-height: 2.25rem;
+  --text-stat: 2rem;
+  --text-stat--line-height: 2.25rem;
   --text-metric: 1.875rem;
   --text-metric--line-height: 2.25rem;
   --text-title: 1.125rem;
   --text-title--line-height: 1.75rem;
+  --text-section: 1rem;
+  --text-section--line-height: 1.5rem;
   --text-body: 0.875rem;
   --text-body--line-height: 1.5rem;
   --text-meta: 0.75rem;
   --text-meta--line-height: 1rem;
 
-  /* 圆角 */
+  /* 圆角：sm 6 / md 8 / lg 12 */
+  --radius-badge: 0.375rem;
   --radius-card: 0.75rem;
   --radius-control: 0.5rem;
 
   /* 阴影 */
   --shadow-card: 0 1px 2px rgb(15 23 42 / 0.06);
+}
+
+@layer base {
+  /* 交互反馈统一：可点击元素指针、禁用态、全站 focus 环 */
+  button:not(:disabled),
+  [role="button"],
+  summary,
+  select,
+  label[for] {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  :where(a, button, input, select, textarea, summary, [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+  }
 }
 
 @layer components {
@@ -94,11 +128,125 @@
     color: var(--color-ink);
   }
 
+  .app-subheading-sm {
+    font-size: var(--text-section);
+    line-height: var(--text-section--line-height);
+    font-weight: 600;
+    color: var(--color-ink);
+  }
+
   .app-muted {
     color: var(--color-muted);
   }
 
   .app-subtle {
     color: var(--color-subtle);
+  }
+
+  /* 控件：统一 32 / 36 / 40px 三档高度与 8px 圆角 */
+  .control-sm,
+  .control-md,
+  .control-lg {
+    border-radius: var(--radius-control);
+    white-space: nowrap;
+  }
+
+  .control-sm {
+    height: var(--spacing-control-sm);
+    padding-inline: 0.75rem;
+    font-size: var(--text-meta);
+  }
+
+  .control-md {
+    height: var(--spacing-control-md);
+    padding-inline: 1rem;
+    font-size: var(--text-body);
+  }
+
+  .control-lg {
+    height: var(--spacing-control-lg);
+    padding-inline: 1.25rem;
+    font-size: var(--text-body);
+  }
+
+  .app-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.375rem;
+    font-weight: 500;
+    transition:
+      background-color 0.15s ease,
+      border-color 0.15s ease,
+      color 0.15s ease,
+      box-shadow 0.15s ease;
+    cursor: pointer;
+  }
+
+  .app-btn:disabled {
+    cursor: not-allowed;
+    opacity: 0.6;
+  }
+
+  .app-btn-primary {
+    background-color: var(--color-brand);
+    color: var(--color-brand-contrast);
+  }
+
+  .app-btn-primary:hover:not(:disabled) {
+    background-color: var(--color-brand-hover);
+    box-shadow: var(--shadow-card);
+  }
+
+  .app-btn-secondary {
+    border: 1px solid var(--color-line-strong);
+    background-color: var(--color-surface);
+    color: var(--color-muted);
+  }
+
+  .app-btn-secondary:hover:not(:disabled) {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    box-shadow: var(--shadow-card);
+  }
+
+  .app-btn-danger {
+    border: 1px solid var(--color-danger-line);
+    background-color: var(--color-surface);
+    color: var(--color-danger);
+  }
+
+  .app-btn-danger:hover:not(:disabled) {
+    border-color: var(--color-danger);
+    background-color: var(--color-danger-hover);
+    box-shadow: var(--shadow-card);
+  }
+
+  /* 站内链接：主题色文字，hover 下划线过渡 */
+  .app-link {
+    color: var(--color-accent);
+    text-decoration: underline;
+    text-decoration-color: transparent;
+    text-underline-offset: 3px;
+    transition:
+      color 0.15s ease,
+      text-decoration-color 0.15s ease;
+  }
+
+  .app-link:hover {
+    text-decoration-color: currentColor;
+  }
+
+  /* 状态徽标：底色 + 边框 + 6px 圆角 */
+  .app-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.25rem;
+    border: 1px solid;
+    border-radius: var(--radius-badge);
+    padding: 0.125rem 0.375rem;
+    font-size: var(--text-meta);
+    line-height: 1rem;
+    white-space: nowrap;
   }
 }

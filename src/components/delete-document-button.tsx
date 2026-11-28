@@ -78,7 +78,7 @@ export function DeleteDocumentButton({
         onClick={() => void openDialog()}
         className={
           className ??
-          'rounded-control border border-danger-line px-3 py-1 text-meta text-danger hover:bg-danger-surface'
+          'app-btn app-btn-danger control-sm'
         }
       >
         删除
@@ -139,7 +139,7 @@ export function DeleteDocumentButton({
                 type="button"
                 disabled={busy}
                 onClick={() => setOpen(false)}
-                className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
+                className="app-btn app-btn-secondary control-md"
               >
                 取消
               </button>
@@ -147,7 +147,7 @@ export function DeleteDocumentButton({
                 type="button"
                 disabled={busy || !counts}
                 onClick={() => void confirmDelete()}
-                className="inline-flex h-9 items-center rounded-control border border-danger-line px-4 text-body font-medium text-danger hover:bg-danger-surface disabled:opacity-60"
+                className="app-btn app-btn-danger control-md"
               >
                 {busy ? '处理中…' : '确认删除'}
               </button>

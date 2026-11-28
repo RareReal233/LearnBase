@@ -196,7 +196,7 @@ export function KnowledgePanel({
             type="button"
             disabled={selected.length === 0 || batchBusy}
             onClick={() => void runBatch('publish')}
-            className="inline-flex h-7 items-center rounded-md border border-slate-300 px-2 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex control-sm items-center rounded-md border border-slate-300 px-2 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             批量发布
           </button>
@@ -204,7 +204,7 @@ export function KnowledgePanel({
             type="button"
             disabled={selected.length === 0 || batchBusy}
             onClick={() => void runBatch('draft')}
-            className="inline-flex h-7 items-center rounded-md border border-slate-300 px-2 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+            className="inline-flex control-sm items-center rounded-md border border-slate-300 px-2 text-meta text-slate-700 hover:bg-slate-50 disabled:opacity-50"
           >
             批量退回
           </button>
@@ -212,7 +212,7 @@ export function KnowledgePanel({
             type="button"
             disabled={selected.length === 0 || batchBusy}
             onClick={() => void runBatch('delete')}
-            className="inline-flex h-7 items-center rounded-md border border-red-200 px-2 text-meta text-red-700 hover:bg-red-50 disabled:opacity-50"
+            className="inline-flex control-sm items-center rounded-md border border-red-200 px-2 text-meta text-red-700 hover:bg-red-50 disabled:opacity-50"
           >
             批量删除
           </button>

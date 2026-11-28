@@ -1,4 +1,5 @@
-import Link from 'next/link';
+import { AppLink } from '@/components/app-link';
+import { Badge } from '@/components/badge';
 import { listQuizStats } from '@/lib/quiz-stats';
 
 /** 「刷题」tab：原 /quiz 聚合内容。 */
@@ -11,12 +12,12 @@ export function QuizOverview() {
       <div className="rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
         <p className="text-body font-medium text-ink">还没有任何资料</p>
         <p className="mt-1 text-body app-subtle">先导入资料、生成并发布习题，再来刷题。</p>
-        <Link
+        <AppLink
           href="/documents"
-          className="mt-4 inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85"
+          className="app-btn app-btn-primary control-lg mt-4"
         >
           去导入资料
-        </Link>
+        </AppLink>
       </div>
     );
   }
@@ -27,12 +28,12 @@ export function QuizOverview() {
         <p className="text-body app-muted">
           全部文档的题目概况，点击进入对应文档开始刷题。当前共有 {totalPublished} 道已发布习题。
         </p>
-        <Link
+        <AppLink
           href="/wrong-answers/practice"
-          className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-4 text-body text-muted hover:bg-canvas hover:text-ink"
+          className="app-btn app-btn-secondary control-md"
         >
           错题重练
-        </Link>
+        </AppLink>
       </div>
 
       <ul className="mt-4 space-y-3">
@@ -45,9 +46,7 @@ export function QuizOverview() {
                     {item.filename}
                   </h2>
                   {item.documentStatus === 'original_only' ? (
-                    <span className="rounded border border-warning-line bg-warning-surface px-1.5 py-0.5 text-meta text-warning">
-                      仅原文
-                    </span>
+                    <Badge tone="warning">仅原文</Badge>
                   ) : null}
                 </div>
                 <p className="mt-1 text-body app-subtle">
@@ -56,12 +55,12 @@ export function QuizOverview() {
               </div>
 
               {item.publishedCount > 0 ? (
-                <Link
+                <AppLink
                   href={`/documents/${item.id}/practice`}
-                  className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                  className="app-btn app-btn-primary control-md"
                 >
                   进入刷题
-                </Link>
+                </AppLink>
               ) : (
                 <span className="text-meta app-subtle">暂无已发布习题</span>
               )}

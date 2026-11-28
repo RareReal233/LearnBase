@@ -272,7 +272,7 @@ export function AiTagButton({ itemType, candidates, tagsByItem, onApplied }: Pro
                   type="button"
                   disabled={busy}
                   onClick={() => void retryMissing()}
-                  className="inline-flex h-7 items-center rounded-control border border-line-strong px-3 text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+                  className="inline-flex control-sm items-center rounded-control border border-line-strong px-3 text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
                 >
                   重试未返回项
                 </button>

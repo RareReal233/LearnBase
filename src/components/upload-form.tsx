@@ -80,7 +80,7 @@ export function UploadForm() {
         <button
           type="submit"
           disabled={pending}
-          className="inline-flex h-10 items-center justify-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast transition-colors hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand disabled:cursor-not-allowed disabled:opacity-60"
+          className="app-btn app-btn-primary control-lg"
         >
           {pending ? '解析中…' : '导入并解析'}
         </button>
@@ -88,12 +88,12 @@ export function UploadForm() {
 
       <div aria-live="polite" className="mt-3 space-y-2 empty:mt-0">
         {error ? (
-          <p role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-body text-red-800">
+          <p role="alert" className="rounded-control border border-danger-line bg-danger-surface px-3 py-2 text-body text-danger">
             {error}
           </p>
         ) : null}
         {notice ? (
-          <p className="rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-2 text-body text-emerald-800">
+          <p className="rounded-control border border-success-line bg-success-surface px-3 py-2 text-body text-success">
             {notice}
           </p>
         ) : null}

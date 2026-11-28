@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useRef, useState } from 'react';
 import { LatexText } from '@/components/latex-text';
+import { Badge, type BadgeTone } from '@/components/badge';
 import type { GroupedSearchHit, SearchDocumentGroup, SearchScope } from '@/lib/search';
 import { locationToFocusToken } from '@/lib/source-location';
 
@@ -70,10 +71,10 @@ function hitHref(hit: GroupedSearchHit): string {
     : `/documents/${hit.documentId}`;
 }
 
-const KIND_META: Record<GroupedSearchHit['kind'], { label: string; className: string }> = {
-  passage: { label: '原文', className: 'border-line-strong bg-canvas text-muted' },
-  knowledge: { label: '知识点', className: 'border-accent-line bg-accent-surface text-accent' },
-  question: { label: '题目', className: 'border-success-line bg-success-surface text-success' },
+const KIND_META: Record<GroupedSearchHit['kind'], { label: string; tone: BadgeTone }> = {
+  passage: { label: '原文', tone: 'neutral' },
+  knowledge: { label: '知识点', tone: 'accent' },
+  question: { label: '题目', tone: 'success' },
 };
 
 export function SearchClient({ initialQuery, initialScope, groups, counts }: Props) {
@@ -154,7 +155,7 @@ export function SearchClient({ initialQuery, initialScope, groups, counts }: Pro
 
   return (
     <div>
-      <section className="mt-5 app-card app-card-pad">
+      <section className="mt-4 app-card app-card-pad">
         <form
           onSubmit={(event) => {
             event.preventDefault();
@@ -171,11 +172,11 @@ export function SearchClient({ initialQuery, initialScope, groups, counts }: Pro
               value={query}
               onChange={(event) => setQuery(event.target.value)}
               placeholder="输入关键词，例如：傅里叶变换"
-              className="block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+              className="control-lg block w-full rounded-control border border-line-strong bg-surface px-3 text-ink placeholder:text-subtle"
             />
             <button
               type="submit"
-              className="inline-flex h-10 shrink-0 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast transition-colors hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+              className="app-btn app-btn-primary control-lg shrink-0"
             >
               搜索
             </button>
@@ -224,10 +225,10 @@ export function SearchClient({ initialQuery, initialScope, groups, counts }: Pro
                 type="button"
                 aria-current={initialScope === tab.key ? 'page' : undefined}
                 onClick={() => runSearch(query, tab.key)}
-                className={`inline-flex h-8 items-center gap-1 rounded-control border px-3 text-meta transition-colors ${
+                className={`app-btn control-sm border ${
                   initialScope === tab.key
                     ? 'border-brand bg-brand text-brand-contrast'
-                    : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+                    : 'app-btn-secondary'
                 }`}
               >
                 {tab.label}
@@ -253,13 +254,11 @@ export function SearchClient({ initialQuery, initialScope, groups, counts }: Pro
                 const remaining = group.hits.length - DEFAULT_VISIBLE;
 
                 return (
-                  <section key={group.documentId} className="mt-6" aria-label={group.filename}>
+                  <section key={group.documentId} className="mt-4" aria-label={group.filename}>
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex min-w-0 flex-wrap items-center gap-2">
                         <h2 className="app-subheading break-all">{group.filename}</h2>
-                        <span className="rounded-full border border-line bg-surface px-3 py-1 text-meta app-subtle">
-                          {group.hits.length} 条
-                        </span>
+                        <Badge tone="neutral">{group.hits.length} 条</Badge>
                       </div>
                       {group.hits.length > DEFAULT_VISIBLE ? (
                         <div className="flex flex-wrap items-center gap-2 text-meta app-subtle">
@@ -267,7 +266,7 @@ export function SearchClient({ initialQuery, initialScope, groups, counts }: Pro
                           <button
                             type="button"
                             onClick={() => toggleExpanded(group.documentId)}
-                            className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+                            className="app-btn app-btn-secondary control-sm"
                           >
                             {isExpanded ? '收起' : '展开全部'}
                           </button>
@@ -286,12 +285,8 @@ export function SearchClient({ initialQuery, initialScope, groups, counts }: Pro
                               className="app-card app-card-pad block transition-colors hover:border-line-strong hover:bg-canvas focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
                             >
                               <div className="flex flex-wrap items-center gap-2 text-meta app-subtle">
-                                <span className={`rounded border px-2 py-0.5 ${meta.className}`}>
-                                  {meta.label}
-                                </span>
-                                <span className="rounded border border-line bg-canvas px-2 py-0.5">
-                                  {hit.location}
-                                </span>
+                                <Badge tone={meta.tone}>{meta.label}</Badge>
+                                <Badge tone="neutral">{hit.location}</Badge>
                               </div>
 
                               {hit.title ? (

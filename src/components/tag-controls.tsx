@@ -69,7 +69,7 @@ export function TagFilterBar({
             type="button"
             aria-pressed={active}
             onClick={() => onToggle(tag)}
-            className={`inline-flex h-7 items-center rounded-full border px-3 transition-colors ${
+            className={`inline-flex control-sm items-center rounded-full border px-3 transition-colors ${
               active
                 ? 'border-brand bg-brand text-brand-contrast'
                 : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
@@ -83,7 +83,7 @@ export function TagFilterBar({
         <button
           type="button"
           onClick={onClear}
-          className="inline-flex h-7 items-center rounded-full border border-line-strong px-3 text-muted hover:bg-canvas hover:text-ink"
+          className="inline-flex control-sm items-center rounded-full border border-line-strong px-3 text-muted hover:bg-canvas hover:text-ink"
         >
           清除
         </button>

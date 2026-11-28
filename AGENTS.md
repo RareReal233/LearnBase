@@ -55,7 +55,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 | Stage 4.2 | 地图进度联动（阅读/复习/习题）、AI 按章分批绑定知识点/题目/闪卡、下一步建议 | 已完成 |
 | Stage 4.3 | 地图视觉重构（Turing Complete 式：分区虚线、垂直轨道、SVG 折线、锁引导、自由模式） | 已完成 |
 | Stage 4.4 | 地图清单首页 + 思维导图自由画布（平移缩放、节点定位、画布备注） | 已完成 |
-| Stage 4.5 | 全站 UI 打磨：控件尺寸/圆角令牌化、交互反馈（cursor/hover/focus）、链接与状态标签组件化、概览图表可读性、布局溢出修复（依据浏览器实测审查） | 进行中 |
+| Stage 4.5 | 全站 UI 打磨：控件尺寸/圆角令牌化、交互反馈（cursor/hover/focus）、链接与状态标签组件化、概览图表可读性、布局溢出修复（依据浏览器实测审查） | 已完成 |
 
 注意：闪卡字段为 `front/back/note`，`note` 承载解析或补充说明；已按 Obsidian `#flashcards` callout 三段式对齐，导出见 Stage 2.3-export。
 
@@ -83,6 +83,7 @@ P0 主线：资料导入 → 知识点 → 习题 → 刷题/错题 → 间隔�
 - Stage 4.4 补强：清单页支持资料名搜索、建图状态筛选与「有图优先 / 最近更新 / 名称」排序；画布工具条新增「带动子树」（`localStorage['learnbase.map.dragSubtree']`，拖动时整棵子树跟随）与「框选」（拉框多选、组内拖动、`positions` 批量落库）；便签删除后 8 秒内可「撤销」（以原内容/位置重建）；节点 DOM/Tab 顺序按树深度优先，Enter/Space 打开聚焦面板；`PATCH nodes` 增加 `positions` 批量坐标写入（整批校验归属同一地图）。
 - Stage 4.4 补强（二）：便签撤销改为 `PATCH /api/map/[id]/notes { restore: true }` 复用原 id 恢复，避免重复软删记录；框选后支持 Delete / 「删除选中」批量软删（`DELETE nodes { nodeIds }`，沿用回收站 `map_node`）；聚焦面板新增「子树重置位置」（`resetSubtreePositions`，只清该节点及后代坐标）；清单页新增按学科分组；画布工具条支持无依赖导出 SVG / PNG（自绘节点、连线、便签，PNG 经 canvas 2x 栅格化）。
 - Stage 4.4 补强（三）：`map_notes` 接入回收站（新类型 `map_note`「画布便签」，支持搜索/筛选/恢复/彻底删除）；导出增加「资料之外 / 图例 / 整图或当前视口」选项，并新增打印 / 另存 PDF（隐藏 iframe + `@page landscape`，无新依赖）；框选支持 Shift 追加与「反选」；清单页分组开关与折叠状态存 `localStorage['learnbase.map.list.groups']`。
+- Stage 4.5 实现：`globals.css` 新增控件高度（`--spacing-control-sm/md/lg` = 32/36/40px）、字号（`--text-stat` 32px、`--text-section` 16px）、圆角（`--radius-badge` 6px）、颜色（`--color-brand-hover`、`--color-danger-hover`、`--color-track`）令牌，并提供 `.control-sm/md/lg`、`.app-btn(-primary/-secondary/-danger)`、`.app-link`、`.app-badge` 组件类；`@layer base` 统一可点击元素 `cursor: pointer`、禁用态与全站 `focus-visible` 焦点环。新增 `src/components/badge.tsx`（底色 + 边框 + 6px 圆角，tone 覆盖 neutral/accent/success/warning/danger/brand 与文档格式色）和 `src/components/app-link.tsx`（主题色文字 + hover 下划线淡入，按钮类不覆盖）。`/documents` 表格改 `w-full table-fixed` 消除横向滚动、行尾补底边框、操作列 `whitespace-nowrap`、删除按钮归档 32px；`/overview` 趋势改为手写 SVG 柱状图（`src/app/overview/trend-chart.tsx`，含坐标轴/网格线/数值标签），统计数字 32px/700，卡片内 H2 降为 16px；`/review` 开始/继续按钮与状态徽标统一组件，浏览区卡片 padding 12px 16px，进度轨道改用 `bg-track`；知识库/题库/闪卡/搜索/回收站同步替换链接、徽标、控件高度与分组间距。未改业务逻辑、路由、数据结构，未引入新依赖。
 - 数据库：`data/learnbase.db`（gitignore），建表集中在 `src/lib/db.ts`，新表沿用其启动建表方式，旧库自动补建。
 - 关键文件：
   - `src/lib/ai/provider.ts` — AI 配置解析（DB → .env 回退）与请求（openai / anthropic / gemini 三种协议），所有 AI 调用必须复用 `requestCompletion`，不得另起实现。

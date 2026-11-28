@@ -1,10 +1,12 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { AppLink } from '@/components/app-link';
+import { Badge } from '@/components/badge';
 import { getLearningMap, listMaps } from '@/lib/map/repository';
 import { nextStepForMap } from '@/lib/map/next-step';
 import { getOverview } from '@/lib/overview/repository';
 import { getTagStats } from '@/lib/tags/stats';
 import { MapNextSteps, type MapNextStepItem } from './map-next-steps';
+import { TrendChart } from './trend-chart';
 
 export const dynamic = 'force-dynamic';
 
@@ -24,7 +26,7 @@ function StatCard({
   return (
     <div className="rounded-card border border-line bg-surface px-4 py-3">
       <p className="text-meta app-subtle">{label}</p>
-      <p className="mt-1 text-title font-semibold text-ink">{value}</p>
+      <p className="mt-1 text-stat font-bold text-ink">{value}</p>
       <p className="mt-1 text-meta app-muted">{hint}</p>
     </div>
   );
@@ -45,7 +47,6 @@ export default async function OverviewPage({
     0,
   );
   const maxForecast = Math.max(1, ...forecast.map((day) => day.total));
-  const maxTrend = Math.max(1, ...trend.map((day) => Math.max(day.attempts, day.reviewed)));
   const maxLog = Math.max(1, ...reviewLogs.days.map((day) => day.total));
   const today = new Date(overview.generatedAt);
   const dateLabel = `${today.getFullYear()} 年 ${today.getMonth() + 1} 月 ${today.getDate()} 日`;
@@ -76,31 +77,31 @@ export default async function OverviewPage({
         </p>
       </header>
 
-      <section className="mt-5" aria-labelledby="overview-today-heading">
+      <section className="mt-4" aria-labelledby="overview-today-heading">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <h2 id="overview-today-heading" className="app-subheading">
             今日复习
           </h2>
-          <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+          <Badge tone="neutral">
             每日上限 到期 {review.dueLimit} · 新卡 {review.newLimit}
-          </span>
+          </Badge>
         </div>
 
-        <div className="mt-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+        <div className="mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
           <StatCard
             label="今日已复习"
             value={review.reviewedTotal}
-            hint={`闪卡 ${review.reviewedFlashcards} · 题 ${review.reviewedQuestions}（错题 ${review.reviewedWrongQuestions}）；到期 ${review.reviewedDue} · 新卡 ${review.reviewedNew}`}
+            hint={`闪卡 ${review.reviewedFlashcards} · 题 ${review.reviewedQuestions} · 到期 ${review.reviewedDue} · 新卡 ${review.reviewedNew}`}
           />
           <StatCard
             label="今日还剩"
             value={review.remainingTotal}
-            hint={`闪卡 ${review.remainingFlashcards} · 题 ${review.remainingQuestions}（错题 ${review.remainingWrongQuestions}）`}
+            hint={`闪卡 ${review.remainingFlashcards} · 题 ${review.remainingQuestions}`}
           />
           <StatCard
             label="明日预计"
             value={review.tomorrowTotal}
-            hint={`闪卡 ${review.tomorrowFlashcards} · 题 ${review.tomorrowQuestions}（错题 ${review.tomorrowWrongQuestions}）`}
+            hint={`闪卡 ${review.tomorrowFlashcards} · 题 ${review.tomorrowQuestions}`}
           />
           <StatCard
             label="连续学习"
@@ -114,50 +115,35 @@ export default async function OverviewPage({
           />
         </div>
 
-        <div className="mt-3 flex flex-wrap gap-2">
-          <Link
-            href="/review"
-            className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85"
-          >
+        <div className="mt-4 flex flex-wrap gap-2">
+          <AppLink href="/review" className="app-btn app-btn-primary control-md">
             开始复习
-          </Link>
-          <Link
-            href="/wrong-answers/practice"
-            className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-4 text-body text-muted hover:bg-canvas hover:text-ink"
-          >
+          </AppLink>
+          <AppLink href="/wrong-answers/practice" className="app-btn app-btn-secondary control-md">
             错题重练
-          </Link>
-          <Link
-            href="/questions?tab=quiz"
-            className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-4 text-body text-muted hover:bg-canvas hover:text-ink"
-          >
+          </AppLink>
+          <AppLink href="/questions?tab=quiz" className="app-btn app-btn-secondary control-md">
             去刷题
-          </Link>
-          <Link
-            href="/documents"
-            className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-4 text-body text-muted hover:bg-canvas hover:text-ink"
-          >
+          </AppLink>
+          <AppLink href="/documents" className="app-btn app-btn-secondary control-md">
             导入资料
-          </Link>
+          </AppLink>
         </div>
       </section>
 
       <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-map-heading">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h2 id="overview-map-heading" className="app-subheading">
+            <h2 id="overview-map-heading" className="app-subheading-sm">
               学习地图下一步
             </h2>
             <p className="mt-1 text-meta app-subtle">
               与学习地图页共用同一解锁口径；默认跟随地图页保存的显示模式，也可在此切换预览。
             </p>
           </div>
-          <Link
-            href="/map"
-            className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
-          >
+          <AppLink href="/map" className="app-btn app-btn-secondary control-md">
             打开学习地图
-          </Link>
+          </AppLink>
         </div>
 
         <div className="mt-3">
@@ -216,16 +202,14 @@ export default async function OverviewPage({
       <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-tags-heading">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h2 id="overview-tags-heading" className="app-subheading">
+            <h2 id="overview-tags-heading" className="app-subheading-sm">
               认知标签分布
             </h2>
             <p className="mt-1 text-meta app-subtle">
               按「记忆 / 理解 / 应用」统计绑定条目；已掌握指复习次数 ≥ 2 且间隔 ≥ 7 天。点击数量可跳转到对应筛选列表。
             </p>
           </div>
-          <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
-            已标记 {taggedTotal} 条
-          </span>
+          <Badge tone="neutral">已标记 {taggedTotal} 条</Badge>
         </div>
 
         <div className="mt-3 overflow-x-auto">
@@ -244,42 +228,31 @@ export default async function OverviewPage({
               {tagStats.map((stat) => (
                 <tr key={stat.tag}>
                   <td className="px-3 py-2">
-                    <span className="inline-flex h-6 items-center rounded-full border border-accent-line bg-accent-surface px-2 text-meta text-accent">
-                      {stat.tag}
-                    </span>
+                    <Badge tone="accent">{stat.tag}</Badge>
                   </td>
                   <td className="px-3 py-2 app-muted">
                     {stat.knowledgePoints > 0 ? (
-                      <Link
-                        href={`/knowledge?tag=${encodeURIComponent(stat.tag)}`}
-                        className="underline decoration-line-strong underline-offset-4 hover:decoration-ink"
-                      >
+                      <AppLink href={`/knowledge?tag=${encodeURIComponent(stat.tag)}`}>
                         {stat.knowledgePoints}
-                      </Link>
+                      </AppLink>
                     ) : (
                       0
                     )}
                   </td>
                   <td className="px-3 py-2 app-muted">
                     {stat.questions > 0 ? (
-                      <Link
-                        href={`/questions?tag=${encodeURIComponent(stat.tag)}`}
-                        className="underline decoration-line-strong underline-offset-4 hover:decoration-ink"
-                      >
+                      <AppLink href={`/questions?tag=${encodeURIComponent(stat.tag)}`}>
                         {stat.questions}
-                      </Link>
+                      </AppLink>
                     ) : (
                       0
                     )}
                   </td>
                   <td className="px-3 py-2 app-muted">
                     {stat.flashcards > 0 ? (
-                      <Link
-                        href={`/flashcards?tag=${encodeURIComponent(stat.tag)}`}
-                        className="underline decoration-line-strong underline-offset-4 hover:decoration-ink"
-                      >
+                      <AppLink href={`/flashcards?tag=${encodeURIComponent(stat.tag)}`}>
                         {stat.flashcards}
-                      </Link>
+                      </AppLink>
                     ) : (
                       0
                     )}
@@ -296,7 +269,7 @@ export default async function OverviewPage({
       <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-trend-heading">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h2 id="overview-trend-heading" className="app-subheading">
+            <h2 id="overview-trend-heading" className="app-subheading-sm">
               最近 7 天趋势
             </h2>
             <p className="mt-1 text-meta app-subtle">按作答记录与复习项的最后复习时间统计。</p>
@@ -313,36 +286,15 @@ export default async function OverviewPage({
           </div>
         </div>
 
-        <ul className="mt-4 space-y-3">
-          {trend.map((day) => (
-            <li key={day.date} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3">
-              <span className="text-meta app-muted">{day.label}</span>
-              <div className="space-y-1">
-                <div className="h-1.5 overflow-hidden rounded-full bg-canvas">
-                  <div
-                    className="h-full bg-brand"
-                    style={{ width: `${(day.attempts / maxTrend) * 100}%` }}
-                  />
-                </div>
-                <div className="h-1.5 overflow-hidden rounded-full bg-canvas">
-                  <div
-                    className="h-full bg-accent"
-                    style={{ width: `${(day.reviewed / maxTrend) * 100}%` }}
-                  />
-                </div>
-              </div>
-              <span className="text-meta app-subtle">
-                作答 {day.attempts} · 复习 {day.reviewed}
-              </span>
-            </li>
-          ))}
-        </ul>
+        <div className="mt-4">
+          <TrendChart data={trend} />
+        </div>
       </section>
 
       <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-review-log-heading">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h2 id="overview-review-log-heading" className="app-subheading">
+            <h2 id="overview-review-log-heading" className="app-subheading-sm">
               复习评分（最近 {rangeDays} 天）
             </h2>
             <p className="mt-1 text-meta app-subtle">
@@ -354,17 +306,17 @@ export default async function OverviewPage({
               { value: '7', label: '7 天' },
               { value: '30', label: '30 天' },
             ].map((option) => (
-              <Link
+              <AppLink
                 key={option.value}
                 href={`/overview?range=${option.value}`}
-                className={`inline-flex h-8 items-center rounded-control border px-3 text-meta ${
+                className={`app-btn control-sm border ${
                   String(rangeDays) === option.value
                     ? 'border-brand bg-brand text-brand-contrast'
-                    : 'border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink'
+                    : 'app-btn-secondary'
                 }`}
               >
                 {option.label}
-              </Link>
+              </AppLink>
             ))}
             <form
               method="get"
@@ -376,7 +328,7 @@ export default async function OverviewPage({
                 name="documentId"
                 defaultValue=""
                 aria-label="按资料导出评分日志"
-                className="h-8 rounded-control border border-line-strong bg-surface px-2 text-meta text-ink"
+                className="control-sm rounded-control border border-line-strong bg-surface px-2 text-ink"
               >
                 <option value="">全部资料</option>
                 {reviewLogDocuments.map((document) => (
@@ -387,12 +339,12 @@ export default async function OverviewPage({
               </select>
               <button
                 type="submit"
-                className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+                className="app-btn app-btn-secondary control-sm"
               >
                 导出 CSV
               </button>
             </form>
-            <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+            <span className="app-badge border-line bg-canvas text-muted">
               共 {reviewLogs.total} 次评分 · 保持率{' '}
               {reviewLogs.retention === null ? '—' : `${reviewLogs.retention}%`}
             </span>
@@ -422,7 +374,7 @@ export default async function OverviewPage({
             {reviewLogs.days.map((day) => (
               <li key={day.date} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3">
                 <span className="text-meta app-muted">{day.label}</span>
-                <div className="h-2 overflow-hidden rounded-full bg-canvas">
+                <div className="h-2 overflow-hidden rounded-full bg-track">
                   <div className="flex h-full">
                     <div className="bg-danger" style={{ width: `${(day.distribution.forget / maxLog) * 100}%` }} />
                     <div className="bg-slate-400" style={{ width: `${(day.distribution.fuzzy / maxLog) * 100}%` }} />
@@ -442,7 +394,7 @@ export default async function OverviewPage({
       <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-forecast-heading">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
-            <h2 id="overview-forecast-heading" className="app-subheading">
+            <h2 id="overview-forecast-heading" className="app-subheading-sm">
               未来 7 天到期预测
             </h2>
             <p className="mt-1 text-meta app-subtle">按到期日统计，已掌握的错题不计入。</p>
@@ -463,7 +415,7 @@ export default async function OverviewPage({
           {forecast.map((day) => (
             <li key={day.date} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3">
               <span className="text-meta app-muted">{day.label}</span>
-              <div className="h-2 overflow-hidden rounded-full bg-canvas">
+              <div className="h-2 overflow-hidden rounded-full bg-track">
                 <div className="flex h-full">
                   <div
                     className="bg-accent"

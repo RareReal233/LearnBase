@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { AppLink } from '@/components/app-link';
 import { listFlashcards } from '@/lib/flashcards/repository';
 import { parseTagsParam } from '@/lib/tags/constants';
 import { FlashcardsBrowser } from './flashcards-browser';
@@ -31,14 +32,14 @@ export default async function FlashcardsPage({
           <a
             href="/api/export/flashcards?format=obsidian"
             download
-            className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-4 text-body text-muted hover:bg-canvas hover:text-ink"
+            className="app-btn app-btn-secondary control-md"
           >
             导出 Obsidian
           </a>
           <a
             href="/api/export/flashcards?format=anki"
             download
-            className="inline-flex h-9 items-center rounded-control border border-line-strong bg-surface px-4 text-body text-muted hover:bg-canvas hover:text-ink"
+            className="app-btn app-btn-secondary control-md"
           >
             导出 Anki CSV
           </a>
@@ -46,14 +47,10 @@ export default async function FlashcardsPage({
       </header>
 
       {initialTags.length > 0 ? (
-        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
           <span>来自概览的标签筛选：{initialTags.join(' + ')}</span>
-          <a href="/overview" className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">
-            返回概览
-          </a>
-          <a href="/flashcards" className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">
-            清除标签筛选
-          </a>
+          <AppLink href="/overview">返回概览</AppLink>
+          <AppLink href="/flashcards">清除标签筛选</AppLink>
         </div>
       ) : null}
 

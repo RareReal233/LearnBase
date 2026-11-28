@@ -4,6 +4,8 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { AiTagButton } from '@/components/ai-tag-button';
+import { AppLink } from '@/components/app-link';
+import { Badge } from '@/components/badge';
 import { LatexText } from '@/components/latex-text';
 import { TagEditor, TagFilterBar, matchesTags, useItemTags } from '@/components/tag-controls';
 import { BATCH_SIZE } from '@/lib/extract/types';
@@ -342,7 +344,7 @@ export function QuestionsBrowser({
 
   return (
     <div>
-      <div role="tablist" aria-label="收藏筛选" className="mt-5 flex flex-wrap items-center gap-2">
+      <div role="tablist" aria-label="收藏筛选" className="mt-4 flex flex-wrap items-center gap-2">
         <button
           type="button"
           aria-selected={favoriteFilter === 'all'}
@@ -377,7 +379,7 @@ export function QuestionsBrowser({
               setGeneratorOpen((value) => !value);
               setGeneratorError(null);
             }}
-            className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast transition-colors hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            className="app-btn app-btn-primary control-lg"
           >
             {generatorOpen ? '收起表单' : 'AI 生成习题'}
           </button>
@@ -394,7 +396,7 @@ export function QuestionsBrowser({
                   id="generate-document"
                   value={generatorDoc}
                   onChange={(event) => setGeneratorDoc(event.target.value)}
-                  className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                  className="control-lg mt-2 block w-full rounded-control border border-line-strong bg-surface px-3 text-ink"
                 >
                   <option value="">请选择文档</option>
                   {documents
@@ -410,7 +412,7 @@ export function QuestionsBrowser({
                 type="button"
                 onClick={() => void startGeneration()}
                 disabled={running || !selectedDocument || selectedPublishedCount === 0}
-                className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:cursor-not-allowed disabled:opacity-60"
+                className="app-btn app-btn-primary control-lg"
               >
                 {running ? '生成中…' : '开始生成'}
               </button>
@@ -452,7 +454,7 @@ export function QuestionsBrowser({
             type="button"
             aria-expanded={filtersOpen}
             onClick={() => setFiltersOpen((value) => !value)}
-            className="inline-flex h-8 items-center gap-1 rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+            className="app-btn app-btn-secondary control-sm"
           >
             <span aria-hidden>{filtersOpen ? '▾' : '▸'}</span>
             筛选
@@ -469,7 +471,7 @@ export function QuestionsBrowser({
                 id="questions-document"
                 value={documentFilter}
                 onChange={(event) => setDocumentFilter(event.target.value)}
-                className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                className="control-lg mt-2 block w-full rounded-control border border-line-strong bg-surface px-3 text-ink"
               >
                 <option value="all">全部文档</option>
                 {documents.map((document) => (
@@ -488,7 +490,7 @@ export function QuestionsBrowser({
                 id="questions-type"
                 value={typeFilter}
                 onChange={(event) => setTypeFilter(event.target.value)}
-                className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                className="control-lg mt-2 block w-full rounded-control border border-line-strong bg-surface px-3 text-ink"
               >
                 <option value="all">全部题型</option>
                 {typeOptions.map((option) => (
@@ -546,7 +548,7 @@ export function QuestionsBrowser({
             type="button"
             disabled={visibleSelected.length === 0 || batchBusy}
             onClick={() => void runBatch('publish')}
-            className="inline-flex h-7 items-center rounded-control border border-line-strong px-2 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-50"
+            className="app-btn app-btn-secondary control-sm px-2"
           >
             批量发布
           </button>
@@ -554,7 +556,7 @@ export function QuestionsBrowser({
             type="button"
             disabled={visibleSelected.length === 0 || batchBusy}
             onClick={() => void runBatch('draft')}
-            className="inline-flex h-7 items-center rounded-control border border-line-strong px-2 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-50"
+            className="app-btn app-btn-secondary control-sm px-2"
           >
             批量退回
           </button>
@@ -562,7 +564,7 @@ export function QuestionsBrowser({
             type="button"
             disabled={visibleSelected.length === 0 || batchBusy}
             onClick={() => void runBatch('delete')}
-            className="inline-flex h-7 items-center rounded-control border border-danger-line px-2 text-meta text-danger hover:bg-danger-surface disabled:opacity-50"
+            className="app-btn app-btn-danger control-sm px-2"
           >
             批量删除
           </button>
@@ -587,25 +589,23 @@ export function QuestionsBrowser({
                     type="button"
                     aria-expanded={!isCollapsed}
                     onClick={() => toggleCollapsed(group.documentId)}
-                    className="inline-flex h-8 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-meta text-muted hover:bg-canvas hover:text-ink"
+                    className="app-btn app-btn-secondary control-sm px-2"
                   >
                     <span aria-hidden>{isCollapsed ? '▸' : '▾'}</span>
                     {isCollapsed ? '展开' : '收起'}
                   </button>
                   <h2 className="app-subheading break-all">{group.displayName}</h2>
-                  <span className="rounded-full border border-line bg-surface px-3 py-1 text-meta app-subtle">
+                  <Badge tone="neutral">
                     {group.items.length} 道 · 已发布 {groupPublished} 道
-                  </span>
+                  </Badge>
                   {group.documentDeleted ? (
-                    <span className="rounded-full border border-warning-line bg-warning-surface px-2 py-0.5 text-meta text-warning">
-                      文档已删除
-                    </span>
+                    <Badge tone="warning">文档已删除</Badge>
                   ) : null}
                 </div>
                 {group.documentDeleted ? null : (
                   <Link
                     href={`/documents/${group.documentId}/practice`}
-                    className="inline-flex h-8 items-center rounded-control bg-brand px-3 text-meta font-medium text-brand-contrast hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                    className="app-btn app-btn-primary control-sm"
                   >
                     进入答题
                   </Link>
@@ -627,26 +627,20 @@ export function QuestionsBrowser({
                               onChange={(event) => toggleSelection(question.id, event.target.checked)}
                               aria-label={`选择习题 ${question.id}`}
                             />
-                            <span className="rounded border border-accent-line bg-accent-surface px-2 py-0.5 text-meta text-accent">
+                            <Badge tone="accent">
                               {QUESTION_TYPE_LABELS[question.type] ?? question.type}
-                            </span>
-                            <span
-                              className={
-                                question.status === 'published'
-                                  ? 'rounded border border-success-line bg-success-surface px-2 py-0.5 text-meta text-success'
-                                  : 'rounded border border-warning-line bg-warning-surface px-2 py-0.5 text-meta text-warning'
-                              }
-                            >
+                            </Badge>
+                            <Badge tone={question.status === 'published' ? 'success' : 'warning'}>
                               {question.status === 'published' ? '已发布' : '草稿'}
-                            </span>
+                            </Badge>
                           </div>
-                          <Link
+                          <AppLink
                             href={sourceHref(question.documentId, question.location)}
                             title="在原文中定位"
-                            className="rounded border border-line-strong bg-surface px-2 py-0.5 text-meta text-muted underline decoration-line-strong underline-offset-2 hover:bg-canvas hover:text-ink"
+                            className="app-badge border-line-strong bg-surface text-muted hover:bg-canvas hover:text-ink"
                           >
                             {question.location}
-                          </Link>
+                          </AppLink>
                           <TagEditor
                             itemType="question"
                             itemId={question.id}
@@ -683,7 +677,7 @@ export function QuestionsBrowser({
                                 status: question.status === 'published' ? 'draft' : 'published',
                               })
                             }
-                            className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink disabled:opacity-60"
+                            className="app-btn app-btn-secondary control-sm"
                           >
                             {question.status === 'published' ? '退回草稿' : '发布'}
                           </button>
@@ -695,7 +689,7 @@ export function QuestionsBrowser({
                                 void mutate(question.id, 'DELETE');
                               }
                             }}
-                            className="inline-flex h-8 items-center rounded-control border border-danger-line px-3 text-meta text-danger hover:bg-danger-surface disabled:opacity-60"
+                            className="app-btn app-btn-danger control-sm"
                           >
                             删除
                           </button>

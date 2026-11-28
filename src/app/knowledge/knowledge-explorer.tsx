@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { useMemo, useState } from 'react';
 import { KnowledgePanel } from '@/app/documents/[id]/knowledge-panel';
 import { AiTagButton } from '@/components/ai-tag-button';
+import { Badge } from '@/components/badge';
 import { TagFilterBar, matchesTags, useItemTags } from '@/components/tag-controls';
 import { BATCH_SIZE } from '@/lib/extract/types';
 import type { ItemTag } from '@/lib/tags/constants';
@@ -295,7 +296,7 @@ export function KnowledgeExplorer({
 
   return (
     <div>
-      <section className="mt-5 app-card app-card-pad" aria-labelledby="extract-main-heading">
+      <section className="mt-4 app-card app-card-pad" aria-labelledby="extract-main-heading">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
             <h2 id="extract-main-heading" className="app-subheading">
@@ -310,7 +311,7 @@ export function KnowledgeExplorer({
               type="button"
               onClick={() => void startAllFlashcards()}
               disabled={flashcardRunning}
-              className="inline-flex h-10 items-center rounded-control border border-line-strong bg-surface px-4 text-body font-medium text-ink transition-colors hover:bg-canvas disabled:cursor-not-allowed disabled:opacity-60"
+              className="app-btn app-btn-secondary control-lg"
             >
               {flashcardRunning
                 ? '生成闪卡中…'
@@ -322,7 +323,7 @@ export function KnowledgeExplorer({
                 setGeneratorOpen((value) => !value);
                 setGeneratorError(null);
               }}
-              className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast transition-colors hover:bg-brand/85 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+              className="app-btn app-btn-primary control-lg"
             >
               {generatorOpen ? '收起表单' : 'AI 抽取知识点'}
             </button>
@@ -360,7 +361,7 @@ export function KnowledgeExplorer({
                   id="extract-document"
                   value={generatorDoc}
                   onChange={(event) => setGeneratorDoc(event.target.value)}
-                  className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                  className="control-lg mt-2 block w-full rounded-control border border-line-strong bg-surface px-3 text-ink"
                 >
                   <option value="">请选择文档</option>
                   {documents.map((document) => (
@@ -375,7 +376,7 @@ export function KnowledgeExplorer({
                 type="button"
                 onClick={() => void startExtraction()}
                 disabled={running || !selectedDocument || selectedDocument.passageCount === 0}
-                className="inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:cursor-not-allowed disabled:opacity-60"
+                className="app-btn app-btn-primary control-lg"
               >
                 {running ? '抽取中…' : '开始抽取'}
               </button>
@@ -392,7 +393,7 @@ export function KnowledgeExplorer({
         ) : null}
       </section>
 
-      <div className="mt-5 rounded-card border border-line bg-surface p-4">
+      <div className="mt-4 rounded-card border border-line bg-surface p-4">
         <div className="grid gap-3 sm:grid-cols-2">
           <div>
             <label htmlFor="knowledge-document" className="block text-body font-medium text-ink">
@@ -402,7 +403,7 @@ export function KnowledgeExplorer({
               id="knowledge-document"
               value={documentFilter}
               onChange={(event) => setDocumentFilter(event.target.value)}
-              className="mt-2 block h-10 w-full rounded-control border border-line-strong bg-surface px-3 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+              className="control-lg mt-2 block w-full rounded-control border border-line-strong bg-surface px-3 text-ink"
             >
               <option value="all">全部文档</option>
               {documents.map((document) => (
@@ -458,7 +459,7 @@ export function KnowledgeExplorer({
       ) : null}
 
       {groups.length === 0 ? (
-        <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
+        <div className="mt-4 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
           <p className="text-body font-medium text-ink">没有匹配的知识点</p>
           <p className="mt-1 text-body app-subtle">换个关键词或文档筛选试试。</p>
         </div>
@@ -472,14 +473,14 @@ export function KnowledgeExplorer({
             summary && summary.documentId === group.document.id ? summary : null;
 
           return (
-            <section key={group.document.id} className="mt-6" aria-label={displayName(group.document)}>
+            <section key={group.document.id} className="mt-4" aria-label={displayName(group.document)}>
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex min-w-0 flex-wrap items-center gap-2">
                   <button
                     type="button"
                     aria-expanded={!isCollapsed}
                     onClick={() => toggleCollapsed(group.document.id)}
-                    className="inline-flex h-8 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-meta text-muted hover:bg-canvas hover:text-ink"
+                    className="app-btn app-btn-secondary control-sm"
                   >
                     <span aria-hidden>{isCollapsed ? '▸' : '▾'}</span>
                     {isCollapsed ? '展开' : '收起'}
@@ -493,13 +494,13 @@ export function KnowledgeExplorer({
                         maxLength={80}
                         placeholder="分组显示名（留空恢复文件名）"
                         aria-label="分组显示名"
-                        className="h-8 w-56 rounded-control border border-line-strong bg-surface px-2 text-body text-ink focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+                        className="control-sm w-56 rounded-control border border-line-strong bg-surface px-2 text-body text-ink"
                       />
                       <button
                         type="button"
                         disabled={aliasBusy}
                         onClick={() => void saveAlias(group.document.id)}
-                        className="inline-flex h-8 items-center rounded-control bg-brand px-3 text-meta text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+                        className="app-btn app-btn-primary control-sm"
                       >
                         保存
                       </button>
@@ -507,7 +508,7 @@ export function KnowledgeExplorer({
                         type="button"
                         disabled={aliasBusy}
                         onClick={() => setEditingId(null)}
-                        className="inline-flex h-8 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas"
+                        className="app-btn app-btn-secondary control-sm"
                       >
                         取消
                       </button>
@@ -519,21 +520,19 @@ export function KnowledgeExplorer({
                         type="button"
                         onClick={() => startEditAlias(group.document)}
                         title="重命名分组显示名（不影响原文件名）"
-                        className="rounded-control border border-line-strong bg-surface px-2 py-0.5 text-meta text-muted hover:bg-canvas hover:text-ink"
+                        className="app-btn app-btn-secondary control-sm px-2"
                       >
                         重命名
                       </button>
                     </>
                   )}
 
-                  <span className="rounded-full border border-line bg-surface px-3 py-1 text-meta app-subtle">
+                  <Badge tone="neutral">
                     {group.items.length} 条
                     {group.document.status === 'original_only' ? ' · 仅原文' : ''}
-                  </span>
+                  </Badge>
                   {group.document.id > 0 && group.items.some((item) => item.documentDeleted) ? (
-                    <span className="rounded-full border border-warning-line bg-warning-surface px-3 py-1 text-meta text-warning">
-                      文档已删除
-                    </span>
+                    <Badge tone="warning">文档已删除</Badge>
                   ) : null}
                 </div>
               </div>

@@ -1,7 +1,8 @@
 'use client';
 
-import Link from 'next/link';
 import { useState } from 'react';
+import { AppLink } from '@/components/app-link';
+import { Badge, type BadgeTone } from '@/components/badge';
 import { locationToFocusToken } from '@/lib/source-location';
 import type { ReviewBrowse, ReviewBrowseItem, ReviewBrowseStatus } from '@/lib/review/repository';
 
@@ -13,12 +14,12 @@ const PAGE_SIZE = 20;
 
 const STATUS_META: Record<
   ReviewBrowseStatus,
-  { label: string; className: string }
+  { label: string; tone: BadgeTone }
 > = {
-  due: { label: '到期', className: 'border-warning-line bg-warning-surface text-warning' },
-  reviewed: { label: '已复习', className: 'border-success-line bg-success-surface text-success' },
-  tomorrow: { label: '明天到期', className: 'border-accent-line bg-accent-surface text-accent' },
-  new: { label: '新卡', className: 'border-brand bg-brand/10 text-brand' },
+  due: { label: '到期', tone: 'warning' },
+  reviewed: { label: '已复习', tone: 'success' },
+  tomorrow: { label: '明天到期', tone: 'accent' },
+  new: { label: '新卡', tone: 'brand' },
 };
 
 function countStatus(items: ReviewBrowseItem[], status: ReviewBrowseStatus): number {
@@ -75,7 +76,7 @@ export function ReviewBrowsePanel({ browse }: Props) {
             }}
             placeholder="筛选题干或来源"
             aria-label="筛选今日待复习"
-            className="h-9 w-56 rounded-control border border-line-strong bg-surface px-3 text-body text-ink placeholder:text-subtle focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
+            className="control-md w-56 rounded-control border border-line-strong bg-surface px-3 text-body text-ink placeholder:text-subtle"
           />
           {keyword ? (
             <button
@@ -84,7 +85,7 @@ export function ReviewBrowsePanel({ browse }: Props) {
                 setKeyword('');
                 setShown({});
               }}
-              className="inline-flex h-9 items-center rounded-control border border-line-strong px-3 text-meta text-muted hover:bg-canvas hover:text-ink"
+              className="app-btn app-btn-secondary control-md"
             >
               清除
             </button>
@@ -103,7 +104,7 @@ export function ReviewBrowsePanel({ browse }: Props) {
         const remaining = group.filtered.length - visibleItems.length;
 
         return (
-          <div key={group.key} className="mt-3 rounded-card border border-line bg-surface p-4">
+          <div key={group.key} className="mt-4 rounded-card border border-line bg-surface p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <button
@@ -112,31 +113,23 @@ export function ReviewBrowsePanel({ browse }: Props) {
                   onClick={() =>
                     setExpanded((current) => ({ ...current, [group.key]: !current[group.key] }))
                   }
-                  className="inline-flex h-8 items-center gap-1 rounded-control border border-line-strong bg-surface px-2 text-meta text-muted hover:bg-canvas hover:text-ink"
+                  className="app-btn app-btn-secondary control-sm"
                 >
                   <span aria-hidden>{isExpanded ? '▾' : '▸'}</span>
                   {isExpanded ? '收起' : '展开'}
                 </button>
-                <h3 className="text-body font-semibold text-ink">{group.title}</h3>
+                <h3 className="text-section font-semibold text-ink">{group.title}</h3>
                 <span className="text-meta app-subtle">（{group.hint}）</span>
-                <span className="rounded-full border border-line bg-canvas px-3 py-1 text-meta app-subtle">
+                <Badge tone="neutral">
                   共 {group.items.length} 项
                   {normalizedKeyword ? ` · 匹配 ${group.filtered.length}` : ''}
-                </span>
+                </Badge>
               </div>
               <div className="flex flex-wrap items-center gap-1.5 text-meta">
-                <span className="rounded border border-warning-line bg-warning-surface px-2 py-0.5 text-warning">
-                  到期 {due}
-                </span>
-                <span className="rounded border border-success-line bg-success-surface px-2 py-0.5 text-success">
-                  已复习 {reviewed}
-                </span>
-                <span className="rounded border border-accent-line bg-accent-surface px-2 py-0.5 text-accent">
-                  明天到期 {tomorrow}
-                </span>
-                <span className="rounded border border-brand bg-brand/10 px-2 py-0.5 text-brand">
-                  新卡 {fresh}
-                </span>
+                <Badge tone="warning">到期 {due}</Badge>
+                <Badge tone="success">已复习 {reviewed}</Badge>
+                <Badge tone="accent">明天到期 {tomorrow}</Badge>
+                <Badge tone="brand">新卡 {fresh}</Badge>
               </div>
             </div>
 
@@ -155,7 +148,7 @@ export function ReviewBrowsePanel({ browse }: Props) {
                     return (
                       <li
                         key={`${item.kind}-${item.itemId}`}
-                        className="rounded-control border border-line bg-canvas px-3 py-2"
+                        className="rounded-control border border-line bg-canvas px-4 py-3"
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-meta app-subtle">
@@ -165,9 +158,7 @@ export function ReviewBrowsePanel({ browse }: Props) {
                                 : '题'
                               : '闪卡'}
                           </span>
-                          <span className={`rounded border px-2 py-0.5 text-meta ${meta.className}`}>
-                            {meta.label}
-                          </span>
+                          <Badge tone={meta.tone}>{meta.label}</Badge>
                         </div>
                         <p className="mt-1 line-clamp-2 text-body leading-5 text-ink">
                           {item.summary}
@@ -178,12 +169,9 @@ export function ReviewBrowsePanel({ browse }: Props) {
                           </p>
                         ) : null}
                         {href ? (
-                          <Link
-                            href={href}
-                            className="mt-1 inline-flex text-meta text-brand hover:underline"
-                          >
+                          <AppLink href={href} className="mt-1 inline-flex text-meta">
                             查看原文
-                          </Link>
+                          </AppLink>
                         ) : null}
                       </li>
                     );
@@ -199,7 +187,7 @@ export function ReviewBrowsePanel({ browse }: Props) {
                             [group.key]: (current[group.key] ?? PAGE_SIZE) + PAGE_SIZE,
                           }))
                         }
-                        className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-4 text-meta text-muted hover:bg-canvas hover:text-ink"
+                        className="app-btn app-btn-secondary control-sm px-4"
                       >
                         显示更多（剩余 {remaining} 项）
                       </button>

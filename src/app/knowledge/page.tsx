@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
-import Link from 'next/link';
+import { AppLink } from '@/components/app-link';
 import { listDocumentsForKnowledge } from '@/lib/documents';
 import { listAllKnowledgePoints } from '@/lib/extract/knowledge';
 import { listFlashcardSourceIds } from '@/lib/flashcards/repository';
@@ -42,30 +42,24 @@ export default async function KnowledgePage({
       </header>
 
       {initialTags.length > 0 ? (
-        <div className="mt-3 flex flex-wrap items-center gap-3 rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
+        <div className="mt-4 flex flex-wrap items-center gap-3 rounded-control border border-line bg-canvas px-3 py-2 text-meta app-muted">
           <span>来自概览的标签筛选：{initialTags.join(' + ')}</span>
-          <Link href="/overview" className="underline decoration-line-strong underline-offset-4 hover:decoration-ink">
-            返回概览
-          </Link>
-          <Link
+          <AppLink href="/overview">返回概览</AppLink>
+          <AppLink
             href={`/knowledge${initialDocument !== 'all' ? `?document=${encodeURIComponent(initialDocument)}` : ''}`}
-            className="underline decoration-line-strong underline-offset-4 hover:decoration-ink"
           >
             清除标签筛选
-          </Link>
+          </AppLink>
         </div>
       ) : null}
 
       {documents.length === 0 ? (
-        <div className="mt-6 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
+        <div className="mt-4 rounded-card border border-dashed border-line-strong bg-surface px-6 py-12 text-center">
           <p className="text-body font-medium text-ink">知识库还是空的</p>
           <p className="mt-1 text-body app-subtle">先导入资料，再在文档分组中抽取知识点。</p>
-          <Link
-            href="/documents"
-            className="mt-4 inline-flex h-10 items-center rounded-control bg-brand px-5 text-body font-medium text-brand-contrast hover:bg-brand/85"
-          >
+          <AppLink href="/documents" className="app-btn app-btn-primary control-lg mt-4">
             去导入资料
-          </Link>
+          </AppLink>
         </div>
       ) : (
         <KnowledgeExplorer
