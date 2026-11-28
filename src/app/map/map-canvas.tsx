@@ -70,6 +70,12 @@ type CandidateDraft = {
   targetNodeId: number;
 };
 
+type MergeDecision = 'append' | 'keep' | 'replace';
+
+function candidateMergeKey(candidate: ResourceCandidate, targetNodeId: number): string {
+  return `${candidate.url.trim().toLowerCase()}|${targetNodeId}`;
+}
+
 type Viewport = { x: number; y: number; scale: number };
 
 type NodeDragState = {
@@ -307,6 +313,7 @@ export function MapCanvas({
   const [candidateKeyword, setCandidateKeyword] = useState('');
   const [collapsedGroups, setCollapsedGroups] = useState<number[]>([]);
   const [crossDuplicateMode, setCrossDuplicateMode] = useState<'skip' | 'merge' | 'write'>('skip');
+  const [mergeDecisions, setMergeDecisions] = useState<Record<string, MergeDecision>>({});
 
   const [resourcePage, setResourcePage] = useState(1);
   const [resourceEditId, setResourceEditId] = useState<number | null>(null);
@@ -578,6 +585,24 @@ export function MapCanvas({
       (candidateDrafts ?? []).filter(
         (draft) => draft.checked && duplicateForCandidate(draft.candidate, draft.targetNodeId),
       ).length,
+    [candidateDrafts, duplicateForCandidate],
+  );
+
+  const candidateDuplicates = useMemo(
+    () =>
+      (candidateDrafts ?? [])
+        .map((draft, index) => ({
+          draft,
+          index,
+          hit: duplicateForCandidate(draft.candidate, draft.targetNodeId),
+        }))
+        .filter(
+          (item): item is {
+            draft: CandidateDraft;
+            index: number;
+            hit: { nodeId: number; nodeTitle: string; resourceId: number; note: string };
+          } => item.draft.checked && item.hit !== null,
+        ),
     [candidateDrafts, duplicateForCandidate],
   );
 
@@ -1744,6 +1769,7 @@ export function MapCanvas({
       setCandidateKeyword('');
       setCollapsedGroups([]);
       setCrossDuplicateMode('skip');
+      setMergeDecisions({});
       setCandidateDrafts(
         data.candidates.map((candidate) => ({
           candidate,
@@ -1834,9 +1860,18 @@ export function MapCanvas({
       let merged = 0;
       if (crossDuplicateMode === 'merge') {
         for (const { draft, hit } of duplicates) {
+          const decision =
+            mergeDecisions[candidateMergeKey(draft.candidate, draft.targetNodeId)] ?? 'append';
+          if (decision === 'keep') continue;
           const extra = (draft.candidate.note ?? '').trim();
-          if (!extra || hit.note.includes(extra)) continue;
-          const nextNote = (hit.note ? `${hit.note} / ${extra}` : extra).slice(0, 240);
+          let nextNote: string;
+          if (decision === 'replace') {
+            nextNote = extra.slice(0, 240);
+          } else {
+            if (!extra || hit.note.includes(extra)) continue;
+            nextNote = (hit.note ? `${hit.note} / ${extra}` : extra).slice(0, 240);
+          }
+          if (nextNote === hit.note) continue;
           const mergeResponse = await fetch(`/api/map/${map.id}/resources`, {
             method: 'PATCH',
             headers: { 'content-type': 'application/json' },
@@ -3325,6 +3360,52 @@ export function MapCanvas({
               </label>
             </div>
 
+            {crossDuplicateMode === 'merge' && candidateDuplicates.length > 0 ? (
+              <div className="mt-2 max-h-48 overflow-y-auto rounded-control border border-warning-line bg-warning-surface/40 px-3 py-2">
+                <p className="text-meta font-medium text-ink">
+                  合并预览（{candidateDuplicates.length}）
+                </p>
+                <ul className="mt-1 space-y-2">
+                  {candidateDuplicates.map(({ draft, index, hit }) => {
+                    const key = candidateMergeKey(draft.candidate, draft.targetNodeId);
+                    const decision = mergeDecisions[key] ?? 'append';
+                    return (
+                      <li
+                        key={`${index}-${hit.resourceId}`}
+                        className="rounded-control border border-line bg-surface px-2 py-1.5"
+                      >
+                        <p className="break-all text-body text-ink">{draft.candidate.title}</p>
+                        <p className="text-meta app-subtle">已存在于「{hit.nodeTitle}」</p>
+                        <p className="mt-1 break-words text-meta app-muted">
+                          现有备注：{hit.note || '（空）'}
+                        </p>
+                        <p className="break-words text-meta app-muted">
+                          候选备注：{(draft.candidate.note ?? '').trim() || '（空）'}
+                        </p>
+                        <label className="mt-1 flex items-center gap-1.5 text-meta app-subtle">
+                          处理
+                          <select
+                            value={decision}
+                            onChange={(event) =>
+                              setMergeDecisions((current) => ({
+                                ...current,
+                                [key]: event.target.value as MergeDecision,
+                              }))
+                            }
+                            className="control-sm rounded-control border border-line-strong bg-surface px-2 text-ink"
+                          >
+                            <option value="append">追加候选备注</option>
+                            <option value="keep">保留原备注</option>
+                            <option value="replace">用候选备注替换</option>
+                          </select>
+                        </label>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ) : null}
+
             <div className="mt-3 max-h-[52vh] space-y-3 overflow-y-auto">
               {candidateGroups.length === 0 ? (
                 <p className="rounded-control border border-dashed border-line-strong px-3 py-6 text-center text-body app-subtle">
@@ -3452,6 +3533,7 @@ export function MapCanvas({
                   setCandidateKeyword('');
                   setCollapsedGroups([]);
                   setCrossDuplicateMode('skip');
+                  setMergeDecisions({});
                 }}
                 className="app-btn app-btn-secondary control-md"
               >
