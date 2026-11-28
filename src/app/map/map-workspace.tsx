@@ -2,7 +2,7 @@
 
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import type {
   LearningMap,
   LocationOption,
@@ -20,6 +20,15 @@ import {
 import { locationToFocusToken } from '@/lib/source-location';
 
 const FREE_MODE_KEY = 'learnbase.map.freeMode';
+
+type DisplayMode = 'normal' | 'free' | 'sprint';
+
+/** 地图显示模式：正常 / 自由模式（隐藏锁）/ 冲刺（隐藏锁 + 淡化完成）。 */
+const DISPLAY_MODE_OPTIONS: Array<{ value: DisplayMode; label: string; hint: string }> = [
+  { value: 'normal', label: '正常', hint: '显示锁与完成状态' },
+  { value: 'free', label: '自由模式', hint: '隐藏全部锁，所有节点可直接进入' },
+  { value: 'sprint', label: '冲刺', hint: '隐藏锁并淡化已完成节点，便于复习冲刺' },
+];
 
 type DocumentOption = { id: number; filename: string };
 
@@ -109,18 +118,22 @@ function MiniProgress({ node, readerUnit }: { node: MapNodeRecord; readerUnit: n
 
 type NodeVisualState = 'locked' | 'done' | 'next' | 'idle';
 
-/** 节点卡视觉：锁定灰红、完成绿、下一步高亮描边。 */
-function nodeCardClass(state: NodeVisualState): string {
+/** 节点卡视觉：锁定灰红、完成绿、下一步高亮描边；冲刺模式淡化已完成节点。 */
+function nodeCardClass(state: NodeVisualState, dimmed = false): string {
   const base =
     'flex h-16 w-full items-center gap-2 rounded-control border px-2.5 text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand';
-  if (state === 'locked') return `${base} border-danger-line bg-danger-surface/50 text-muted hover:bg-danger-surface`;
-  if (state === 'done') return `${base} border-success-line bg-success-surface text-ink`;
-  if (state === 'next') return `${base} border-brand bg-brand/5 text-ink ring-2 ring-brand/40`;
-  return `${base} border-line bg-surface text-ink hover:border-line-strong hover:bg-canvas`;
+  const dim = dimmed ? ' opacity-60' : '';
+  if (state === 'locked') return `${base} border-danger-line bg-danger-surface/50 text-muted hover:bg-danger-surface${dim}`;
+  if (state === 'done') return `${base} border-success-line bg-success-surface text-ink${dim}`;
+  if (state === 'next') return `${base} border-brand bg-brand/5 text-ink ring-2 ring-brand/40${dim}`;
+  return `${base} border-line bg-surface text-ink hover:border-line-strong hover:bg-canvas${dim}`;
 }
 
-/** 轨道内相邻节点之间的 SVG 正交折线（固定生成，不做自动布线）。 */
-function TrackConnector() {
+/**
+ * 轨道内相邻节点之间的 SVG 正交折线（固定生成，不做自动布线）。
+ * bound = 下一节点已绑定原文位置，在折线拐点处加一个圆点，提示可溯源。
+ */
+function TrackConnector({ bound }: { bound: boolean }) {
   return (
     <div className="flex h-6 items-center justify-center" aria-hidden>
       <svg width="28" height="24" viewBox="0 0 28 24" fill="none" className="text-warning">
@@ -131,6 +144,7 @@ function TrackConnector() {
           strokeLinejoin="round"
           strokeLinecap="round"
         />
+        {bound ? <circle cx="20" cy="12" r="2.5" className="fill-brand" /> : null}
       </svg>
     </div>
   );
@@ -212,7 +226,7 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
   const [addBusy, setAddBusy] = useState(false);
   const [addError, setAddError] = useState<string | null>(null);
 
-  const [freeMode, setFreeMode] = useState(false);
+  const [displayMode, setDisplayMode] = useState<DisplayMode>('normal');
   const [focusNodeId, setFocusNodeId] = useState<number | null>(null);
 
   const [readerUnit, setReaderUnit] = useState<number | null>(null);
@@ -236,6 +250,7 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
   const [bindingTarget, setBindingTarget] = useState<MapNodeRecord | null>(null);
 
   const nodes = map?.nodes ?? [];
+  const freeMode = displayMode !== 'normal';
   const zones = useMemo(() => buildZones(nodes), [nodes]);
   const locks = useMemo(() => computeLocks(nodes, freeMode), [nodes, freeMode]);
   const nextStep = useMemo(() => nextStepForMap(nodes, freeMode), [nodes, freeMode]);
@@ -244,6 +259,17 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
     [nodes, focusNodeId],
   );
   const focusLock = focusNode ? locks.get(focusNode.id) ?? null : null;
+  // 聚焦面板内的「本章 AI 绑定」：小节向上回溯到所属章。
+  const focusChapter = useMemo(() => {
+    let current: MapNodeRecord | undefined = focusNode ?? undefined;
+    let guard = 0;
+    while (current && current.level !== 'chapter' && guard < 10) {
+      const parentId: number | null = current.parentId;
+      current = parentId === null ? undefined : nodes.find((item) => item.id === parentId);
+      guard += 1;
+    }
+    return current && current.level === 'chapter' ? current : null;
+  }, [focusNode, nodes]);
 
   const mapIds = useMemo(() => new Set(maps.map((item) => item.documentId)), [maps]);
 
@@ -262,19 +288,21 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
     }
   }, [map?.documentId, map?.updatedAt]);
 
-  // 自由模式：隐藏全部锁，刷新后保持（localStorage）。
+  // 显示模式：正常 / 自由模式 / 冲刺，刷新后保持（localStorage）。
   useEffect(() => {
     try {
-      setFreeMode(window.localStorage.getItem(FREE_MODE_KEY) === '1');
+      const raw = window.localStorage.getItem(FREE_MODE_KEY);
+      setDisplayMode(raw === '2' ? 'sprint' : raw === '1' || raw === 'free' ? 'free' : 'normal');
     } catch {
-      setFreeMode(false);
+      setDisplayMode('normal');
     }
   }, []);
 
-  function updateFreeMode(next: boolean) {
-    setFreeMode(next);
+  function updateDisplayMode(next: DisplayMode) {
+    setDisplayMode(next);
     try {
-      window.localStorage.setItem(FREE_MODE_KEY, next ? '1' : '0');
+      if (next === 'normal') window.localStorage.removeItem(FREE_MODE_KEY);
+      else window.localStorage.setItem(FREE_MODE_KEY, next === 'sprint' ? '2' : '1');
     } catch {
       // localStorage 不可用时仅当前会话生效。
     }
@@ -697,8 +725,47 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
     }
   }
 
+  /** 方向键在轨道内上下、跨轨道左右移动焦点；Enter / Space 由 button 原生打开面板。 */
+  function handleNodeKeyDown(
+    event: ReactKeyboardEvent<HTMLButtonElement>,
+    zoneIndex: number,
+    trackIndex: number,
+    nodeIndex: number,
+  ) {
+    const deltas: Record<string, [number, number, number]> = {
+      ArrowUp: [0, 0, -1],
+      ArrowDown: [0, 0, 1],
+      ArrowLeft: [0, -1, 0],
+      ArrowRight: [0, 1, 0],
+    };
+    const delta = deltas[event.key];
+    if (!delta) return;
+
+    event.preventDefault();
+    const zone = zoneIndex + delta[0];
+    const track = trackIndex + delta[1];
+    const index = nodeIndex + delta[2];
+    const selector = `[data-map-zone="${zone}"][data-map-track="${track}"][data-map-node="${index}"]`;
+    let target = document.querySelector<HTMLButtonElement>(selector);
+
+    // 左右移动时相邻轨道节点更短，则落到该轨道最后一个节点。
+    if (!target && delta[1] !== 0) {
+      const inTrack = document.querySelectorAll<HTMLButtonElement>(
+        `[data-map-zone="${zone}"][data-map-track="${track}"]`,
+      );
+      target = inTrack[inTrack.length - 1] ?? null;
+    }
+
+    target?.focus();
+  }
+
   /** 单个节点卡（一行 64px）：序号 + 标题 + 难度徽标 + 完成状态。 */
-  function renderNodeCard(node: MapNodeRecord) {
+  function renderNodeCard(
+    node: MapNodeRecord,
+    zoneIndex: number,
+    trackIndex: number,
+    nodeIndex: number,
+  ) {
     const info = locks.get(node.id);
     const isNext = nextStep?.node.id === node.id;
     const state: NodeVisualState = info?.locked
@@ -708,13 +775,18 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
         : isNext
           ? 'next'
           : 'idle';
+    const dimmed = displayMode === 'sprint' && node.doneByUser;
 
     return (
       <button
         type="button"
         onClick={() => requestFocus(node)}
-        className={nodeCardClass(state)}
+        onKeyDown={(event) => handleNodeKeyDown(event, zoneIndex, trackIndex, nodeIndex)}
+        className={nodeCardClass(state, dimmed)}
         title={node.title}
+        data-map-zone={zoneIndex}
+        data-map-track={trackIndex}
+        data-map-node={nodeIndex}
         aria-label={`${LEVEL_LABELS[node.level]} ${node.title}（${stateLabel(state)}）`}
       >
         <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full border border-line bg-canvas text-meta app-subtle">
@@ -742,7 +814,12 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
   }
 
   /** 一条轨道：节 + 其下小节自上而下排列，节点间用 SVG 正交折线连接。 */
-  function renderTrack(track: Track<MapNodeRecord>, chapter: MapNodeRecord) {
+  function renderTrack(
+    track: Track<MapNodeRecord>,
+    chapter: MapNodeRecord,
+    zoneIndex: number,
+    trackIndex: number,
+  ) {
     if (!track.section) {
       return (
         <button
@@ -761,8 +838,15 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
       <div key={`track-${track.section.id}`} className="flex w-72 shrink-0 flex-col">
         {track.nodes.map((node, index) => (
           <div key={node.id} className="flex flex-col">
-            {index > 0 ? <TrackConnector /> : null}
-            {renderNodeCard(node)}
+            {index > 0 ? (
+              <TrackConnector
+                bound={Boolean(
+                  (track.nodes[index - 1].documentId && track.nodes[index - 1].location) ||
+                    (node.documentId && node.location),
+                )}
+              />
+            ) : null}
+            {renderNodeCard(node, zoneIndex, trackIndex, index)}
           </div>
         ))}
       </div>
@@ -865,14 +949,29 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
       ) : (
         <>
           <div className="mt-4 flex flex-wrap items-center gap-3">
-            <label className="inline-flex cursor-pointer items-center gap-2 rounded-control border border-line bg-surface px-3 py-1.5 text-meta text-ink">
-              <input
-                type="checkbox"
-                checked={freeMode}
-                onChange={(event) => updateFreeMode(event.target.checked)}
-              />
-              自由模式（隐藏锁）
-            </label>
+            <span className="text-meta app-subtle">显示模式</span>
+            <div
+              role="group"
+              aria-label="地图显示模式"
+              className="inline-flex items-center rounded-control border border-line bg-surface p-0.5 text-meta"
+            >
+              {DISPLAY_MODE_OPTIONS.map((option) => (
+                <button
+                  key={option.value}
+                  type="button"
+                  aria-pressed={displayMode === option.value}
+                  title={option.hint}
+                  onClick={() => updateDisplayMode(option.value)}
+                  className={`inline-flex h-7 items-center rounded-[6px] px-2.5 transition-colors ${
+                    displayMode === option.value
+                      ? 'bg-brand text-brand-contrast'
+                      : 'text-muted hover:bg-canvas hover:text-ink'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
             <span className="flex flex-wrap items-center gap-3 text-meta app-subtle">
               <span className="inline-flex items-center gap-1">
                 <StatusIcon state="locked" />
@@ -883,8 +982,12 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
                 已完成
               </span>
               <span className="inline-flex items-center gap-1">
-                <span className="h-2 w-2 rounded-full bg-brand" aria-hidden />
+                <span className="h-3 w-4 rounded-sm border border-brand bg-brand/10" aria-hidden />
                 下一步
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-1.5 w-1.5 rounded-full bg-brand" aria-hidden />
+                折线圆点 = 该段有原文绑定
               </span>
             </span>
           </div>
@@ -955,7 +1058,9 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
                 </div>
 
                 <div className="flex items-start gap-4 overflow-x-auto px-4 pb-2 pt-6">
-                  {zone.tracks.map((track) => renderTrack(track, zone.chapter))}
+                  {zone.tracks.map((track, trackIndex) =>
+                    renderTrack(track, zone.chapter, zoneIndex, trackIndex),
+                  )}
                   <button
                     type="button"
                     disabled={busy}
@@ -1074,14 +1179,14 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
               ) : (
                 <span className="text-meta app-subtle">未绑定原文位置</span>
               )}
-              {focusNode.level === 'chapter' ? (
+              {focusChapter ? (
                 <button
                   type="button"
                   disabled={busy}
-                  onClick={() => void openBind(focusNode)}
+                  onClick={() => void openBind(focusChapter)}
                   className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5 disabled:opacity-60"
                 >
-                  AI 绑定
+                  本章 AI 绑定建议
                 </button>
               ) : null}
               {focusNode.progress.bindingCount > 0 ? (
@@ -1103,6 +1208,88 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
                 </button>
               ) : null}
             </div>
+
+            {bindTarget && focusChapter && bindTarget.id === focusChapter.id ? (
+              <div className="mt-3 rounded-control border border-brand/40 bg-brand/5 px-3 py-2">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-body font-medium text-ink">AI 绑定建议 · {bindTarget.title}</p>
+                    <p className="mt-0.5 text-meta app-subtle">
+                      仅处理本章，建议只绑定到本章小节；勾选后确认写入。
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={bindApplyBusy}
+                    onClick={() => setBindTarget(null)}
+                    className="shrink-0 text-meta app-subtle hover:text-ink"
+                  >
+                    收起
+                  </button>
+                </div>
+
+                {bindLoading ? <p className="mt-2 text-meta app-muted">正在生成建议…</p> : null}
+                {bindError ? <p className="mt-2 text-meta text-danger">{bindError}</p> : null}
+                {!bindLoading && !bindError && bindSuggestions.length === 0 ? (
+                  <p className="mt-2 text-meta app-subtle">AI 未给出可用的绑定建议。</p>
+                ) : null}
+
+                {bindSuggestions.length > 0 ? (
+                  <>
+                    <ul className="mt-2 max-h-56 space-y-2 overflow-y-auto">
+                      {bindSuggestions.map((suggestion) => {
+                        const key = suggestionKey(suggestion);
+                        return (
+                          <li
+                            key={key}
+                            className="flex items-start gap-2 rounded-control border border-line bg-surface px-3 py-2"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={bindSelected.includes(key)}
+                              onChange={() =>
+                                setBindSelected((current) =>
+                                  current.includes(key)
+                                    ? current.filter((value) => value !== key)
+                                    : [...current, key],
+                                )
+                              }
+                              className="mt-1"
+                              aria-label={`绑定 ${suggestion.itemTitle}`}
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-body text-ink">{suggestion.itemTitle}</p>
+                              <p className="mt-1 text-meta app-subtle">
+                                {ITEM_TYPE_LABELS[suggestion.itemType]} → {suggestion.nodeTitle}
+                                {suggestion.reason ? ` · ${suggestion.reason}` : ''}
+                              </p>
+                            </div>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                    <div className="mt-2 flex justify-end gap-2">
+                      <button
+                        type="button"
+                        disabled={bindApplyBusy}
+                        onClick={() => setBindTarget(null)}
+                        className="inline-flex h-8 items-center rounded-control border border-line-strong bg-surface px-3 text-meta text-muted hover:bg-canvas"
+                      >
+                        取消
+                      </button>
+                      <button
+                        type="button"
+                        disabled={bindLoading || bindApplyBusy || bindSelected.length === 0}
+                        onClick={() => void confirmBindings()}
+                        className="inline-flex h-8 items-center rounded-control bg-brand px-3 text-meta font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
+                      >
+                        {bindApplyBusy ? '写入中…' : `确认写入（${bindSelected.length}）`}
+                      </button>
+                    </div>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
 
             <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-line pt-3">
               <span className="text-meta app-subtle">调整顺序</span>
@@ -1288,77 +1475,6 @@ export function MapWorkspace({ maps, map, documents, searchAvailable, locations 
                 </div>
               </div>
             )}
-          </div>
-        </div>
-      ) : null}
-
-      {bindTarget ? (
-        <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
-          <div className="w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-card">
-            <h3 className="text-body font-semibold text-ink">AI 绑定建议</h3>
-            <p className="mt-1 text-meta app-subtle">
-              当前章：{bindTarget.title}。仅处理这一章：建议只绑定到本章下的小节，勾选后确认写入。
-            </p>
-
-            {bindLoading ? <p className="mt-4 text-body app-muted">正在生成建议…</p> : null}
-            {bindError ? <p className="mt-3 text-meta text-danger">{bindError}</p> : null}
-            {!bindLoading && !bindError && bindSuggestions.length === 0 ? (
-              <p className="mt-4 text-body app-subtle">AI 未给出可用的绑定建议。</p>
-            ) : null}
-
-            {bindSuggestions.length > 0 ? (
-              <ul className="mt-3 max-h-80 space-y-2 overflow-y-auto">
-                {bindSuggestions.map((suggestion) => {
-                  const key = suggestionKey(suggestion);
-                  return (
-                    <li
-                      key={key}
-                      className="flex items-start gap-2 rounded-control border border-line bg-canvas px-3 py-2"
-                    >
-                      <input
-                        type="checkbox"
-                        checked={bindSelected.includes(key)}
-                        onChange={() =>
-                          setBindSelected((current) =>
-                            current.includes(key)
-                              ? current.filter((value) => value !== key)
-                              : [...current, key],
-                          )
-                        }
-                        className="mt-1"
-                        aria-label={`绑定 ${suggestion.itemTitle}`}
-                      />
-                      <div className="min-w-0 flex-1">
-                        <p className="text-body text-ink">{suggestion.itemTitle}</p>
-                        <p className="mt-1 text-meta app-subtle">
-                          {ITEM_TYPE_LABELS[suggestion.itemType]} → {suggestion.nodeTitle}
-                          {suggestion.reason ? ` · ${suggestion.reason}` : ''}
-                        </p>
-                      </div>
-                    </li>
-                  );
-                })}
-              </ul>
-            ) : null}
-
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                disabled={bindApplyBusy}
-                onClick={() => setBindTarget(null)}
-                className="inline-flex h-9 items-center rounded-control border border-line-strong px-4 text-body text-muted hover:bg-canvas"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                disabled={bindLoading || bindApplyBusy || bindSelected.length === 0}
-                onClick={() => void confirmBindings()}
-                className="inline-flex h-9 items-center rounded-control bg-brand px-4 text-body font-medium text-brand-contrast hover:bg-brand/85 disabled:opacity-60"
-              >
-                {bindApplyBusy ? '写入中…' : `确认写入（${bindSelected.length}）`}
-              </button>
-            </div>
           </div>
         </div>
       ) : null}
