@@ -19,6 +19,7 @@ import { Badge } from '@/components/badge';
 import { ManualResourceForm } from './manual-resource-form';
 import { computeLocks, nextStepForMap } from '@/lib/map/next-step';
 import { layoutTree, ROOT_ID, type Box } from '@/lib/map/layout';
+import type { ResourceCandidate } from '@/lib/map/resource-ai';
 import { locationToFocusToken } from '@/lib/source-location';
 import {
   SEARCH_CHANNEL_HINT,
@@ -44,6 +45,7 @@ type Props = {
   notes: MapNoteRecord[];
   searchAvailable: boolean;
   searchChannel: SearchChannel | null;
+  aiConfigured: boolean;
   locations: LocationOption[];
 };
 
@@ -51,6 +53,12 @@ type AddTarget = {
   parentId: number | null;
   parentTitle: string | null;
   level: MapLevel;
+};
+
+type CandidateDraft = {
+  candidate: ResourceCandidate;
+  checked: boolean;
+  targetNodeId: number;
 };
 
 type Viewport = { x: number; y: number; scale: number };
@@ -260,7 +268,14 @@ function difficultyClass(value: number): string {
   return 'border-danger-line bg-danger-surface text-danger';
 }
 
-export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchChannel, locations }: Props) {
+export function MapCanvas({
+  map,
+  notes: initialNotes,
+  searchAvailable,
+  searchChannel,
+  aiConfigured,
+  locations,
+}: Props) {
   const router = useRouter();
 
   const [error, setError] = useState<string | null>(null);
@@ -268,9 +283,12 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
   const [busy, setBusy] = useState(false);
 
   const [resourceLevel, setResourceLevel] = useState<MapLevel>('chapter');
-  const [resourceBusy, setResourceBusy] = useState(false);
   const [resourceNotice, setResourceNotice] = useState<string | null>(null);
   const [resourceTarget, setResourceTarget] = useState<MapNodeRecord | null>(null);
+  const [candidateDrafts, setCandidateDrafts] = useState<CandidateDraft[] | null>(null);
+  const [candidateLoading, setCandidateLoading] = useState(false);
+  const [candidateSaving, setCandidateSaving] = useState(false);
+  const [candidateNote, setCandidateNote] = useState<string | null>(null);
 
   const [editTarget, setEditTarget] = useState<MapNodeRecord | null>(null);
   const [editTitle, setEditTitle] = useState('');
@@ -413,6 +431,44 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
     },
     [childrenIds],
   );
+
+  const subsectionNodes = useMemo(
+    () => nodes.filter((node) => node.level === 'subsection'),
+    [nodes],
+  );
+  const defaultSubsectionFor = useCallback(
+    (nodeId: number): number => {
+      const node = nodeById.get(nodeId);
+      if (node?.level === 'subsection') return node.id;
+      const descendant = descendantIds(nodeId)
+        .map((id) => nodeById.get(id))
+        .find((item) => item?.level === 'subsection');
+      return descendant?.id ?? subsectionNodes[0]?.id ?? 0;
+    },
+    [nodeById, descendantIds, subsectionNodes],
+  );
+
+  const candidateGroups = useMemo(() => {
+    if (!candidateDrafts) return [];
+    const groups = new Map<
+      number,
+      { nodeId: number; title: string; level: MapLevel; items: Array<{ draft: CandidateDraft; index: number }> }
+    >();
+
+    candidateDrafts.forEach((draft, index) => {
+      const node = nodeById.get(draft.candidate.nodeId);
+      const existing = groups.get(draft.candidate.nodeId) ?? {
+        nodeId: draft.candidate.nodeId,
+        title: node?.title ?? '未知节点',
+        level: node?.level ?? 'subsection',
+        items: [],
+      };
+      existing.items.push({ draft, index });
+      groups.set(draft.candidate.nodeId, existing);
+    });
+
+    return [...groups.values()];
+  }, [candidateDrafts, nodeById]);
 
   // DOM/键盘顺序按树深度优先，保证 Tab 顺序与思维导图结构一致。
   const renderNodes = useMemo(() => {
@@ -1508,70 +1564,134 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
     }
   }
 
-  /** 按层级分批（默认章级）搜索外部资源；失败只提示，不影响地图。 */
-  async function searchResources() {
-    if (!map) return;
-    if (!searchAvailable) {
+  /** 生成候选草稿（不写库）：AI 搜索或 AI 挑资源。 */
+  async function requestCandidates(
+    mode: 'search' | 'ai_pick',
+    options: { level?: MapLevel; nodeIds?: number[] } = {},
+  ) {
+    if (subsectionNodes.length === 0) {
+      setResourceNotice('地图还没有小节节点，请先补充小节后再绑定资源。');
+      return;
+    }
+    if (mode === 'search' && !searchAvailable) {
       setResourceNotice(`联网检索未配置：${SEARCH_CHANNEL_HINT}。`);
       return;
     }
-
-    const targets = nodes.filter((node) => node.level === resourceLevel);
-    if (targets.length === 0) {
-      setResourceNotice('当前层级没有可检索的节点。');
+    if (mode === 'ai_pick' && !aiConfigured) {
+      setResourceNotice('模型未配置，AI 挑资源不可用；请先到设置页配置模型服务商与 Key。');
       return;
     }
 
-    setResourceBusy(true);
+    setCandidateLoading(true);
     setResourceNotice(null);
     setError(null);
+    setCandidateNote(null);
 
-    const groups = new Map<string, number[]>();
-    for (const node of targets) {
-      const key = resourceLevel === 'chapter' ? 'root' : String(node.parentId);
-      const list = groups.get(key) ?? [];
-      list.push(node.id);
-      groups.set(key, list);
-    }
-
-    let added = 0;
-    let failed = 0;
-    let failure: string | null = null;
+    const payload = options.nodeIds?.length
+      ? { mode, nodeIds: options.nodeIds }
+      : { mode, level: options.level ?? resourceLevel };
 
     try {
-      for (const ids of groups.values()) {
-        for (let index = 0; index < ids.length; index += 20) {
-          const slice = ids.slice(index, index + 20);
-          const response = await fetch(`/api/map/${map.id}/resources`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ level: resourceLevel, nodeIds: slice }),
-          });
-          const data = (await response.json().catch(() => null)) as
-            | { ok?: boolean; added?: number; failed?: number; error?: string }
-            | null;
-          if (!response.ok || !data?.ok) {
-            failure = data?.error ?? `检索失败（HTTP ${response.status}）。`;
-            break;
+      const response = await fetch(`/api/map/${map.id}/resources/suggest`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(payload),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | {
+            ok?: boolean;
+            candidates?: ResourceCandidate[];
+            failed?: number;
+            batchCount?: number;
+            maxBatchNodes?: number;
+            error?: string;
           }
-          added += data.added ?? 0;
-          failed += data.failed ?? 0;
-        }
-        if (failure) break;
-      }
-    } catch {
-      failure = '请求失败，请确认本地服务仍在运行。';
-    } finally {
-      setResourceBusy(false);
-    }
+        | null;
 
-    if (failure) {
-      setResourceNotice(failure);
+      if (!response.ok || !data?.ok || !Array.isArray(data.candidates)) {
+        setResourceNotice(data?.error ?? `候选生成失败（HTTP ${response.status}）。`);
+        return;
+      }
+      if (data.candidates.length === 0) {
+        setResourceNotice(
+          data.failed
+            ? `候选生成失败（${data.failed} 批未返回结果），请稍后重试。`
+            : '没有获取到候选资源。',
+        );
+        return;
+      }
+
+      setCandidateDrafts(
+        data.candidates.map((candidate) => ({
+          candidate,
+          checked: true,
+          targetNodeId: defaultSubsectionFor(candidate.nodeId),
+        })),
+      );
+    } catch {
+      setResourceNotice('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setCandidateLoading(false);
+    }
+  }
+
+  function updateCandidate(index: number, patch: Partial<CandidateDraft>) {
+    setCandidateDrafts((current) =>
+      current ? current.map((draft, i) => (i === index ? { ...draft, ...patch } : draft)) : current,
+    );
+  }
+
+  function cancelAllCandidates() {
+    setCandidateDrafts((current) =>
+      current ? current.map((draft) => ({ ...draft, checked: false })) : current,
+    );
+    setCandidateNote('已取消全部勾选，未写入任何资源。');
+  }
+
+  async function confirmCandidates() {
+    if (!candidateDrafts || candidateDrafts.length === 0) return;
+    const selected = candidateDrafts.filter((draft) => draft.checked && draft.targetNodeId > 0);
+    if (selected.length === 0) {
+      setCandidateNote('请至少勾选一条资源，或直接关闭弹层。');
       return;
     }
 
-    setResourceNotice(`已新增 ${added} 条外部资源${failed ? `，${failed} 个节点检索失败` : ''}。`);
-    router.refresh();
+    setCandidateSaving(true);
+    setCandidateNote(null);
+    try {
+      const response = await fetch(`/api/map/${map.id}/resources`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({
+          items: selected.map((draft) => ({
+            nodeId: draft.targetNodeId,
+            title: draft.candidate.title,
+            url: draft.candidate.url,
+            kind: draft.candidate.kind,
+            source: draft.candidate.source,
+            note: draft.candidate.note,
+          })),
+        }),
+      });
+      const data = (await response.json().catch(() => null)) as
+        | { ok?: boolean; added?: number; skipped?: number; error?: string }
+        | null;
+
+      if (!response.ok || !data?.ok) {
+        setCandidateNote(data?.error ?? `写入失败（HTTP ${response.status}）。`);
+        return;
+      }
+
+      setCandidateDrafts(null);
+      setResourceNotice(
+        `已新增 ${data.added ?? 0} 条外部资源${data.skipped ? `，跳过 ${data.skipped} 条` : ''}。`,
+      );
+      router.refresh();
+    } catch {
+      setCandidateNote('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setCandidateSaving(false);
+    }
   }
 
   async function removeResource(resourceId: number) {
@@ -1847,7 +1967,7 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
             id="resource-level"
             value={resourceLevel}
             onChange={(event) => setResourceLevel(event.target.value as MapLevel)}
-            className="h-8 rounded-control border border-line-strong bg-surface px-2 text-meta text-ink"
+            className="control-md rounded-control border border-line-strong bg-surface px-2 text-ink"
           >
             <option value="chapter">章</option>
             <option value="section">节</option>
@@ -1855,20 +1975,44 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
           </select>
           <button
             type="button"
-            disabled={resourceBusy || !searchAvailable}
+            disabled={candidateLoading || !searchAvailable}
             title={
               searchAvailable
                 ? `按所选层级搜索网课/资料（当前通道：${searchChannelLabel(searchChannel)}）`
                 : `联网检索未配置：${SEARCH_CHANNEL_HINT}`
             }
-            onClick={() => void searchResources()}
-            className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5 disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={() => void requestCandidates('search')}
+            className="inline-flex control-sm items-center rounded-control border border-brand px-3 text-brand hover:bg-brand/5 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            {resourceBusy ? '检索中…' : '外部资源'}
+            {candidateLoading ? '生成中…' : 'AI 搜索'}
+          </button>
+          <button
+            type="button"
+            disabled={candidateLoading || !aiConfigured}
+            title={
+              aiConfigured
+                ? '让模型按所选层级推荐网课、书籍、网站或文章（只生成候选，确认后入库）'
+                : '模型未配置：请先到设置页配置模型服务商与 Key'
+            }
+            onClick={() => void requestCandidates('ai_pick')}
+            className="inline-flex control-sm items-center rounded-control border border-accent-line bg-accent-surface px-3 text-accent hover:bg-accent-surface/70 disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            AI 挑资源
           </button>
           {!searchAvailable ? (
             <span className="text-meta app-subtle">
               联网检索未配置：{SEARCH_CHANNEL_HINT}。
+              <Link
+                href="/settings"
+                className="underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+              >
+                去设置
+              </Link>
+            </span>
+          ) : null}
+          {!aiConfigured ? (
+            <span className="text-meta app-subtle">
+              模型未配置，AI 挑资源不可用；
               <Link
                 href="/settings"
                 className="underline decoration-line-strong underline-offset-4 hover:decoration-ink"
@@ -2245,7 +2389,10 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
           <span className="hidden text-meta app-subtle xl:inline">拖动空白平移 · 滚轮缩放 · 框选后拖动批量移动（Shift 拉框追加）/ Delete 删除 · 双击空白加便签</span>
         </div>
 
-        <div className="absolute bottom-3 right-3 flex flex-col items-end gap-2">
+        <div
+          className="absolute bottom-3 right-3 z-50 flex flex-col items-end gap-2"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
           <button
             type="button"
             onClick={() => setOutOfScopeOpen((open) => !open)}
@@ -2253,35 +2400,45 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
           >
             资料之外 · {map.outOfScope.length}
           </button>
-          {outOfScopeOpen ? (
-            <div
-              className="app-pop max-h-64 w-80 overflow-y-auto rounded-card border border-line bg-surface p-3 shadow-popover"
-              onPointerDown={(event) => event.stopPropagation()}
-            >
-              <p className="text-meta app-subtle">资料未覆盖的后续主题（不在地图路线中）。</p>
-              {map.outOfScope.length === 0 ? (
-                <p className="mt-2 text-meta app-subtle">AI 未给出资料之外的主题。</p>
-              ) : (
-                <ul className="mt-2 space-y-2">
-                  {map.outOfScope.map((topic) => (
-                    <li
-                      key={topic.title}
-                      className="rounded-control border border-line bg-canvas px-2 py-1.5"
-                    >
-                      <p className="text-meta font-medium text-ink">{topic.title}</p>
-                      {topic.reason ? <p className="mt-0.5 text-meta app-subtle">{topic.reason}</p> : null}
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          ) : null}
         </div>
 
         <span className="absolute bottom-3 left-3 rounded-full border border-line bg-surface/95 px-2 py-0.5 text-meta app-subtle">
           {Math.round(viewport.scale * 100)}%
         </span>
       </div>
+
+      {outOfScopeOpen ? (
+        <div
+          className="app-pop fixed bottom-20 right-6 z-40 max-h-64 w-80 overflow-y-auto rounded-card border border-line bg-surface p-3 shadow-popover"
+          onPointerDown={(event) => event.stopPropagation()}
+        >
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-meta app-subtle">资料未覆盖的后续主题（不在地图路线中）。</p>
+            <button
+              type="button"
+              onClick={() => setOutOfScopeOpen(false)}
+              className="shrink-0 rounded-control border border-line-strong px-2 py-0.5 text-meta text-muted hover:bg-canvas hover:text-ink"
+            >
+              关闭
+            </button>
+          </div>
+          {map.outOfScope.length === 0 ? (
+            <p className="mt-2 text-meta app-subtle">AI 未给出资料之外的主题。</p>
+          ) : (
+            <ul className="mt-2 space-y-2">
+              {map.outOfScope.map((topic) => (
+                <li
+                  key={topic.title}
+                  className="rounded-control border border-line bg-canvas px-2 py-1.5"
+                >
+                  <p className="text-meta font-medium text-ink">{topic.title}</p>
+                  {topic.reason ? <p className="mt-0.5 text-meta app-subtle">{topic.reason}</p> : null}
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
 
       {undoNote ? (
         <div className="app-pop fixed bottom-6 left-1/2 z-50 flex -translate-x-1/2 items-center gap-3 rounded-control border border-line bg-surface px-4 py-2 text-body shadow-popover">
@@ -2391,6 +2548,19 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
                 className="inline-flex h-8 items-center rounded-control border border-accent-line bg-accent-surface px-3 text-meta text-accent"
               >
                 外部资源 {focusNode.resources.length}
+              </button>
+              <button
+                type="button"
+                disabled={candidateLoading || !aiConfigured}
+                title={
+                  aiConfigured
+                    ? '让模型为当前节点推荐资源（只生成候选，确认后入库）'
+                    : '模型未配置：请先到设置页配置模型服务商与 Key'
+                }
+                onClick={() => void requestCandidates('ai_pick', { nodeIds: [focusNode.id] })}
+                className="inline-flex h-8 items-center rounded-control border border-brand px-3 text-meta text-brand hover:bg-brand/5 disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                AI 挑资源
               </button>
               <button
                 type="button"
@@ -2641,6 +2811,133 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
         </div>
       ) : null}
 
+      {candidateDrafts ? (
+        <div className="fixed inset-0 z-[60] grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
+          <div className="app-pop w-full max-w-2xl rounded-card border border-line bg-surface p-5 shadow-overlay">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-body font-semibold text-ink">资源候选</h3>
+              <Badge tone="neutral">{candidateDrafts.length} 条</Badge>
+            </div>
+            <p className="mt-1 text-meta app-subtle">
+              勾选需要的条目，并可为每条选择目标小节；确认后才写入，未确认不会落库。
+            </p>
+            {candidateDrafts.some((draft) => draft.candidate.source === 'ai_pick') ? (
+              <p className="mt-2 rounded-control border border-warning-line bg-warning-surface px-3 py-2 text-meta text-warning">
+                AI 推荐可能不准确，请挑选后再入库。
+              </p>
+            ) : null}
+
+            <div className="mt-3 max-h-[52vh] space-y-3 overflow-y-auto">
+              {candidateGroups.map((group) => (
+                <div key={group.nodeId} className="rounded-control border border-line bg-canvas p-3">
+                  <p className="text-meta font-medium text-ink">
+                    {group.title}
+                    <span className="ml-2 font-normal app-subtle">
+                      来源节点 · {LEVEL_LABELS[group.level]}
+                    </span>
+                  </p>
+                  <ul className="mt-2 space-y-2">
+                    {group.items.map(({ draft, index }) => (
+                      <li
+                        key={`${index}-${draft.candidate.title}`}
+                        className="rounded-control border border-line bg-surface px-3 py-2"
+                      >
+                        <div className="flex items-start gap-2">
+                          <input
+                            type="checkbox"
+                            checked={draft.checked}
+                            onChange={(event) =>
+                              updateCandidate(index, { checked: event.target.checked })
+                            }
+                            aria-label={`选择资源 ${draft.candidate.title}`}
+                            className="mt-1"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                              {draft.candidate.url ? (
+                                <a
+                                  href={draft.candidate.url}
+                                  target="_blank"
+                                  rel="noreferrer"
+                                  className="break-all text-body text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+                                >
+                                  {draft.candidate.title}
+                                </a>
+                              ) : (
+                                <span className="break-all text-body font-medium text-ink">
+                                  {draft.candidate.title}
+                                </span>
+                              )}
+                              <Badge
+                                tone={draft.candidate.source === 'ai_pick' ? 'accent' : 'neutral'}
+                              >
+                                {draft.candidate.source === 'ai_pick' ? 'AI 推荐' : 'AI 搜索'}
+                              </Badge>
+                              <span className="text-meta app-subtle">{draft.candidate.kind}</span>
+                            </div>
+                            {draft.candidate.note ? (
+                              <p className="mt-1 text-meta app-muted">{draft.candidate.note}</p>
+                            ) : null}
+                          </div>
+                        </div>
+                        <div className="mt-2 flex flex-wrap items-center gap-2 pl-6">
+                          <label className="text-meta app-subtle" htmlFor={`target-${index}`}>
+                            目标小节
+                          </label>
+                          <select
+                            id={`target-${index}`}
+                            value={draft.targetNodeId}
+                            onChange={(event) =>
+                              updateCandidate(index, { targetNodeId: Number(event.target.value) })
+                            }
+                            className="control-sm max-w-full rounded-control border border-line-strong bg-surface px-2 text-ink"
+                          >
+                            {subsectionNodes.map((node) => (
+                              <option key={node.id} value={node.id}>
+                                {node.title}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+
+            {candidateNote ? <p className="mt-2 text-meta text-danger">{candidateNote}</p> : null}
+            <div className="mt-4 flex flex-wrap justify-end gap-2">
+              <button
+                type="button"
+                onClick={cancelAllCandidates}
+                className="app-btn app-btn-secondary control-md"
+              >
+                全部取消
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setCandidateDrafts(null);
+                  setCandidateNote(null);
+                }}
+                className="app-btn app-btn-secondary control-md"
+              >
+                关闭
+              </button>
+              <button
+                type="button"
+                disabled={candidateSaving || !candidateDrafts.some((draft) => draft.checked)}
+                onClick={() => void confirmCandidates()}
+                className="app-btn app-btn-primary control-md"
+              >
+                {candidateSaving ? '写入中…' : '确认入库'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
       {resourceTarget ? (
         <div className="fixed inset-0 z-50 grid place-items-center overflow-y-auto bg-black/30 px-4 py-8">
           <div className="app-pop w-full max-w-lg rounded-card border border-line bg-surface p-5 shadow-overlay">
@@ -2668,17 +2965,27 @@ export function MapCanvas({ map, notes: initialNotes, searchAvailable, searchCha
                     className="flex items-start gap-2 rounded-control border border-line bg-canvas px-3 py-2"
                   >
                     <div className="min-w-0 flex-1">
-                      <a
-                        href={resource.url}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="break-all text-body text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink"
-                      >
-                        {resource.title}
-                      </a>
+                      {resource.url ? (
+                        <a
+                          href={resource.url}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="break-all text-body text-ink underline decoration-line-strong underline-offset-4 hover:decoration-ink"
+                        >
+                          {resource.title}
+                        </a>
+                      ) : (
+                        <span className="break-all text-body font-medium text-ink">
+                          {resource.title}
+                        </span>
+                      )}
                       <div className="mt-1 flex flex-wrap items-center gap-2">
-                        <Badge tone={resource.source === 'manual' ? 'accent' : 'neutral'}>
-                          {resource.source === 'manual' ? '手动添加' : 'AI 搜索'}
+                        <Badge tone={resource.source === 'search' ? 'neutral' : 'accent'}>
+                          {resource.source === 'manual'
+                            ? '手动添加'
+                            : resource.source === 'ai_pick'
+                              ? 'AI 推荐'
+                              : 'AI 搜索'}
                         </Badge>
                         <span className="text-meta app-subtle">来源：{resource.kind}</span>
                       </div>

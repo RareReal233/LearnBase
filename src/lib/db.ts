@@ -253,7 +253,8 @@ CREATE INDEX IF NOT EXISTS idx_node_resources_node
   ON node_resources (node_id);
 
 CREATE UNIQUE INDEX IF NOT EXISTS idx_node_resources_unique
-  ON node_resources (node_id, url);
+  ON node_resources (node_id, url)
+  WHERE url <> '';
 
 -- 思维导图画布备注：node_id 为空表示空白处便签；非空表示挂在节点上的备注（随节点移动）。
 CREATE TABLE IF NOT EXISTS map_notes (
@@ -425,6 +426,13 @@ function migrateNodeResourceColumns(db: SqliteDb): void {
   if (!names.has('note')) {
     db.exec("ALTER TABLE node_resources ADD COLUMN note TEXT NOT NULL DEFAULT ''");
   }
+  // AI 推荐可能没有 URL：空 URL 不参与唯一去重，非空 URL 仍按 (node_id, url) 唯一。
+  db.exec('DROP INDEX IF EXISTS idx_node_resources_unique');
+  db.exec(
+    `CREATE UNIQUE INDEX IF NOT EXISTS idx_node_resources_unique
+       ON node_resources (node_id, url)
+       WHERE url <> ''`,
+  );
 }
 
 /**

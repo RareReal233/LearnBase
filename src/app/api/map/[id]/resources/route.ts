@@ -2,22 +2,22 @@ import { NextResponse } from 'next/server';
 import { assertSameOrigin } from '@/lib/http/guard';
 import { createRateLimiter } from '@/lib/http/rate-limit';
 import {
-  addNodeResources,
+  addNodeResourceEntries,
   deleteNodeResource,
   getLearningMap,
-  type MapLevel,
 } from '@/lib/map/repository';
-import { isSearchConfigured, searchWeb, SearchError } from '@/lib/search/client';
-import { SEARCH_CHANNEL_HINT } from '@/lib/search/channel';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 const NO_STORE = { 'cache-control': 'no-store' } as const;
-const LEVELS: MapLevel[] = ['chapter', 'section', 'subsection'];
-const MAX_NODES = 20;
+const MAX_ITEMS = 100;
+const MAX_TITLE_LENGTH = 160;
+const MAX_URL_LENGTH = 500;
+const MAX_KIND_LENGTH = 80;
+const MAX_NOTE_LENGTH = 240;
 
-/** 外部资源检索：按章节分批请求，避免一次调用过多检索。 */
+/** 资源确认写入：只接收用户在预览弹层勾选后的条目。 */
 const resourceLimiter = createRateLimiter({ windowMs: 60_000, max: 30 });
 
 async function parseMapId(context: { params: Promise<{ id: string }> }): Promise<number | null> {
@@ -26,17 +26,25 @@ async function parseMapId(context: { params: Promise<{ id: string }> }): Promise
   return Number.isInteger(mapId) && mapId > 0 ? mapId : null;
 }
 
-function toHostname(url: string): string {
+function normalizeText(value: unknown, maxLength: number): string {
+  return String(value ?? '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, maxLength);
+}
+
+function isValidHttpUrl(value: string): boolean {
   try {
-    return new URL(url).hostname.replace(/^www\./i, '');
+    const url = new URL(value);
+    return url.protocol === 'http:' || url.protocol === 'https:';
   } catch {
-    return 'web';
+    return false;
   }
 }
 
 /**
- * 为指定层级的节点搜索外部资源（只发送「学科 + 节点标题」等派生文本）。
- * 检索失败不写入任何资源，也不影响已有地图。
+ * 确认写入挑选后的资源候选。
+ * 每条必须挂在小节级节点；URL 为空仅允许来源为 AI 推荐。
  */
 export async function POST(request: Request, context: { params: Promise<{ id: string }> }) {
   const guard = assertSameOrigin(request);
@@ -47,7 +55,7 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
   const limit = resourceLimiter();
   if (!limit.ok) {
     return NextResponse.json(
-      { ok: false, error: '外部资源请求过于频繁，请稍后再试。' },
+      { ok: false, error: '资源写入过于频繁，请稍后再试。' },
       { status: 429, headers: { ...NO_STORE, 'retry-after': String(limit.retryAfterSeconds) } },
     );
   }
@@ -62,80 +70,66 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ ok: false, error: '地图不存在。' }, { status: 404, headers: NO_STORE });
   }
 
-  const body = (await request.json().catch(() => null)) as
-    | { level?: unknown; nodeIds?: unknown }
-    | null;
-  const level = body?.level;
-  if (typeof level !== 'string' || !LEVELS.includes(level as MapLevel)) {
+  const body = (await request.json().catch(() => null)) as { items?: unknown } | null;
+  if (!Array.isArray(body?.items) || body.items.length === 0 || body.items.length > MAX_ITEMS) {
     return NextResponse.json(
-      { ok: false, error: 'level 只支持 chapter / section / subsection。' },
-      { status: 400, headers: NO_STORE },
-    );
-  }
-  if (!Array.isArray(body?.nodeIds) || body.nodeIds.length === 0 || body.nodeIds.length > MAX_NODES) {
-    return NextResponse.json(
-      { ok: false, error: `nodeIds 必须是 1–${MAX_NODES} 个节点 ID。` },
+      { ok: false, error: `items 必须是 1–${MAX_ITEMS} 条资源。` },
       { status: 400, headers: NO_STORE },
     );
   }
 
-  const nodeIds = [...new Set(body.nodeIds.map((value) => Number(value)))].filter(
-    (value) => Number.isInteger(value) && value > 0,
-  );
-  const nodeMap = new Map(map.nodes.map((node) => [node.id, node]));
-  for (const nodeId of nodeIds) {
-    const node = nodeMap.get(nodeId);
-    if (!node) {
-      return NextResponse.json({ ok: false, error: '节点不属于该地图。' }, { status: 404, headers: NO_STORE });
+  const nodeById = new Map(map.nodes.map((node) => [node.id, node]));
+  const seen = new Set<string>();
+  const entries: Array<{
+    nodeId: number;
+    title: string;
+    url: string;
+    kind: string;
+    source: 'search' | 'ai_pick';
+    note: string;
+  }> = [];
+  let skipped = 0;
+
+  for (const raw of body.items) {
+    if (!raw || typeof raw !== 'object') {
+      skipped += 1;
+      continue;
     }
-    if (node.level !== level) {
-      return NextResponse.json(
-        { ok: false, error: '节点层级与请求层级不一致。' },
-        { status: 400, headers: NO_STORE },
-      );
+    const record = raw as Record<string, unknown>;
+    const nodeId = Number(record.nodeId);
+    const node = nodeById.get(nodeId);
+    if (!node || node.level !== 'subsection') {
+      skipped += 1;
+      continue;
     }
-  }
 
-  if (!isSearchConfigured()) {
-    return NextResponse.json(
-      { ok: false, error: `联网检索未配置：${SEARCH_CHANNEL_HINT}。` },
-      { status: 400, headers: NO_STORE },
-    );
-  }
-
-  let added = 0;
-  let failed = 0;
-  let lastError: string | null = null;
-
-  for (const nodeId of nodeIds) {
-    const node = nodeMap.get(nodeId);
-    if (!node) continue;
-    try {
-      // 只发送学科与节点标题，不包含原文段落。
-      const results = await searchWeb(`${map.subject} ${node.title} 网课 资料`, { maxResults: 3 });
-      const resources = results.map((result) => ({
-        title: result.title,
-        url: result.url,
-        kind: toHostname(result.url),
-      }));
-      added += addNodeResources(nodeId, resources);
-    } catch (error) {
-      failed += 1;
-      lastError = error instanceof SearchError ? error.message : '未知错误';
+    const title = normalizeText(record.title, MAX_TITLE_LENGTH);
+    if (!title) {
+      skipped += 1;
+      continue;
     }
+
+    const rawUrl = normalizeText(record.url, MAX_URL_LENGTH);
+    if (rawUrl && !isValidHttpUrl(rawUrl)) {
+      skipped += 1;
+      continue;
+    }
+
+    const source = record.source === 'ai_pick' ? 'ai_pick' : 'search';
+    const kind = normalizeText(record.kind, MAX_KIND_LENGTH) || 'web';
+    const note = normalizeText(record.note, MAX_NOTE_LENGTH);
+    const key = `${nodeId}:${rawUrl || title.toLowerCase()}`;
+    if (seen.has(key)) {
+      skipped += 1;
+      continue;
+    }
+    seen.add(key);
+
+    entries.push({ nodeId, title, url: rawUrl, kind, source, note });
   }
 
-  if (added === 0 && failed > 0) {
-    return NextResponse.json(
-      { ok: false, error: `联网检索失败，未保存任何资源：${lastError ?? '未知错误'}` },
-      { status: 502, headers: NO_STORE },
-    );
-  }
-
-  return NextResponse.json(
-    { ok: true, added, failed, total: nodeIds.length },
-    { headers: NO_STORE },
-  );
+  const added = addNodeResourceEntries(entries);
+  return NextResponse.json({ ok: true, added, skipped }, { headers: NO_STORE });
 }
 
 /** 删除单条外部资源。 */

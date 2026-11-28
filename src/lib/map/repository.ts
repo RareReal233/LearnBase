@@ -11,7 +11,7 @@ export type DifficultySource = 'catalog' | 'search' | 'model';
 
 export type OutOfScopeTopic = { title: string; reason: string };
 
-export type NodeResourceSource = 'search' | 'manual';
+export type NodeResourceSource = 'search' | 'manual' | 'ai_pick';
 
 export type NodeResource = {
   id: number;
@@ -176,7 +176,7 @@ export function getLearningMap(mapId: number): LearningMap | null {
       title: row.title,
       url: row.url,
       kind: row.kind,
-      source: row.source === 'manual' ? 'manual' : 'search',
+      source: row.source === 'manual' ? 'manual' : row.source === 'ai_pick' ? 'ai_pick' : 'search',
       note: row.note ?? '',
       createdAt: row.createdAt,
     });
@@ -316,6 +316,42 @@ export function addManualNodeResource(
     note: row.note,
     createdAt: row.createdAt,
   };
+}
+
+/** 确认写入挑选后的资源候选；重复 (node_id,url) 自动忽略。 */
+export function addNodeResourceEntries(
+  entries: Array<{
+    nodeId: number;
+    title: string;
+    url: string;
+    kind: string;
+    source: NodeResourceSource;
+    note: string;
+  }>,
+): number {
+  if (entries.length === 0) return 0;
+  const db = getDb();
+  const insert = db.prepare(
+    `INSERT OR IGNORE INTO node_resources (node_id, title, url, kind, source, note, created_at)
+     VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const now = new Date().toISOString();
+  let added = 0;
+  const run = db.transaction(() => {
+    for (const entry of entries) {
+      added += insert.run(
+        entry.nodeId,
+        entry.title,
+        entry.url,
+        entry.kind,
+        entry.source,
+        entry.note,
+        now,
+      ).changes;
+    }
+  });
+  run();
+  return added;
 }
 
 /** 删除某地图下的单条外部资源。 */

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { getLearningMap, listDocumentLocations, listMapNotes } from '@/lib/map/repository';
+import { getPublicAISettings } from '@/lib/ai/provider';
 import { getPublicSearchSettings } from '@/lib/search/settings';
 import { MapCanvas } from '../map-canvas';
 
@@ -26,6 +27,7 @@ export default async function MapDetailPage({ params }: { params: Promise<{ id: 
   if (!map) notFound();
 
   const search = getPublicSearchSettings();
+  const ai = getPublicAISettings();
   const locations = listDocumentLocations(map.documentId);
   const notes = listMapNotes(mapId);
 
@@ -36,6 +38,7 @@ export default async function MapDetailPage({ params }: { params: Promise<{ id: 
         notes={notes}
         searchAvailable={search.channel !== null}
         searchChannel={search.channel}
+        aiConfigured={ai.hasApiKey}
         locations={locations}
       />
     </main>
