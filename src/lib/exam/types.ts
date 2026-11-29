@@ -70,6 +70,14 @@ export type ExamDetail = {
   items: ExamItemView[];
 };
 
+/** 判断某题是否已有作答（空字符串与空数组视为未答）。 */
+export function isExamAnswerAnswered(value: QuestionAnswer | null | undefined): boolean {
+  if (value === null || value === undefined) return false;
+  if (typeof value === 'string') return value.trim().length > 0;
+  if (Array.isArray(value)) return value.length > 0;
+  return true;
+}
+
 /** 每题 1 分；主观题可保留一位小数。 */
 export function formatExamScore(value: number | null): string {
   if (value === null || !Number.isFinite(value)) return '—';

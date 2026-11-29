@@ -3,17 +3,21 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Badge, type BadgeTone } from '@/components/badge';
+import { HotkeyHint } from '@/components/hotkey-hint';
 import { LatexText } from '@/components/latex-text';
+import { useHotkeys } from '@/lib/hooks/use-hotkeys';
 import {
   EXAM_STATUS_LABELS,
   formatExamDuration,
   formatExamScore,
   formatRemainingTime,
+  isExamAnswerAnswered,
   type ExamDetail,
   type ExamItemView,
 } from '@/lib/exam/types';
 import { formatAnswer, QUESTION_TYPE_LABELS } from '@/lib/questions/types';
 import type { QuestionAnswer } from '@/lib/questions/types';
+import { ExamJumpPanel } from './exam-jump-panel';
 
 type Props = {
   initial: ExamDetail;
@@ -23,11 +27,7 @@ type Props = {
 type GradeAction = 'ai' | 'correct' | 'wrong' | 'reset';
 
 function isItemAnswered(item: ExamItemView, answers: Record<number, QuestionAnswer | null>): boolean {
-  const value = answers[item.id];
-  if (value === null || value === undefined) return false;
-  if (typeof value === 'string') return value.trim().length > 0;
-  if (Array.isArray(value)) return value.length > 0;
-  return true;
+  return isExamAnswerAnswered(answers[item.id] ?? null);
 }
 
 function renderUserAnswer(item: ExamItemView): string {
@@ -68,6 +68,14 @@ export function ExamRunner({ initial, notice }: Props) {
   const submittingRef = useRef(false);
   const autoSubmittedRef = useRef(false);
   const submitRef = useRef<() => Promise<void>>(async () => {});
+  const hotkeyRef = useRef<((event: KeyboardEvent, context: { editable: boolean }) => void) | null>(
+    null,
+  );
+
+  useHotkeys(
+    (event, context) => hotkeyRef.current?.(event, context),
+    { enabled: detail.exam.status === 'ongoing' && !confirmOpen },
+  );
 
   useEffect(() => {
     answersRef.current = answers;
@@ -487,6 +495,44 @@ export function ExamRunner({ initial, notice }: Props) {
     setIndex(nextIndex);
   }
 
+  hotkeyRef.current = (event, { editable }) => {
+    if (event.repeat) return;
+
+    const key = event.key.toLowerCase();
+    let optionIndex = -1;
+    if (/^[1-4]$/.test(key)) optionIndex = Number(key) - 1;
+    else if ('qwer'.includes(key) && key.length === 1) optionIndex = 'qwer'.indexOf(key);
+
+    if (optionIndex >= 0 && !editable) {
+      const count = question.type === 'true_false' ? 2 : question.options?.length ?? 0;
+      if (optionIndex < count) {
+        event.preventDefault();
+        if (question.type === 'single_choice') {
+          setAnswers((prev) => ({ ...prev, [question.id]: optionIndex }));
+        } else if (question.type === 'multiple_choice') {
+          setAnswers((prev) => {
+            const current = Array.isArray(prev[question.id])
+              ? (prev[question.id] as number[])
+              : [];
+            const next = current.includes(optionIndex)
+              ? current.filter((value) => value !== optionIndex)
+              : [...current, optionIndex].sort((left, right) => left - right);
+            return { ...prev, [question.id]: next };
+          });
+        } else if (question.type === 'true_false') {
+          setAnswers((prev) => ({ ...prev, [question.id]: optionIndex === 0 }));
+        }
+        return;
+      }
+    }
+
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (index + 1 < detail.items.length) goTo(index + 1);
+      else setConfirmOpen(true);
+    }
+  };
+
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -521,6 +567,27 @@ export function ExamRunner({ initial, notice }: Props) {
           </button>
         </div>
       </div>
+
+      <HotkeyHint
+        summary="1-4 / QWER 选择 · Enter 下一题 · ? 查看全部"
+        items={[
+          { keys: ['1', '2', '3', '4'], label: '选择选项（多选题为切换）' },
+          { keys: ['Q', 'W', 'E', 'R'], label: '同上，字母键选择' },
+          { keys: ['Enter'], label: '下一题（最后一题弹出交卷确认）' },
+          { keys: ['?'], label: '展开或收起快捷键表' },
+        ]}
+      />
+
+      <ExamJumpPanel
+        items={detail.items.map((item) => ({
+          id: item.id,
+          ordinal: item.ordinal,
+          type: item.type,
+        }))}
+        answers={answers}
+        currentIndex={index}
+        onJump={goTo}
+      />
 
       {error ? (
         <p role="alert" className="rounded-control border border-danger-line bg-danger-surface px-3 py-2 text-body text-danger">

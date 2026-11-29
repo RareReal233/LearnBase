@@ -3,7 +3,9 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/badge';
+import { HotkeyHint } from '@/components/hotkey-hint';
 import { LatexText } from '@/components/latex-text';
+import { useHotkeys } from '@/lib/hooks/use-hotkeys';
 import { WRONG_AUTO_REMOVE_STREAK } from '@/lib/practice/constants';
 import {
   buildPracticeHistoryEntry,
@@ -115,6 +117,14 @@ export function PracticeRunner({
   const [history, setHistory] = useState<PracticeHistoryEntry[]>([]);
   const [answeredIds, setAnsweredIds] = useState<number[]>([]);
   const attemptRef = useRef<{ questionId: number; key: string } | null>(null);
+  const hotkeyRef = useRef<((event: KeyboardEvent, context: { editable: boolean }) => void) | null>(
+    null,
+  );
+
+  useHotkeys(
+    (event, context) => hotkeyRef.current?.(event, context),
+    { enabled: !finished && (sessionKey ? stage === 'active' : true) },
+  );
 
   useEffect(() => {
     if (!sessionKey) return;
@@ -574,6 +584,51 @@ export function PracticeRunner({
     );
   }
 
+  hotkeyRef.current = (event, { editable }) => {
+    if (event.repeat) return;
+
+    if (result) {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        goNext();
+      }
+      return;
+    }
+
+    const key = event.key.toLowerCase();
+    let optionIndex = -1;
+    if (/^[1-4]$/.test(key)) optionIndex = Number(key) - 1;
+    else if ('qwer'.includes(key) && key.length === 1) optionIndex = 'qwer'.indexOf(key);
+
+    if (optionIndex >= 0 && !editable) {
+      const count = question.type === 'true_false' ? 2 : question.options?.length ?? 0;
+      if (optionIndex < count) {
+        event.preventDefault();
+        if (question.type === 'single_choice') {
+          setSingle(optionIndex);
+        } else if (question.type === 'multiple_choice') {
+          setMultiple((current) =>
+            current.includes(optionIndex)
+              ? current.filter((value) => value !== optionIndex)
+              : [...current, optionIndex].sort((left, right) => left - right),
+          );
+        } else if (question.type === 'true_false') {
+          setBool(optionIndex === 0);
+        }
+        return;
+      }
+    }
+
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      if (isManual) {
+        if (!revealed) setRevealed(true);
+        return;
+      }
+      handleAutoSubmit();
+    }
+  };
+
   return (
     <section className="app-card app-card-pad" aria-labelledby="practice-heading">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -587,6 +642,17 @@ export function PracticeRunner({
           </Badge>
         </div>
       </div>
+
+      <HotkeyHint
+        className="mt-3"
+        summary="1-4 / QWER 选择 · Enter 提交或下一题 · ? 查看全部"
+        items={[
+          { keys: ['1', '2', '3', '4'], label: '选择选项（多选题为切换）' },
+          { keys: ['Q', 'W', 'E', 'R'], label: '同上，字母键选择' },
+          { keys: ['Enter'], label: '提交答案 / 进入下一题' },
+          { keys: ['?'], label: '展开或收起快捷键表' },
+        ]}
+      />
 
       <p className="mt-4 text-base leading-7 font-medium text-ink">
         <LatexText text={question.stem} />

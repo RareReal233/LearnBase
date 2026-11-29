@@ -28,6 +28,32 @@ export type OverviewReviewLogDay = {
   distribution: { forget: number; fuzzy: number; remember: number; easy: number };
 };
 
+export type HeatmapDay = {
+  /** 本地日期 YYYY-MM-DD。 */
+  date: string;
+  reviews: number;
+  attempts: number;
+  correct: number;
+  wrong: number;
+  exams: number;
+  /** 学习量权重：1 次复习 / 1 题作答 / 1 场考试各计 1。 */
+  total: number;
+  /** 当天复习涉及的资料（最多 3 条，便于悬停浮层展示）。 */
+  reviewDocuments: Array<{ name: string; count: number }>;
+};
+
+export type OverviewHeatmap = {
+  /** 从起始周的周日到当天，按天连续（7 的倍数 + 1 个自然日）。 */
+  days: HeatmapDay[];
+  startDate: string;
+  endDate: string;
+  maxTotal: number;
+  activeDays: number;
+  totalReviews: number;
+  totalAttempts: number;
+  totalExams: number;
+};
+
 export type Overview = {
   generatedAt: string;
   content: {
@@ -56,6 +82,7 @@ export type Overview = {
     activeToday: boolean;
   };
   trend: OverviewTrendDay[];
+  heatmap: OverviewHeatmap;
 };
 
 /** 概览统计只计入未删项，并排除来源文档已删除的内容。 */
@@ -157,6 +184,154 @@ const ACTIVE_REVIEW_ITEM = `
     ))
   )
 `;
+
+/**
+ * 近 12 个月学习热力图：按本地日期聚合 review_logs / attempts / exams。
+ * 权重假设：1 次复习、1 题作答、1 场考试各计 1（仅用于色深分档）。
+ */
+function buildHeatmap(now: Date): OverviewHeatmap {
+  const db = getDb();
+  const end = startOfLocalDay(now);
+  let start = addLocalDays(end, -364);
+  // 对齐到所在周的周日，保证列 = 周、行 = 星期。
+  start = addLocalDays(start, -start.getDay());
+
+  const reviewRows = db
+    .prepare(
+      `SELECT l.reviewed_at AS at,
+              COALESCE(dq.filename, dk.filename, dw.filename) AS filename
+         FROM review_logs l
+         LEFT JOIN questions q ON l.item_type = 'question' AND q.id = l.item_id
+         LEFT JOIN documents dq ON dq.id = q.document_id
+         LEFT JOIN flashcards f ON l.item_type = 'flashcard' AND f.id = l.item_id
+         LEFT JOIN knowledge_points k
+           ON f.source_kind = 'knowledge_point' AND k.id = f.source_id
+         LEFT JOIN documents dk ON dk.id = k.document_id
+         LEFT JOIN wrong_answers w
+           ON f.source_kind = 'wrong_answer' AND w.id = f.source_id
+         LEFT JOIN questions qw ON qw.id = w.question_id
+         LEFT JOIN documents dw ON dw.id = qw.document_id
+        WHERE l.reviewed_at >= ?`,
+    )
+    .all(start.toISOString()) as Array<{ at: string; filename: string | null }>;
+
+  const attemptRows = db
+    .prepare(
+      `SELECT a.created_at AS at, a.is_correct AS correct
+         FROM attempts a
+        WHERE a.created_at >= ?`,
+    )
+    .all(start.toISOString()) as Array<{ at: string; correct: number }>;
+
+  const examRows = db
+    .prepare(
+      `SELECT e.submitted_at AS at
+         FROM exams e
+        WHERE e.status = 'finished' AND e.submitted_at IS NOT NULL AND e.submitted_at >= ?`,
+    )
+    .all(start.toISOString()) as Array<{ at: string }>;
+
+  const byDay = new Map<
+    string,
+    {
+      reviews: number;
+      attempts: number;
+      correct: number;
+      wrong: number;
+      exams: number;
+      documents: Map<string, number>;
+    }
+  >();
+
+  const bucketOf = (key: string) => {
+    let bucket = byDay.get(key);
+    if (!bucket) {
+      bucket = {
+        reviews: 0,
+        attempts: 0,
+        correct: 0,
+        wrong: 0,
+        exams: 0,
+        documents: new Map<string, number>(),
+      };
+      byDay.set(key, bucket);
+    }
+    return bucket;
+  };
+
+  for (const row of reviewRows) {
+    const bucket = bucketOf(localDateKey(new Date(row.at)));
+    bucket.reviews += 1;
+    if (row.filename) {
+      bucket.documents.set(row.filename, (bucket.documents.get(row.filename) ?? 0) + 1);
+    }
+  }
+  for (const row of attemptRows) {
+    const bucket = bucketOf(localDateKey(new Date(row.at)));
+    bucket.attempts += 1;
+    if (row.correct === 1) bucket.correct += 1;
+    else bucket.wrong += 1;
+  }
+  for (const row of examRows) {
+    const bucket = bucketOf(localDateKey(new Date(row.at)));
+    bucket.exams += 1;
+  }
+
+  const days: HeatmapDay[] = [];
+  let totals = { reviews: 0, attempts: 0, exams: 0 };
+  let maxTotal = 0;
+  let activeDays = 0;
+
+  for (
+    let cursor = new Date(start.getFullYear(), start.getMonth(), start.getDate());
+    cursor.getTime() <= end.getTime();
+    cursor = addLocalDays(cursor, 1)
+  ) {
+    const key = localDateKey(cursor);
+    const bucket = byDay.get(key);
+    const reviews = bucket?.reviews ?? 0;
+    const attempts = bucket?.attempts ?? 0;
+    const exams = bucket?.exams ?? 0;
+    const total = reviews + attempts + exams;
+
+    const reviewDocuments = bucket
+      ? Array.from(bucket.documents.entries())
+          .sort((left, right) => right[1] - left[1] || left[0].localeCompare(right[0]))
+          .slice(0, 3)
+          .map(([name, count]) => ({ name, count }))
+      : [];
+
+    days.push({
+      date: key,
+      reviews,
+      attempts,
+      correct: bucket?.correct ?? 0,
+      wrong: bucket?.wrong ?? 0,
+      exams,
+      total,
+      reviewDocuments,
+    });
+
+    totals = {
+      reviews: totals.reviews + reviews,
+      attempts: totals.attempts + attempts,
+      exams: totals.exams + exams,
+    };
+    if (total > maxTotal) maxTotal = total;
+    if (total > 0) activeDays += 1;
+  }
+
+  return {
+    days,
+    startDate: localDateKey(start),
+    endDate: localDateKey(end),
+    maxTotal,
+    activeDays,
+    totalReviews: totals.reviews,
+    totalAttempts: totals.attempts,
+    totalExams: totals.exams,
+  };
+}
 
 /** 学习概览：内容资产、今日复习与未来 7 天到期预测（不依赖图表库）。 */
 export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overview {
@@ -354,6 +529,7 @@ export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overvi
   const logRemembered = logRows.filter((row) => row.grade >= 3).length;
 
   const review = getReviewToday(now).stats;
+  const heatmap = buildHeatmap(now);
 
   return {
     generatedAt: now.toISOString(),
@@ -395,5 +571,6 @@ export function getOverview(now: Date = new Date(), logDays: 7 | 30 = 7): Overvi
       activeToday,
     },
     trend,
+    heatmap,
   };
 }

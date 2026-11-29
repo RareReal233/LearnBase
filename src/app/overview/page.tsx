@@ -8,6 +8,7 @@ import { getTagStats } from '@/lib/tags/stats';
 import { describeTodoDue } from '@/lib/todos/due';
 import { getTodoSummary } from '@/lib/todos/repository';
 import { MapNextSteps, type MapNextStepItem } from './map-next-steps';
+import { LearningHeatmap } from './learning-heatmap';
 import { TrendChart } from './trend-chart';
 
 export const dynamic = 'force-dynamic';
@@ -478,6 +479,22 @@ export default async function OverviewPage({
             </li>
           ))}
         </ul>
+      </section>
+
+      <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-heatmap-heading">
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 id="overview-heatmap-heading" className="app-subheading-sm">
+              学习热力图
+            </h2>
+            <p className="mt-1 text-meta app-subtle">
+              近 12 个月按天聚合；1 次复习 / 1 题作答 / 1 场考试各计 1，颜色越深学习量越大。悬停格子查看当天明细。
+            </p>
+          </div>
+        </div>
+        <div className="mt-4">
+          <LearningHeatmap data={overview.heatmap} />
+        </div>
       </section>
     </main>
   );

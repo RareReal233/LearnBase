@@ -1,8 +1,10 @@
 'use client';
 
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Badge } from '@/components/badge';
+import { HotkeyHint } from '@/components/hotkey-hint';
 import { LatexText } from '@/components/latex-text';
+import { useHotkeys } from '@/lib/hooks/use-hotkeys';
 import { formatAnswer } from '@/lib/questions/types';
 import type { ReviewQueueItem, ReviewToday } from '@/lib/review/repository';
 import type { ReviewGrade } from '@/lib/review/sm2';
@@ -31,7 +33,7 @@ const GRADE_OPTIONS: GradeOption[] = [
     value: 3,
     label: '模糊',
     hint: '勉强想起',
-    className: 'border-line-strong text-muted hover:bg-canvas hover:text-ink',
+    className: 'border-warning-line text-warning hover:bg-warning-surface',
   },
   {
     value: 4,
@@ -41,9 +43,10 @@ const GRADE_OPTIONS: GradeOption[] = [
   },
   {
     value: 5,
-    label: '简单',
+    label: '轻松',
     hint: '轻松答对',
-    className: 'border-accent-line text-accent hover:bg-accent-surface',
+    className:
+      'border-success bg-success text-white ring-2 ring-success-line hover:bg-success-hover hover:text-white',
   },
 ];
 
@@ -53,7 +56,9 @@ export function ReviewSession({ initial }: Props) {
   const [revealed, setRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [excellent, setExcellent] = useState(false);
   const gradeKeyRef = useRef<{ itemKey: string; key: string } | null>(null);
+  const excellentTimerRef = useRef<number | null>(null);
 
   const { ready, snapshot, forgottenToday, start, advance } = useReviewSession(today);
 
@@ -68,6 +73,33 @@ export function ReviewSession({ initial }: Props) {
   const progressTotal = stats.reviewedTotal + stats.remainingTotal;
   const progressPercent =
     progressTotal === 0 ? 0 : Math.round((stats.reviewedTotal / progressTotal) * 100);
+
+  useEffect(() => {
+    return () => {
+      if (excellentTimerRef.current) window.clearTimeout(excellentTimerRef.current);
+    };
+  }, []);
+
+  useHotkeys(
+    (event) => {
+      if (!current || busy || event.repeat) return;
+
+      if (event.key === ' ' || event.key === 'Enter') {
+        if (!revealed) {
+          event.preventDefault();
+          setRevealed(true);
+        }
+        return;
+      }
+
+      if (!revealed) return;
+      if (event.key >= '1' && event.key <= '4') {
+        event.preventDefault();
+        void submitGrade(current, (Number(event.key) + 1) as ReviewGrade);
+      }
+    },
+    { enabled: active && Boolean(current) },
+  );
 
   function handleStart() {
     if (!ready) return;
@@ -132,6 +164,12 @@ export function ReviewSession({ initial }: Props) {
       setToday(data.today);
       advance(grade);
       setRevealed(false);
+
+      if (grade === 5) {
+        setExcellent(true);
+        if (excellentTimerRef.current) window.clearTimeout(excellentTimerRef.current);
+        excellentTimerRef.current = window.setTimeout(() => setExcellent(false), 2200);
+      }
     } catch {
       setError('请求失败，请确认本地服务仍在运行。');
     } finally {
@@ -296,7 +334,12 @@ export function ReviewSession({ initial }: Props) {
       </div>
 
       {current ? (
-        <section className="mt-4 app-card app-card-pad" aria-label="复习会话">
+        <section className="relative mt-4 app-card app-card-pad" aria-label="复习会话">
+          {excellent ? (
+            <div className="app-excellent" role="status">
+              EXCELLENT
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-2">
               <Badge tone="accent">
@@ -323,11 +366,43 @@ export function ReviewSession({ initial }: Props) {
             </span>
           </div>
 
+          <HotkeyHint
+            className="mt-2"
+            summary="Space / Enter 翻面 · 1-4 评分 · ? 查看全部"
+            items={[
+              { keys: ['Space'], label: '翻面查看答案' },
+              { keys: ['Enter'], label: '翻面查看答案' },
+              { keys: ['1'], label: '忘记（重置，次日重来）' },
+              { keys: ['2'], label: '模糊（勉强想起）' },
+              { keys: ['3'], label: '记得（正常推进）' },
+              { keys: ['4'], label: '轻松（轻松答对）' },
+              { keys: ['?'], label: '展开或收起快捷键表' },
+            ]}
+          />
+
           {current.kind === 'flashcard' ? (
             <>
-              <p className="mt-3 whitespace-pre-wrap text-body font-medium leading-6 text-ink">
-                <LatexText text={current.front} />
-              </p>
+              <div className={`app-flip-card mt-3 ${revealed ? 'is-flipped' : ''}`}>
+                <div className="app-flip-inner">
+                  <div className="app-flip-face rounded-control border border-line bg-canvas px-4 py-3">
+                    <p className="text-[11px] font-medium uppercase tracking-wide app-subtle">正面</p>
+                    <p className="mt-1 whitespace-pre-wrap text-body font-medium leading-6 text-ink">
+                      <LatexText text={current.front} />
+                    </p>
+                  </div>
+                  <div className="app-flip-face app-flip-back rounded-control border border-line bg-canvas px-4 py-3">
+                    <p className="text-[11px] font-medium uppercase tracking-wide app-subtle">背面</p>
+                    <p className="mt-1 whitespace-pre-wrap text-body leading-6 text-ink">
+                      <LatexText text={current.back} />
+                    </p>
+                    {current.note ? (
+                      <p className="mt-2 text-meta app-muted">
+                        解析/备注：<LatexText text={current.note} />
+                      </p>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={() => setRevealed((value) => !value)}
@@ -335,16 +410,6 @@ export function ReviewSession({ initial }: Props) {
               >
                 {revealed ? '收起背面' : '翻面看答案'}
               </button>
-              {revealed ? (
-                <div className="mt-3 rounded-control border border-line bg-canvas px-3 py-2 text-body leading-6 text-ink">
-                  <LatexText text={current.back} />
-                  {current.note ? (
-                    <p className="mt-2 text-meta app-muted">
-                      解析/备注：<LatexText text={current.note} />
-                    </p>
-                  ) : null}
-                </div>
-              ) : null}
               {revealed ? renderGrades(current) : null}
             </>
           ) : (
