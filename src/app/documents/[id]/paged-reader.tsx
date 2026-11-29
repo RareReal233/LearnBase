@@ -387,7 +387,7 @@ export function PagedReader({
         <mark
           key={`mark-${range.noteId}`}
           id={`reader-note-${range.noteId}`}
-          className={`scroll-mt-24 rounded bg-warning-surface px-0.5 text-ink ${
+          className={`scroll-mt-24 rounded-sm bg-warning-line px-0.5 text-ink ${
             focusedNoteId === range.noteId ? 'outline outline-2 outline-offset-1 outline-brand' : ''
           }`}
         >
