@@ -95,9 +95,14 @@ export default async function OverviewPage({
           <p className="mt-1 text-body app-muted">
             {dateLabel} · 今日复习、内容资产与未来 7 天到期预测。
           </p>
-          <p className="mt-1 text-body text-muted">
-            今日专注 <span className="font-semibold text-ink">{focusToday.sessions}</span> 段共{' '}
-            <span className="font-semibold text-ink">{focusToday.minutes}</span> 分钟
+          <p className="mt-1 flex flex-wrap items-center gap-2 text-body text-muted">
+            <span>
+              今日专注 <span className="font-semibold text-ink">{focusToday.sessions}</span> 段共{' '}
+              <span className="font-semibold text-ink">{focusToday.minutes}</span> 分钟
+            </span>
+            <AppLink href="/focus" className="text-meta">
+              进入专注
+            </AppLink>
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

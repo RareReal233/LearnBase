@@ -17,8 +17,8 @@
 
 ## 演示视频
 
-- **主演示（16:9，2 分 48 秒）**：[LearnBase-demo-16x9.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-16x9.mp4)
-- **抖音竖版（9:16，52 秒）**：[LearnBase-demo-9x16.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-9x16.mp4)
+- **主演示（16:9，3 分 31 秒，含题型配额 / 提问式复习 / 分步提示与 AI 讲解 / 专注番茄钟）**：[LearnBase-demo-16x9.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-16x9.mp4)
+- **抖音竖版（9:16，1 分 05 秒）**：[LearnBase-demo-9x16.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-9x16.mp4)
 - **在线交互式体验**：[https://rarereal233.github.io/LearnBase/demo/](https://rarereal233.github.io/LearnBase/demo/)（源码：`docs/demo/index.html`）
 
 > 视频使用全合成演示数据与自制界面截图制作，中文旁白由本地训练的 BertVITS2pp 模型合成（英文术语使用中文谐音朗读），并配字幕。
@@ -48,6 +48,16 @@ flowchart LR
 
 与通用笔记或题库工具相比，LearnBase 的差异点是**全链路可溯源**：每个知识点、每道题、每张闪卡、每次笔记都保留原文出处（资料名 + 页码 / 章节 / 行号），随时可以跳回原文定位；同时数据完全留在本机，不依赖云服务与账号体系。
 
+## 界面预览
+
+| 学习概览 | 专注与番茄钟 |
+| --- | --- |
+| ![学习概览](docs/competition/screenshots/01-overview.jpg) | ![专注页](docs/competition/screenshots/13-focus.jpg) |
+| **提问式复习** | **题型配额出题** |
+| ![提问式复习](docs/competition/screenshots/14-review-quiz.jpg) | ![题型配额](docs/competition/screenshots/15-questions-generator.jpg) |
+| **刷题分步提示与 AI 讲解** | **学习地图** |
+| ![刷题与 AI 讲解](docs/competition/screenshots/06-practice.jpg) | ![学习地图](docs/competition/screenshots/11-map.jpg) |
+
 ## 功能特性
 
 ### 资料导入与原文阅读
@@ -69,10 +79,11 @@ flowchart LR
 - 题目收藏状态在题库与错题本之间共享。
 - 考试模块支持手动 / AI 组卷、整卷作答与计时、客观题自动判分、主观题 AI 评分与改判；考试记录独立存档，不污染错题本与复习调度。
 
-### 番茄钟与专注记录
-- 全局番茄钟常驻页面右下角，切页不中断：默认专注 25 分钟 + 休息 5 分钟，可调时长并记住上次设置；每 4 段专注后自动进入 15 分钟长休。
+### 专注与番茄钟
+- 侧栏「专注」页（`/focus`）提供完整番茄钟面板：大倒计时、四段循环进度、开始 / 暂停 / 结束 / 跳过休息、关联待办、时长设置、今日专注统计与最近专注记录。
+- 其他页面右下角常驻全局小胶囊（默认收起，可展开），切页计时不中断：默认专注 25 分钟 + 休息 5 分钟，可调时长并记住上次设置；每 4 段专注后自动进入 15 分钟长休。
 - 倒计时同步浏览器标签标题；专注结束时页面内明显提示并自动进入休息，不使用系统弹窗。
-- 每段专注写入 `pomodoro_sessions`（开始时间、时长、可选关联待办）；关联待办会累计专注时长并在待办列表展示；概览页显示「今日专注 X 段共 Y 分钟」。
+- 每段专注写入 `pomodoro_sessions`（开始时间、时长、可选关联待办）；关联待办会累计专注时长并在待办列表展示；概览页显示「今日专注 X 段共 Y 分钟」并可直接进入专注页。
 
 ### 闪卡与间隔复习
 - 三类闪卡：知识闪卡、错题闪卡、记忆闪卡；支持手写、AI 代写草稿、编辑与删除。
@@ -157,6 +168,7 @@ npm run dev     # http://127.0.0.1:3000
 src/
   app/                    # 页面与 API 路由（App Router）
     overview/             # 学习概览与热力图
+    focus/                # 专注页（番茄钟大面板与今日专注统计）
     documents/            # 资料库、阅读器、笔记与刷题
     knowledge/ questions/ # 知识点与题库
     wrong-answers/        # 错题本与错题重练

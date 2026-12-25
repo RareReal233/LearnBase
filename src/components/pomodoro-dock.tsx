@@ -1,19 +1,27 @@
 'use client';
 
 import { usePathname, useRouter } from 'next/navigation';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+  type ReactNode,
+} from 'react';
 import { Badge } from '@/components/badge';
 
 type Phase = 'focus' | 'shortBreak' | 'longBreak';
 type TimerStatus = 'idle' | 'running' | 'paused';
 
-type Settings = {
+export type Settings = {
   focusMinutes: number;
   breakMinutes: number;
   longBreakMinutes: number;
 };
 
-type TimerState = {
+export type TimerState = {
   phase: Phase;
   status: TimerStatus;
   endAt: number | null;
@@ -24,13 +32,44 @@ type TimerState = {
   todoId: number | null;
 };
 
-type TodoOption = {
+export type TodoOption = {
   id: number;
   title: string;
   note: string;
   done: boolean;
   focusSeconds?: number;
 };
+
+export type PomodoroContextValue = {
+  settings: Settings;
+  timer: TimerState;
+  countdownText: string;
+  phaseLabel: string;
+  progress: number;
+  cycleDots: number;
+  canEditFocus: boolean;
+  todos: TodoOption[];
+  todoOptions: TodoOption[];
+  saveError: string | null;
+  pendingSave: PendingSession | null;
+  startFocus: () => void;
+  togglePause: () => void;
+  resetFocus: () => void;
+  skipBreak: () => void;
+  updateSetting: (key: keyof Settings, raw: string | number) => void;
+  selectTodo: (raw: string) => void;
+  refreshTodos: () => Promise<void>;
+  retrySave: () => void;
+};
+
+const PomodoroContext = createContext<PomodoroContextValue | null>(null);
+
+/** 在页面内读取全局番茄钟状态（需位于 PomodoroProvider 内）。 */
+export function usePomodoro(): PomodoroContextValue {
+  const context = useContext(PomodoroContext);
+  if (!context) throw new Error('usePomodoro 必须在 PomodoroProvider 内使用');
+  return context;
+}
 
 type Notice = {
   id: number;
@@ -157,18 +196,20 @@ function normalizeRestoredState(raw: unknown, settings: Settings): TimerState {
 }
 
 /**
- * 全局番茄钟小组件：挂在根布局上，切页不中断；状态与设置存 localStorage。
+ * 全局番茄钟 Provider：挂在根布局上，切页不中断；状态与设置存 localStorage。
+ * 渲染全局浮层小组件（/focus 专注页内改由大面板承载），并通过 context 向页面提供状态。
  * 默认 25 分钟专注 + 5 分钟休息，每 4 段专注后自动进入 15 分钟长休。
  * 倒计时同步到浏览器标签标题；阶段结束时在页面内显示明显提示（不使用系统弹窗）。
  */
-export function PomodoroDock() {
+export function PomodoroProvider({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const router = useRouter();
   const [settings, setSettings] = useState<Settings>(DEFAULT_SETTINGS);
   const [timer, setTimer] = useState<TimerState>(() => idleFocusState(DEFAULT_SETTINGS, 0, null));
   const [now, setNow] = useState<number>(() => Date.now());
   const [loaded, setLoaded] = useState(false);
-  const [collapsed, setCollapsed] = useState(false);
+  // 常驻浮窗默认收起为小胶囊，避免遮挡页面右下角内容；展开/收起偏好仍持久化。
+  const [collapsed, setCollapsed] = useState(true);
   const [todos, setTodos] = useState<TodoOption[]>([]);
   const [notice, setNotice] = useState<Notice | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -208,7 +249,7 @@ export function PomodoroDock() {
     }
     setTimer(restoredTimer);
     try {
-      setCollapsed(window.localStorage.getItem(COLLAPSE_KEY) === '1');
+      setCollapsed(window.localStorage.getItem(COLLAPSE_KEY) !== '0');
     } catch {
       // ignore
     }
@@ -500,7 +541,7 @@ export function PomodoroDock() {
     });
   }
 
-  function updateSetting(key: keyof Settings, raw: string) {
+  function updateSetting(key: keyof Settings, raw: string | number) {
     const value = clampSetting(raw, settings[key], key);
     const next = { ...settings, [key]: value };
     setSettings(next);
@@ -531,8 +572,33 @@ export function PomodoroDock() {
     return open;
   })();
 
+  const contextValue: PomodoroContextValue = {
+    settings,
+    timer,
+    countdownText,
+    phaseLabel,
+    progress,
+    cycleDots,
+    canEditFocus,
+    todos,
+    todoOptions,
+    saveError,
+    pendingSave,
+    startFocus,
+    togglePause,
+    resetFocus,
+    skipBreak,
+    updateSetting,
+    selectTodo,
+    refreshTodos,
+    retrySave: () => {
+      if (pendingSave) void saveSession(pendingSave);
+    },
+  };
+
   return (
-    <>
+    <PomodoroContext.Provider value={contextValue}>
+      {children}
       {notice ? (
         <div
           role="status"
@@ -557,7 +623,7 @@ export function PomodoroDock() {
         </div>
       ) : null}
 
-      {collapsed ? (
+      {pathname === '/focus' ? null : collapsed ? (
         <button
           type="button"
           onClick={() => setCollapsed(false)}
@@ -727,6 +793,9 @@ export function PomodoroDock() {
           ) : null}
         </aside>
       )}
-    </>
+    </PomodoroContext.Provider>
   );
 }
+
+/** 兼容旧命名：浮层小组件由 Provider 内建渲染。 */
+export const PomodoroDock = PomodoroProvider;

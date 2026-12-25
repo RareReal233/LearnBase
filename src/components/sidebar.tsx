@@ -36,6 +36,18 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    href: '/focus',
+    label: '专注',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <circle cx="12" cy="13" r="8" />
+        <path d="M12 9v4l2.5 2.5" />
+        <path d="M9 3h6" />
+        <path d="M12 3v2" />
+      </svg>
+    ),
+  },
+  {
     href: '/documents',
     label: '资料库',
     icon: (
@@ -187,7 +199,7 @@ const NAV_ITEMS: NavItem[] = [
 
 /** 导航分组：只调整展示层级，路由与顺序内条目保持不变。 */
 const NAV_GROUPS: Array<{ label: string; hrefs: string[] }> = [
-  { label: '学习', hrefs: ['/overview', '/todos'] },
+  { label: '学习', hrefs: ['/overview', '/focus', '/todos'] },
   {
     label: '内容',
     hrefs: ['/documents', '/questions', '/wrong-answers', '/knowledge', '/flashcards', '/notes', '/map'],

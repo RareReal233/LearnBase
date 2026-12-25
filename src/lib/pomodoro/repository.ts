@@ -35,6 +35,39 @@ type SessionRow = {
   createdAt: string;
 };
 
+export type RecentPomodoroSession = PomodoroSession & {
+  todoTitle: string | null;
+};
+
+/** 最近的专注记录（含关联待办标题），用于专注页展示。 */
+export function listRecentPomodoroSessions(limit = 8): RecentPomodoroSession[] {
+  const safeLimit = Math.min(Math.max(1, Math.floor(limit)), 50);
+  const rows = getDb()
+    .prepare(
+      `SELECT p.id,
+              p.started_at AS startedAt,
+              p.duration_seconds AS durationSeconds,
+              p.todo_id AS todoId,
+              p.ended_at AS endedAt,
+              p.created_at AS createdAt,
+              t.title AS todoTitle
+         FROM pomodoro_sessions p
+         LEFT JOIN todos t ON t.id = p.todo_id
+        ORDER BY p.started_at DESC, p.id DESC
+        LIMIT ?`,
+    )
+    .all(safeLimit) as Array<SessionRow & { todoTitle: string | null }>;
+  return rows.map((row) => ({
+    id: row.id,
+    startedAt: row.startedAt,
+    durationSeconds: row.durationSeconds,
+    todoId: row.todoId,
+    endedAt: row.endedAt,
+    createdAt: row.createdAt,
+    todoTitle: row.todoTitle ?? null,
+  }));
+}
+
 /** 今日专注汇总：按开始时间落在本机今日的专注记录统计段数与分钟数。 */
 export function getTodayFocusSummary(now: Date = new Date()): TodayFocusSummary {
   const start = startOfLocalDay(now);

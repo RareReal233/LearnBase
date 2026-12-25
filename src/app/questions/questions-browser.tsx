@@ -472,7 +472,9 @@ export function QuestionsBrowser({
                   return (
                     <div
                       key={type}
-                      className="flex items-center justify-between gap-2 rounded-control border border-line bg-surface px-3 py-2"
+                      className={`flex items-center justify-between gap-2 rounded-control border px-3 py-2 transition-colors ${
+                        checked ? 'border-brand/40 bg-brand/5' : 'border-line bg-surface'
+                      }`}
                     >
                       <label className="flex min-w-0 cursor-pointer items-center gap-2 text-body text-ink">
                         <input
