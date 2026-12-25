@@ -25,6 +25,13 @@ function sortDone(todos: Todo[]): Todo[] {
   });
 }
 
+const DUE_STRIPES: Record<'danger' | 'warning' | 'accent' | 'neutral', string> = {
+  danger: 'border-l-danger/60',
+  warning: 'border-l-warning/60',
+  accent: 'border-l-accent/60',
+  neutral: 'border-l-line-strong',
+};
+
 export function TodosView({ initial }: { initial: Todo[] }) {
   const [todos, setTodos] = useState(initial);
   const [title, setTitle] = useState('');
@@ -134,7 +141,9 @@ export function TodosView({ initial }: { initial: Todo[] }) {
     return (
       <li
         key={todo.id}
-        className="flex flex-wrap items-start justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3"
+        className={`flex flex-wrap items-start justify-between gap-3 rounded-card border border-line border-l-[3px] bg-surface px-4 py-3 ${
+          todo.done ? 'border-l-line-strong' : DUE_STRIPES[due.tone]
+        }`}
       >
         <div className="flex min-w-0 flex-1 items-start gap-3">
           <input

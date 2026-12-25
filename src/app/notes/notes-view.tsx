@@ -24,6 +24,12 @@ const KIND_TONES: Record<ReaderNoteKind, 'neutral' | 'warning' | 'accent'> = {
   draw: 'accent',
 };
 
+const KIND_STRIPES: Record<ReaderNoteKind, string> = {
+  text: 'border-l-brand/50',
+  highlight: 'border-l-warning/60',
+  draw: 'border-l-accent/60',
+};
+
 const KIND_FILTERS: Array<'all' | ReaderNoteKind> = ['all', 'text', 'highlight', 'draw'];
 
 function noteSummary(note: ReaderNote): string {
@@ -187,7 +193,7 @@ export function NotesView({ initial }: { initial: ReaderNoteGroup[] }) {
               {group.notes.map((note) => (
                 <li
                   key={note.id}
-                  className="flex flex-wrap items-start justify-between gap-3 rounded-card border border-line bg-surface px-4 py-3"
+                  className={`flex flex-wrap items-start justify-between gap-3 rounded-card border border-line border-l-[3px] bg-surface px-4 py-3 ${KIND_STRIPES[note.kind]}`}
                 >
                   <div className="min-w-0 flex-1">
                     <div className="flex flex-wrap items-center gap-2">

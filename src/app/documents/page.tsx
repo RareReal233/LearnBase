@@ -36,13 +36,13 @@ export default function DocumentsPage() {
 
   return (
     <main className="app-page">
-      <div className="flex flex-wrap items-end justify-between gap-3">
+      <header className="flex flex-wrap items-end justify-between gap-3">
         <div>
           <h1 className="app-heading">资料库</h1>
           <p className="mt-1 text-body app-muted">导入的学习资料会集中保存在这里，并保留原文位置依据。</p>
         </div>
         <Badge tone="neutral">共 {documents.length} 份文档</Badge>
-      </div>
+      </header>
 
       <div id="upload" className="mt-4 scroll-mt-6">
         <UploadForm />

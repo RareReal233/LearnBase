@@ -78,13 +78,13 @@
   --text-meta: 0.75rem;
   --text-meta--line-height: 1rem;
 
-  /* 圆角：sm 6 / md 8 / lg 12 */
+  /* 圆角：sm 6 / md 10 / lg 14 */
   --radius-badge: 0.375rem;
-  --radius-card: 0.75rem;
-  --radius-control: 0.5rem;
+  --radius-card: 0.875rem;
+  --radius-control: 0.625rem;
 
   /* 阴影三级：卡片 / 浮层 / 弹窗 */
-  --shadow-card: 0 4px 12px rgb(15 23 42 / 0.08);
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 8px 24px rgb(15 23 42 / 0.06);
   --shadow-popover: 0 12px 32px rgb(15 23 42 / 0.14);
   --shadow-overlay: 0 24px 64px rgb(15 23 42 / 0.24);
 
@@ -203,6 +203,51 @@
     font-family: var(--font-sans);
   }
 
+  /* 全站细滚动条：减少默认滚动条的视觉噪音 */
+  html {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+
+  ::-webkit-scrollbar {
+    width: 10px;
+    height: 10px;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    border: 2px solid var(--color-canvas);
+    border-radius: 999px;
+    background-color: var(--color-line-strong);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background-color: var(--color-subtle);
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  /* 表单控件统一过渡与 hover 边框反馈 */
+  :where(
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+      select,
+      textarea
+    ) {
+    transition:
+      border-color var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-fast) var(--ease-standard);
+  }
+
+  :where(input, select, textarea):hover:not(:disabled) {
+    border-color: var(--color-line-strong);
+  }
+
+  :where(input, select, textarea):focus-visible {
+    border-color: var(--color-brand);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-brand) 14%, transparent);
+  }
+
   /* 交互反馈统一：可点击元素指针、禁用态、全站 focus 环 */
   button:not(:disabled),
   [role="button"],
@@ -290,6 +335,25 @@
     animation: app-fade var(--duration-normal) var(--ease-standard) both;
   }
 
+  /* 页头统一：品牌渐变短线 + 分隔线，所有顶层页面共享 */
+  .app-page > header {
+    position: relative;
+    padding-top: 0.85rem;
+    padding-bottom: 1rem;
+    border-bottom: 1px solid var(--color-line);
+  }
+
+  .app-page > header::before {
+    content: "";
+    position: absolute;
+    top: 0;
+    left: 0;
+    width: 2.25rem;
+    height: 3px;
+    border-radius: 999px;
+    background-image: linear-gradient(90deg, var(--color-brand), var(--color-accent));
+  }
+
   /* 仪表盘类页面放宽内容宽度，减少长卡片纵向堆叠 */
   .app-page-wide {
     max-width: 64rem;
@@ -361,6 +425,15 @@
     padding: var(--spacing-card);
   }
 
+  /* 数据表格：行悬停反馈，便于横向扫读 */
+  .app-page table tbody tr {
+    transition: background-color var(--duration-fast) var(--ease-standard);
+  }
+
+  .app-page table tbody tr:hover {
+    background-color: color-mix(in srgb, var(--color-canvas) 72%, transparent);
+  }
+
   /* 页面加载时子元素阶梯入场（一次性） */
   .app-stagger > * {
     animation: app-rise var(--duration-slow) var(--ease-standard) both;
@@ -408,6 +481,7 @@
     font-weight: 700;
     letter-spacing: -0.02em;
     color: var(--color-ink);
+    text-wrap: balance;
   }
 
   .app-subheading {
@@ -415,6 +489,7 @@
     line-height: var(--text-title--line-height);
     font-weight: 600;
     color: var(--color-ink);
+    text-wrap: balance;
   }
 
   .app-subheading::before {
@@ -433,6 +508,7 @@
     line-height: var(--text-section--line-height);
     font-weight: 600;
     color: var(--color-ink);
+    text-wrap: balance;
   }
 
   .app-subheading-sm::before {
@@ -495,8 +571,12 @@
     cursor: pointer;
   }
 
+  .app-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+  }
+
   .app-btn:active:not(:disabled) {
-    transform: scale(0.98);
+    transform: translateY(0) scale(0.98);
   }
 
   .app-btn:disabled {
@@ -623,9 +703,7 @@
 
   .heat-l4 {
     background-color: var(--color-brand);
-  }
-
-  .heat-today {
+  }  .heat-today {
     outline: 2px solid var(--color-brand);
     outline-offset: 1px;
   }
@@ -697,6 +775,7 @@
   }
 
   .app-card-hover:hover,
+  .app-btn:hover:not(:disabled),
   .app-btn:active:not(:disabled) {
     transform: none;
   }
@@ -712,4 +791,11 @@
   .app-flip-inner {
     transition: none !important;
   }
+}
+
+/* 表单聚焦：无层规则优先于 Tailwind 的 border-* 工具类，保证品牌色边框生效 */
+.app-page input:focus-visible,
+.app-page select:focus-visible,
+.app-page textarea:focus-visible {
+  border-color: var(--color-brand);
 }

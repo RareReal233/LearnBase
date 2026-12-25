@@ -16,7 +16,7 @@ import { getPublicSearchSettings } from '@/lib/search/settings';
 export const dynamic = 'force-dynamic';
 
 export const metadata: Metadata = {
-  title: '模型配置',
+  title: '设置',
 };
 
 export default function SettingsPage() {
@@ -33,10 +33,10 @@ export default function SettingsPage() {
       </AppLink>
 
       <header className="mt-4">
-        <h1 className="app-heading">模型配置</h1>
+        <h1 className="app-heading">设置</h1>
         <p className="mt-1 text-body app-muted">
-          选择服务商并保存 API 配置，替代手工编辑 <code className="rounded-badge bg-canvas px-1">.env</code>。
-          配置存储在本机 <code className="rounded-badge bg-canvas px-1">data/learnbase.db</code>，读取顺序为「数据库 → .env → 报错」。
+          模型、云端解析、联网检索、复习上限与数据备份集中在这里。配置存储在本机
+          <code className="rounded-badge bg-canvas px-1">data/learnbase.db</code>，读取顺序为「数据库 → .env → 报错」。
         </p>
       </header>
 

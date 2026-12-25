@@ -22,6 +22,13 @@ const STATUS_META: Record<
   new: { label: '新卡', tone: 'brand' },
 };
 
+const STATUS_STRIPE: Record<ReviewBrowseStatus, string> = {
+  due: 'border-l-warning/60',
+  reviewed: 'border-l-success/60',
+  tomorrow: 'border-l-accent/60',
+  new: 'border-l-brand/50',
+};
+
 function countStatus(items: ReviewBrowseItem[], status: ReviewBrowseStatus): number {
   return items.filter((item) => item.status === status).length;
 }
@@ -104,7 +111,7 @@ export function ReviewBrowsePanel({ browse }: Props) {
         const remaining = group.filtered.length - visibleItems.length;
 
         return (
-          <div key={group.key} className="mt-4 rounded-card border border-line bg-surface p-4">
+          <div key={group.key} className="app-card mt-4 p-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <button
@@ -148,7 +155,7 @@ export function ReviewBrowsePanel({ browse }: Props) {
                     return (
                       <li
                         key={`${item.kind}-${item.itemId}`}
-                        className="rounded-control border border-line bg-canvas px-4 py-3"
+                        className={`rounded-control border border-line border-l-[3px] bg-canvas px-4 py-3 ${STATUS_STRIPE[item.status]}`}
                       >
                         <div className="flex items-center justify-between gap-2">
                           <span className="text-meta app-subtle">

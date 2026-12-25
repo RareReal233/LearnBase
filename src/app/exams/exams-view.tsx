@@ -50,6 +50,12 @@ const STATUS_ACTION = {
   finished: '回看整卷',
 } as const;
 
+const STATUS_STRIPE = {
+  draft: 'border-l-line-strong',
+  ongoing: 'border-l-accent/60',
+  finished: 'border-l-success/60',
+} as const;
+
 function documentLabel(document: DocumentOption): string {
   return document.groupAlias?.trim() || document.filename;
 }
@@ -397,7 +403,10 @@ export function ExamsView({ exams, candidates, documents }: Props) {
         ) : (
           <ul className="mt-3 space-y-3">
             {exams.map((exam) => (
-              <li key={exam.id} className="app-card app-card-pad">
+              <li
+                key={exam.id}
+                className={`app-card app-card-pad border-l-[3px] ${STATUS_STRIPE[exam.status]}`}
+              >
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2">
@@ -413,18 +422,29 @@ export function ExamsView({ exams, candidates, documents }: Props) {
                       {new Date(exam.createdAt).toLocaleString('zh-CN', { hour12: false })}
                     </p>
                     {exam.status === 'finished' ? (
-                      <p className="mt-1 text-body text-ink">
-                        得分 <span className="font-semibold">{formatExamScore(exam.finalScore)}</span> /{' '}
-                        {exam.questionCount}
-                        <span className="ml-3 text-meta app-subtle">
-                          客观题 {formatExamScore(exam.autoScore)} 分
-                        </span>
+                      <p className="mt-1 text-meta app-subtle">
+                        客观题自动判分 {formatExamScore(exam.autoScore)} 分
                       </p>
                     ) : null}
                   </div>
-                  <AppLink href={`/exams/${exam.id}`} className="app-btn app-btn-secondary control-md">
-                    {STATUS_ACTION[exam.status]}
-                  </AppLink>
+                  <div className="flex shrink-0 flex-wrap items-center gap-2">
+                    {exam.status === 'finished' ? (
+                      <div className="rounded-control border border-line bg-canvas px-3 py-1.5 text-center">
+                        <p className="text-[10px] font-medium tracking-wide app-subtle uppercase">
+                          得分
+                        </p>
+                        <p className="mt-0.5 text-title font-bold tabular-nums text-ink">
+                          {formatExamScore(exam.finalScore)}
+                          <span className="ml-0.5 text-meta font-normal app-subtle">
+                            /{exam.questionCount}
+                          </span>
+                        </p>
+                      </div>
+                    ) : null}
+                    <AppLink href={`/exams/${exam.id}`} className="app-btn app-btn-secondary control-md">
+                      {STATUS_ACTION[exam.status]}
+                    </AppLink>
+                  </div>
                 </div>
               </li>
             ))}
