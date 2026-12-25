@@ -564,7 +564,10 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                   const busy = busyId === card.id;
 
                   return (
-                    <li key={card.id} className="app-card app-card-pad">
+                    <li
+                      key={card.id}
+                      className="app-card app-card-pad relative overflow-hidden border-l-[3px] border-l-brand/50"
+                    >
                       {editing ? (
                         <div className="space-y-2">
                           <textarea
@@ -608,17 +611,25 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                         </div>
                       ) : (
                         <>
-                          <p className="text-body font-medium leading-6 text-ink">
+                          <p className="text-[10px] font-semibold tracking-[0.12em] text-subtle uppercase">
+                            正面
+                          </p>
+                          <p className="mt-1 text-body font-medium leading-6 text-ink">
                             <LatexText text={card.front} />
                           </p>
-                          <p className="mt-2 text-body leading-6 app-muted">
-                            <LatexText text={card.back} />
-                          </p>
-                          {card.note ? (
-                            <p className="mt-2 text-meta app-muted">
-                              解析/备注：<LatexText text={card.note} />
+                          <div className="mt-3 border-t border-line pt-3">
+                            <p className="text-[10px] font-semibold tracking-[0.12em] text-subtle uppercase">
+                              答案
                             </p>
-                          ) : null}
+                            <p className="mt-1 text-body leading-6 app-muted">
+                              <LatexText text={card.back} />
+                            </p>
+                            {card.note ? (
+                              <p className="mt-2 rounded-control bg-canvas px-2.5 py-2 text-meta app-muted">
+                                解析/备注：<LatexText text={card.note} />
+                              </p>
+                            ) : null}
+                          </div>
                           <p className="mt-2 text-meta app-subtle">
                             来源：{card.sourceTitle ?? '记忆闪卡'}
                             {card.filename ? ` · ${card.filename}` : ''}
@@ -631,7 +642,7 @@ export function FlashcardsBrowser({ cards, initialTags }: Props) {
                               onChange={(tags) => setItemTags(card.id, tags)}
                             />
                           </div>
-                          <div className="mt-3 flex flex-wrap gap-2">
+                          <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
                             <label className="control-sm inline-flex items-center gap-1 rounded-control border border-line-strong px-3 text-muted">
                               <input
                                 type="checkbox"

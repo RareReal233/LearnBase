@@ -618,7 +618,14 @@ export function QuestionsBrowser({
                     const busy = busyId === question.id;
 
                     return (
-                      <li key={question.id} className="app-card app-card-pad">
+                      <li
+                        key={question.id}
+                        className={`app-card app-card-pad relative overflow-hidden border-l-[3px] ${
+                          question.status === 'published'
+                            ? 'border-l-success/60'
+                            : 'border-l-warning/70'
+                        }`}
+                      >
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <div className="flex flex-wrap items-center gap-2">
                             <input
@@ -655,7 +662,7 @@ export function QuestionsBrowser({
 
                         <p className="mt-1 text-meta app-subtle">来源知识点：{question.kpTitle}</p>
 
-                        <div className="mt-3 flex flex-wrap gap-2">
+                        <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
                           <button
                             type="button"
                             aria-pressed={isFavorited(question)}
