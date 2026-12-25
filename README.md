@@ -17,10 +17,10 @@
 
 ## 演示视频
 
-- **主演示（16:9，3 分 04 秒）**：[LearnBase-demo-16x9.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-16x9.mp4)
-- **抖音竖版（9:16，54 秒）**：[LearnBase-demo-9x16.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-9x16.mp4)
+- **主演示（16:9，2 分 46 秒）**：[LearnBase-demo-16x9.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-16x9.mp4)
+- **抖音竖版（9:16，52 秒）**：[LearnBase-demo-9x16.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-9x16.mp4)
 
-> 视频使用全合成演示数据与自制界面截图制作，包含中文旁白与字幕。
+> 视频使用全合成演示数据与自制界面截图制作，中文旁白由本地训练的 BertVITS2pp 模型合成，并配字幕。
 
 ---
 
