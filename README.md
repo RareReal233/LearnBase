@@ -11,16 +11,17 @@
 [![Node.js 20+](https://img.shields.io/badge/Node.js-20%2B-0f766e.svg)](https://nodejs.org/)
 [![Platform: Windows](https://img.shields.io/badge/Platform-Windows-0284c7.svg)](#快速开始)
 
-[快速开始](#快速开始) · [功能特性](#功能特性) · [技术架构](#技术架构) · [数据与隐私](#数据与隐私) · [参赛资料](docs/competition/项目介绍.md)
+[快速开始](#快速开始) · [功能特性](#功能特性) · [技术架构](#技术架构) · [数据与隐私](#数据与隐私) · [参赛资料](docs/competition/项目介绍.md) · [作品提交帖](docs/competition/作品提交帖.md)
 
 </div>
 
 ## 演示视频
 
-- **主演示（16:9，2 分 46 秒）**：[LearnBase-demo-16x9.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-16x9.mp4)
+- **主演示（16:9，2 分 48 秒）**：[LearnBase-demo-16x9.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-16x9.mp4)
 - **抖音竖版（9:16，52 秒）**：[LearnBase-demo-9x16.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-9x16.mp4)
+- **在线交互式体验**：[https://rarereal233.github.io/LearnBase/demo/](https://rarereal233.github.io/LearnBase/demo/)（源码：`docs/demo/index.html`）
 
-> 视频使用全合成演示数据与自制界面截图制作，中文旁白由本地训练的 BertVITS2pp 模型合成，并配字幕。
+> 视频使用全合成演示数据与自制界面截图制作，中文旁白由本地训练的 BertVITS2pp 模型合成（英文术语使用中文谐音朗读），并配字幕。
 
 ---
 
