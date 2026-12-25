@@ -124,9 +124,11 @@ export type QuestionValidationOutcome = {
 export function validateQuestionItems(
   items: unknown[],
   knowledgePoints: KnowledgePointForQuestion[],
+  options?: { allowedTypes?: readonly QuestionDraft['type'][] },
 ): QuestionValidationOutcome {
   const accepted: QuestionDraft[] = [];
   const seen = new Set<string>();
+  const allowedTypes = options?.allowedTypes;
   let skipped = 0;
 
   for (const item of items) {
@@ -150,6 +152,10 @@ export function validateQuestionItems(
       continue;
     }
     const type = record.type;
+    if (allowedTypes && !allowedTypes.includes(type)) {
+      skipped += 1;
+      continue;
+    }
 
     const stem = asText(record.stem);
     if (!stem || stem.length > MAX_STEM_LENGTH) {

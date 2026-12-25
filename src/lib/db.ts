@@ -330,6 +330,13 @@ CREATE TABLE IF NOT EXISTS todos (
 
 CREATE INDEX IF NOT EXISTS idx_todos_done_due
   ON todos (done, due_date);
+
+-- 答错后的 AI 详细讲解缓存（Stage 6.4）：同一题生成一次后复用。
+CREATE TABLE IF NOT EXISTS ai_explanations (
+  question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+  content     TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+);
 `;
 
 type SqliteDb = Database.Database;

@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
+import { AiExplanationButton } from '@/components/ai-explanation';
 import { Badge } from '@/components/badge';
 import { HotkeyHint } from '@/components/hotkey-hint';
 import { LatexText } from '@/components/latex-text';
@@ -104,6 +105,8 @@ export function PracticeRunner({
   const [bool, setBool] = useState<boolean | null>(null);
   const [text, setText] = useState('');
   const [result, setResult] = useState<AttemptResult | null>(null);
+  const [lastAnswer, setLastAnswer] = useState<unknown>(null);
+  const [revealStep, setRevealStep] = useState(0);
   const [revealed, setRevealed] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -303,6 +306,8 @@ export function PracticeRunner({
     setBool(null);
     setText('');
     setResult(null);
+    setLastAnswer(null);
+    setRevealStep(0);
     setRevealed(false);
     setError(null);
     attemptRef.current = null;
@@ -338,6 +343,8 @@ export function PracticeRunner({
       }
 
       attemptRef.current = null;
+      setLastAnswer(payload.answer ?? null);
+      setRevealStep(0);
       setResult({
         correct: data.correct,
         gradedBy: data.gradedBy,
@@ -601,6 +608,11 @@ export function PracticeRunner({
     if (result) {
       if (event.key === 'Enter') {
         event.preventDefault();
+        const needsStepwise = !result.correct && result.gradedBy === 'auto';
+        if (needsStepwise && revealStep < 2) {
+          setRevealStep((step) => step + 1);
+          return;
+        }
         goNext();
       }
       return;
@@ -827,41 +839,105 @@ export function PracticeRunner({
       ) : null}
 
       {result ? (
-        <div
-          className={
-            result.correct
-              ? 'mt-4 rounded-control border border-success-line bg-success-surface px-4 py-3 text-body text-success'
-              : 'mt-4 rounded-control border border-danger-line bg-danger-surface px-4 py-3 text-body text-danger'
-          }
-        >
-          <p className="font-medium">
-            {result.correct ? '回答正确' : '回答错误'}
-            {result.gradedBy === 'self' ? '（自评）' : ''}
-          </p>
-          {result.wrongAnswerRemoved ? (
-            <p className="mt-1 font-medium">
-              已连续答对 {WRONG_AUTO_REMOVE_STREAK} 次，本题已自动移出错题本。
+        result.correct ? (
+          <div className="mt-4 rounded-control border border-success-line bg-success-surface px-4 py-3 text-body text-success">
+            <p className="font-medium">
+              回答正确{result.gradedBy === 'self' ? '（自评）' : ''}
             </p>
-          ) : null}
-          <p className="mt-1">
-            <span className="font-medium">正确答案：</span>
-            <LatexText
-              text={formatAnswer({ type: question.type, options: question.options, answer: result.correctAnswer })}
-            />
-          </p>
-          {result.explanation ? (
-            <p className="mt-1">
-              解析：<LatexText text={result.explanation} />
+            {result.wrongAnswerRemoved ? (
+              <p className="mt-1 font-medium">
+                已连续答对 {WRONG_AUTO_REMOVE_STREAK} 次，本题已自动移出错题本。
+              </p>
+            ) : null}
+            <button
+              type="button"
+              onClick={goNext}
+              className="app-btn app-btn-primary control-md mt-3"
+            >
+              {index + 1 >= orderedQuestions.length ? '完成本轮' : '下一题'}
+            </button>
+          </div>
+        ) : result.gradedBy === 'auto' ? (
+          <div className="mt-4 space-y-2 rounded-control border border-danger-line bg-danger-surface px-4 py-3 text-body">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="font-medium text-danger">
+                {revealStep === 0 ? '答错了' : revealStep === 1 ? '正确答案' : '解析'}
+              </p>
+              <span className="text-meta app-subtle">分步查看 · 第 {revealStep + 1} / 3 步</span>
+            </div>
+            {revealStep === 0 ? (
+              <>
+                <p className="text-danger">
+                  别急着看答案：先回到题干的关键条件，再想想相关概念或公式，看看自己的思路漏了哪一步。
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setRevealStep(1)}
+                  className="app-btn app-btn-secondary control-sm"
+                >
+                  查看正确答案
+                </button>
+              </>
+            ) : null}
+            {revealStep >= 1 ? (
+              <p className="text-ink">
+                <span className="font-medium">正确答案：</span>
+                <LatexText
+                  text={formatAnswer({ type: question.type, options: question.options, answer: result.correctAnswer })}
+                />
+              </p>
+            ) : null}
+            {revealStep === 1 ? (
+              <button
+                type="button"
+                onClick={() => setRevealStep(2)}
+                className="app-btn app-btn-secondary control-sm"
+              >
+                查看解析
+              </button>
+            ) : null}
+            {revealStep >= 2 ? (
+              <>
+                <p className="text-ink">
+                  <span className="font-medium">解析：</span>
+                  {result.explanation ? <LatexText text={result.explanation} /> : '暂无解析。'}
+                </p>
+                <AiExplanationButton questionId={question.id} userAnswer={lastAnswer} />
+                <button
+                  type="button"
+                  onClick={goNext}
+                  className="app-btn app-btn-primary control-md"
+                >
+                  {index + 1 >= orderedQuestions.length ? '完成本轮' : '下一题'}
+                </button>
+              </>
+            ) : null}
+          </div>
+        ) : (
+          <div className="mt-4 rounded-control border border-danger-line bg-danger-surface px-4 py-3 text-body">
+            <p className="font-medium text-danger">回答错误（自评）</p>
+            <p className="mt-1 text-ink">
+              <span className="font-medium">正确答案：</span>
+              <LatexText
+                text={formatAnswer({ type: question.type, options: question.options, answer: result.correctAnswer })}
+              />
             </p>
-          ) : null}
-          <button
-            type="button"
-            onClick={goNext}
-            className="app-btn app-btn-primary control-md mt-3"
-          >
-            {index + 1 >= orderedQuestions.length ? '完成本轮' : '下一题'}
-          </button>
-        </div>
+            {result.explanation ? (
+              <p className="mt-1 text-ink">
+                <span className="font-medium">解析：</span>
+                <LatexText text={result.explanation} />
+              </p>
+            ) : null}
+            <AiExplanationButton className="mt-2" questionId={question.id} userAnswer={lastAnswer} />
+            <button
+              type="button"
+              onClick={goNext}
+              className="app-btn app-btn-primary control-md mt-3"
+            >
+              {index + 1 >= orderedQuestions.length ? '完成本轮' : '下一题'}
+            </button>
+          </div>
+        )
       ) : null}
     </section>
   );

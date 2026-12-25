@@ -78,6 +78,11 @@ export function QuestionsBrowser({
 
   const [generatorOpen, setGeneratorOpen] = useState(false);
   const [generatorDoc, setGeneratorDoc] = useState('');
+  const [generateTypes, setGenerateTypes] = useState<QuestionType[]>([...QUESTION_TYPES]);
+  const [typeCounts, setTypeCounts] = useState<Record<QuestionType, number>>(
+    () =>
+      Object.fromEntries(QUESTION_TYPES.map((type) => [type, 2])) as Record<QuestionType, number>,
+  );
   const [running, setRunning] = useState(false);
   const [progress, setProgress] = useState<{ current: number; total: number } | null>(null);
   const [summary, setSummary] = useState<{ generated: number; skipped: number } | null>(null);
@@ -163,6 +168,20 @@ export function QuestionsBrowser({
   const selectedPublishedCount = selectedDocument
     ? (knowledgeCounts[selectedDocument.id] ?? 0)
     : 0;
+  const generateBatches = Math.max(1, Math.ceil(selectedPublishedCount / BATCH_SIZE));
+  const generateTotal = generateTypes.reduce(
+    (sum, type) => sum + (Number.isFinite(typeCounts[type]) ? typeCounts[type] : 0),
+    0,
+  );
+  const maxGenerateTotal = generateBatches * 12;
+
+  function toggleGenerateType(type: QuestionType) {
+    setGenerateTypes((current) => {
+      if (current.includes(type)) return current.filter((value) => value !== type);
+      return QUESTION_TYPES.filter((item) => item === type || current.includes(item));
+    });
+    setTypeCounts((current) => ({ ...current, [type]: current[type] > 0 ? current[type] : 2 }));
+  }
 
   const publishedCount = filtered.filter((question) => question.status === 'published').length;
 
@@ -274,6 +293,26 @@ export function QuestionsBrowser({
       setGeneratorError('该文档还没有已发布知识点，请先在知识库发布。');
       return;
     }
+    if (generateTypes.length === 0) {
+      setGeneratorError('请至少选择一种题型。');
+      return;
+    }
+    const invalidType = generateTypes.find(
+      (type) =>
+        !Number.isInteger(typeCounts[type]) || typeCounts[type] < 1 || typeCounts[type] > 20,
+    );
+    if (invalidType) {
+      setGeneratorError(`「${QUESTION_TYPE_LABELS[invalidType]}」的数量需为 1–20 的整数。`);
+      return;
+    }
+    const totalRequested = generateTypes.reduce((sum, type) => sum + typeCounts[type], 0);
+    if (totalRequested > generateBatches * 12) {
+      setGeneratorError(
+        `本文档已发布知识点可分 ${generateBatches} 批，每批最多 12 题，总题数上限为 ${generateBatches * 12} 题。`,
+      );
+      return;
+    }
+    const typesPayload = generateTypes.map((type) => ({ type, count: typeCounts[type] }));
 
     setRunning(true);
     setGeneratorError(null);
@@ -308,7 +347,7 @@ export function QuestionsBrowser({
           {
             method: 'POST',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ batchIndex: batch }),
+            body: JSON.stringify({ batchIndex: batch, types: typesPayload }),
           },
         );
         const data = (await response.json().catch(() => null)) as GenerateResponse | null;
@@ -416,6 +455,64 @@ export function QuestionsBrowser({
               >
                 {running ? '生成中…' : '开始生成'}
               </button>
+            </div>
+            <div className="mt-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-body font-medium text-ink">题型与数量</span>
+                <span className="text-meta app-subtle">
+                  已选 {generateTypes.length} 种 · 合计 {generateTotal} 题
+                  {selectedDocument
+                    ? ` · 可分 ${generateBatches} 批（总题数上限 ${maxGenerateTotal} 题）`
+                    : ''}
+                </span>
+              </div>
+              <div className="mt-2 grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {QUESTION_TYPES.map((type) => {
+                  const checked = generateTypes.includes(type);
+                  return (
+                    <div
+                      key={type}
+                      className="flex items-center justify-between gap-2 rounded-control border border-line bg-surface px-3 py-2"
+                    >
+                      <label className="flex min-w-0 cursor-pointer items-center gap-2 text-body text-ink">
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={() => toggleGenerateType(type)}
+                          disabled={running}
+                        />
+                        {QUESTION_TYPE_LABELS[type]}
+                      </label>
+                      {checked ? (
+                        <label className="flex shrink-0 items-center gap-1 text-meta app-subtle">
+                          数量
+                          <input
+                            type="number"
+                            min={1}
+                            max={20}
+                            step={1}
+                            value={typeCounts[type]}
+                            disabled={running}
+                            onChange={(event) =>
+                              setTypeCounts((current) => ({
+                                ...current,
+                                [type]: Number(event.target.value),
+                              }))
+                            }
+                            aria-label={`${QUESTION_TYPE_LABELS[type]}数量`}
+                            className="control-sm w-16 rounded-control border border-line-strong bg-surface px-2 text-center text-body text-ink"
+                          />
+                        </label>
+                      ) : (
+                        <span className="text-meta app-subtle">不出</span>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+              <p className="mt-2 text-meta app-subtle">
+                只生成勾选的题型，未勾选的题型不会出现在结果中；每批最多 12 题，总题数会按批次自动分配。
+              </p>
             </div>
             <p className="mt-2 text-meta app-subtle">
               生成会把所选文档的已发布知识点发送到你配置的模型服务商。
