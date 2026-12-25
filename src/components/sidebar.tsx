@@ -185,6 +185,17 @@ const NAV_ITEMS: NavItem[] = [
   },
 ];
 
+/** 导航分组：只调整展示层级，路由与顺序内条目保持不变。 */
+const NAV_GROUPS: Array<{ label: string; hrefs: string[] }> = [
+  { label: '学习', hrefs: ['/overview', '/todos'] },
+  {
+    label: '内容',
+    hrefs: ['/documents', '/questions', '/wrong-answers', '/knowledge', '/flashcards', '/notes', '/map'],
+  },
+  { label: '练习', hrefs: ['/exams', '/review'] },
+  { label: '工具', hrefs: ['/search', '/trash', '/settings'] },
+];
+
 export function Sidebar() {
   const pathname = usePathname();
 
@@ -203,24 +214,48 @@ export function Sidebar() {
         <span className="hidden text-title font-semibold tracking-tight text-ink md:inline">LearnBase</span>
       </Link>
 
-      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-2 md:p-3" aria-label="主导航">
-        {NAV_ITEMS.map((item) => {
-          const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+      <nav
+        className="app-sidebar-scroll flex flex-1 flex-col gap-2 overflow-y-auto p-2 md:p-3"
+        aria-label="主导航"
+      >
+        {NAV_GROUPS.map((group, groupIndex) => {
+          const items = group.hrefs
+            .map((href) => NAV_ITEMS.find((item) => item.href === href))
+            .filter((item): item is NavItem => Boolean(item));
+          if (items.length === 0) return null;
 
           return (
-            <Link
-              key={item.href}
-              href={item.href}
-              title={item.label}
-              aria-label={item.label}
-              aria-current={active ? 'page' : undefined}
-              className={`flex items-center gap-3 rounded-control px-3 py-2.5 text-body transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${
-                active ? 'bg-brand text-brand-contrast' : 'text-muted hover:bg-canvas hover:text-ink'
-              }`}
+            <div
+              key={group.label}
+              className={groupIndex > 0 ? 'border-t border-line pt-2' : undefined}
             >
-              <span className="shrink-0">{item.icon}</span>
-              <span className="hidden md:inline">{item.label}</span>
-            </Link>
+              <p className="hidden px-3 pb-1 text-[10px] font-semibold tracking-[0.14em] text-subtle uppercase md:block">
+                {group.label}
+              </p>
+              <div className="flex flex-col gap-1">
+                {items.map((item) => {
+                  const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
+
+                  return (
+                    <Link
+                      key={item.href}
+                      href={item.href}
+                      title={item.label}
+                      aria-label={item.label}
+                      aria-current={active ? 'page' : undefined}
+                      className={`flex items-center gap-3 rounded-control px-3 py-2.5 text-body transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${
+                        active
+                          ? 'bg-brand text-brand-contrast'
+                          : 'text-muted hover:bg-canvas hover:text-ink'
+                      }`}
+                    >
+                      <span className="shrink-0">{item.icon}</span>
+                      <span className="hidden md:inline">{item.label}</span>
+                    </Link>
+                  );
+                })}
+              </div>
+            </div>
           );
         })}
       </nav>

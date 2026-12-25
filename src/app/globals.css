@@ -290,6 +290,30 @@
     animation: app-fade var(--duration-normal) var(--ease-standard) both;
   }
 
+  /* 仪表盘类页面放宽内容宽度，减少长卡片纵向堆叠 */
+  .app-page-wide {
+    max-width: 64rem;
+  }
+
+  /* 侧栏滚动条：细、无轨道，避免默认滚动条打断导航 */
+  .app-sidebar-scroll {
+    scrollbar-width: thin;
+    scrollbar-color: var(--color-line-strong) transparent;
+  }
+
+  .app-sidebar-scroll::-webkit-scrollbar {
+    width: 6px;
+  }
+
+  .app-sidebar-scroll::-webkit-scrollbar-thumb {
+    border-radius: 999px;
+    background-color: var(--color-line-strong);
+  }
+
+  .app-sidebar-scroll::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
   /* 键盘用户跳过侧栏，直达页面主内容 */
   .app-skip-link {
     position: fixed;
@@ -393,11 +417,33 @@
     color: var(--color-ink);
   }
 
+  .app-subheading::before {
+    content: "";
+    display: inline-block;
+    width: 3px;
+    height: 0.9em;
+    margin-right: 0.5rem;
+    vertical-align: -0.06em;
+    border-radius: 999px;
+    background-color: var(--color-brand);
+  }
+
   .app-subheading-sm {
     font-size: var(--text-section);
     line-height: var(--text-section--line-height);
     font-weight: 600;
     color: var(--color-ink);
+  }
+
+  .app-subheading-sm::before {
+    content: "";
+    display: inline-block;
+    width: 3px;
+    height: 0.9em;
+    margin-right: 0.45rem;
+    vertical-align: -0.06em;
+    border-radius: 999px;
+    background-color: var(--color-brand);
   }
 
   .app-muted {

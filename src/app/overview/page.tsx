@@ -27,7 +27,7 @@ function StatCard({
   hint: string;
 }) {
   return (
-    <div className="app-card app-card-hover px-4 py-3">
+    <div className="app-card px-4 py-3">
       <p className="text-meta app-subtle">{label}</p>
       <p className="mt-1 text-stat font-bold tabular-nums text-ink">{value}</p>
       <p className="mt-1 text-meta app-muted">{hint}</p>
@@ -73,7 +73,7 @@ export default async function OverviewPage({
   });
 
   return (
-    <main className="app-page">
+    <main className="app-page app-page-wide">
       <header>
         <h1 className="app-heading">学习概览</h1>
         <p className="mt-1 text-body app-muted">
@@ -97,8 +97,8 @@ export default async function OverviewPage({
         </div>
 
         {todoSummary.recent.length === 0 ? (
-          <p className="mt-3 rounded-control border border-dashed border-line-strong px-3 py-5 text-center text-body app-subtle">
-            暂无未完成待办，去「待办」页添加一条学习安排。
+          <p className="mt-3 rounded-control border border-dashed border-line-strong px-3 py-2.5 text-center text-body app-subtle">
+            暂无未完成待办，可在「待办」页添加学习安排。
           </p>
         ) : (
           <ul className="mt-3 space-y-2">
