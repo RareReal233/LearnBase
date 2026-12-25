@@ -15,6 +15,13 @@
 
 </div>
 
+## 演示视频
+
+- **主演示（16:9，3 分 04 秒）**：[LearnBase-demo-16x9.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-16x9.mp4)
+- **抖音竖版（9:16，54 秒）**：[LearnBase-demo-9x16.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-9x16.mp4)
+
+> 视频使用全合成演示数据与自制界面截图制作，包含中文旁白与字幕。
+
 ---
 
 ## 项目简介
