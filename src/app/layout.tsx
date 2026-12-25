@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import { ClickSparkles } from '@/components/click-sparkles';
+import { PomodoroDock } from '@/components/pomodoro-dock';
 import { Sidebar } from '@/components/sidebar';
 import './globals.css';
 
@@ -34,6 +35,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           {children}
           <ClickSparkles />
         </div>
+        <PomodoroDock />
       </body>
     </html>
   );

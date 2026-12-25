@@ -4,6 +4,7 @@ import { Badge } from '@/components/badge';
 import { getLearningMap, listMaps } from '@/lib/map/repository';
 import { nextStepForMap } from '@/lib/map/next-step';
 import { getOverview } from '@/lib/overview/repository';
+import { getTodayFocusSummary } from '@/lib/pomodoro/repository';
 import { getTagStats } from '@/lib/tags/stats';
 import { describeTodoDue } from '@/lib/todos/due';
 import { getTodoSummary } from '@/lib/todos/repository';
@@ -55,6 +56,7 @@ export default async function OverviewPage({
   const overview = getOverview(new Date(), rangeDays);
   const { content, review, forecast, streak, trend, reviewLogs, reviewLogDocuments } = overview;
   const todoSummary = getTodoSummary();
+  const focusToday = getTodayFocusSummary(new Date(overview.generatedAt));
   const tagStats = getTagStats(new Date(overview.generatedAt));
   const taggedTotal = tagStats.reduce(
     (sum, stat) => sum + stat.knowledgePoints + stat.questions + stat.flashcards,
@@ -92,6 +94,10 @@ export default async function OverviewPage({
           <h1 className="app-heading mt-1">学习概览</h1>
           <p className="mt-1 text-body app-muted">
             {dateLabel} · 今日复习、内容资产与未来 7 天到期预测。
+          </p>
+          <p className="mt-1 text-body text-muted">
+            今日专注 <span className="font-semibold text-ink">{focusToday.sessions}</span> 段共{' '}
+            <span className="font-semibold text-ink">{focusToday.minutes}</span> 分钟
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">

@@ -9,6 +9,8 @@ export type Todo = {
   done: boolean;
   createdAt: string;
   completedAt: string | null;
+  /** 关联番茄钟累计专注秒数。 */
+  focusSeconds: number;
 };
 
 type TodoRow = {
@@ -19,6 +21,7 @@ type TodoRow = {
   done: number;
   created_at: string;
   completed_at: string | null;
+  focus_seconds: number;
 };
 
 const TITLE_MAX = 200;
@@ -33,6 +36,7 @@ function toTodo(row: TodoRow): Todo {
     done: row.done === 1,
     createdAt: row.created_at,
     completedAt: row.completed_at,
+    focusSeconds: row.focus_seconds ?? 0,
   };
 }
 
@@ -40,7 +44,7 @@ function toTodo(row: TodoRow): Todo {
 export function listTodos(): Todo[] {
   const rows = getDb()
     .prepare(
-      `SELECT id, title, note, due_date, done, created_at, completed_at
+      `SELECT id, title, note, due_date, done, created_at, completed_at, focus_seconds
          FROM todos
         ORDER BY done ASC,
                  CASE WHEN due_date IS NULL THEN 1 ELSE 0 END ASC,
@@ -108,6 +112,7 @@ export function createTodo(input: {
       done: false,
       createdAt,
       completedAt: null,
+      focusSeconds: 0,
     },
   };
 }
@@ -116,7 +121,7 @@ export function setTodoDone(id: number, done: boolean): TodoMutationResult {
   const db = getDb();
   const row = db
     .prepare(
-      `SELECT id, title, note, due_date, done, created_at, completed_at
+      `SELECT id, title, note, due_date, done, created_at, completed_at, focus_seconds
          FROM todos WHERE id = ?`,
     )
     .get(id) as TodoRow | undefined;
@@ -136,7 +141,14 @@ export function setTodoDone(id: number, done: boolean): TodoMutationResult {
 }
 
 export function deleteTodo(id: number): boolean {
-  const info = getDb().prepare('DELETE FROM todos WHERE id = ?').run(id);
+  const db = getDb();
+  const info = db
+    .prepare('DELETE FROM todos WHERE id = ?')
+    .run(id);
+  if (info.changes > 0) {
+    // 待办被硬删除后，历史番茄钟记录保留但解除关联。
+    db.prepare('UPDATE pomodoro_sessions SET todo_id = NULL WHERE todo_id = ?').run(id);
+  }
   return info.changes > 0;
 }
 
@@ -154,7 +166,7 @@ export function getTodoSummary(limit = 3): TodoSummary {
 
   const rows = db
     .prepare(
-      `SELECT id, title, note, due_date, done, created_at, completed_at
+      `SELECT id, title, note, due_date, done, created_at, completed_at, focus_seconds
          FROM todos
         WHERE done = 0
         ORDER BY CASE WHEN due_date IS NULL THEN 1 ELSE 0 END ASC,

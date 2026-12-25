@@ -163,6 +163,9 @@ export function TodosView({ initial }: { initial: Todo[] }) {
             ) : null}
             <div className="mt-2 flex flex-wrap items-center gap-2 text-meta app-subtle">
               <Badge tone={due.tone}>{due.label}</Badge>
+              {todo.focusSeconds > 0 ? (
+                <Badge tone="accent">已专注 {Math.round(todo.focusSeconds / 60)} 分钟</Badge>
+              ) : null}
               {todo.dueDate ? <span>截止 {todo.dueDate}</span> : null}
               {todo.done && todo.completedAt ? (
                 <span>完成于 {formatDateTime(todo.completedAt)}</span>

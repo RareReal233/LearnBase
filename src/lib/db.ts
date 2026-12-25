@@ -318,6 +318,7 @@ CREATE INDEX IF NOT EXISTS idx_reader_notes_document
   ON reader_notes (document_id, page, deleted_at);
 
 -- 待办（Stage 6.2）：标题 + 可选备注 + 可选截止日期；done/completed_at 记录完成状态。
+-- focus_seconds 记录关联番茄钟累计专注时长（Stage 6.5）。
 CREATE TABLE IF NOT EXISTS todos (
   id           INTEGER PRIMARY KEY AUTOINCREMENT,
   title        TEXT    NOT NULL,
@@ -325,11 +326,25 @@ CREATE TABLE IF NOT EXISTS todos (
   due_date     TEXT,
   done         INTEGER NOT NULL DEFAULT 0,
   created_at   TEXT    NOT NULL,
-  completed_at TEXT
+  completed_at TEXT,
+  focus_seconds INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_todos_done_due
   ON todos (done, due_date);
+
+-- 番茄钟专注记录（Stage 6.5）：每段专注结束时写入；todo_id 可空，待办删除时置空。
+CREATE TABLE IF NOT EXISTS pomodoro_sessions (
+  id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  started_at       TEXT    NOT NULL,
+  duration_seconds INTEGER NOT NULL,
+  todo_id          INTEGER REFERENCES todos(id) ON DELETE SET NULL,
+  ended_at         TEXT    NOT NULL,
+  created_at       TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_pomodoro_sessions_started
+  ON pomodoro_sessions (started_at);
 
 -- 答错后的 AI 详细讲解缓存（Stage 6.4）：同一题生成一次后复用。
 CREATE TABLE IF NOT EXISTS ai_explanations (
@@ -363,11 +378,21 @@ export function getDb(): SqliteDb {
   migrateSoftDeleteColumns(db);
   migrateMapTables(db);
   migrateNodeResourceColumns(db);
+  migrateTodosTable(db);
   cleanupNotePlaceholders(db);
   backfillReviewStates(db);
 
   globalForDb.__learnbaseDb = db;
   return db;
+}
+
+/** todos 旧库缺少 focus_seconds 列时补建（番茄钟累计专注时长）。 */
+function migrateTodosTable(db: SqliteDb): void {
+  const columns = db.prepare('PRAGMA table_info(todos)').all() as Array<{ name: string }>;
+  if (columns.length === 0) return;
+  if (!columns.some((column) => column.name === 'focus_seconds')) {
+    db.exec('ALTER TABLE todos ADD COLUMN focus_seconds INTEGER NOT NULL DEFAULT 0');
+  }
 }
 
 /** 旧库平滑迁移：补 documents.file_path / documents.status 两列。 */
