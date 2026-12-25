@@ -15,10 +15,12 @@
 
 </div>
 
-## 演示视频
+## 演示视频（本地）
 
-- **主演示（16:9，3 分 31 秒，含题型配额 / 提问式复习 / 分步提示与 AI 讲解 / 专注番茄钟）**：[LearnBase-demo-16x9.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-16x9.mp4)
-- **抖音竖版（9:16，1 分 05 秒）**：[LearnBase-demo-9x16.mp4](https://github.com/RareReal233/LearnBase/releases/download/v1.0.0/LearnBase-demo-9x16.mp4)
+演示视频不随 GitHub Release 公开分发，仅保留在本机 `dist/demo/`：
+
+- **主演示（16:9，3 分 31 秒，含题型配额 / 提问式复习 / 分步提示与 AI 讲解 / 专注番茄钟）**：`dist/demo/LearnBase-demo-16x9.mp4`
+- **抖音竖版（9:16，1 分 05 秒）**：`dist/demo/LearnBase-demo-9x16.mp4`
 - **在线交互式体验**：[https://rarereal233.github.io/LearnBase/demo/](https://rarereal233.github.io/LearnBase/demo/)（源码：`docs/demo/index.html`）
 
 > 视频使用全合成演示数据与自制界面截图制作，中文旁白由本地训练的 BertVITS2pp 模型合成（英文术语使用中文谐音朗读），并配字幕。
