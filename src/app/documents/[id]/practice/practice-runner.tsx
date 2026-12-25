@@ -444,8 +444,19 @@ export function PracticeRunner({
   if (sessionKey) {
     if (!sessionReady) {
       return (
-        <div className="rounded-card border border-line bg-surface px-6 py-12 text-center">
-          <p className="text-body app-muted">正在读取练习进度…</p>
+        <div
+          className="app-card app-card-pad"
+          role="status"
+          aria-live="polite"
+          aria-label="正在读取练习进度"
+        >
+          <div className="h-4 w-40 animate-pulse rounded bg-track" />
+          <div className="mt-4 space-y-2">
+            <div className="h-10 animate-pulse rounded-control bg-track" />
+            <div className="h-10 animate-pulse rounded-control bg-track" />
+            <div className="h-10 animate-pulse rounded-control bg-track" />
+          </div>
+          <span className="sr-only">正在读取练习进度…</span>
         </div>
       );
     }
@@ -663,7 +674,7 @@ export function PracticeRunner({
           ? question.options.map((option, optionIndex) => (
               <label
                 key={optionIndex}
-                className="flex cursor-pointer items-start gap-2 rounded-control border border-line px-3 py-2 text-body text-ink hover:bg-canvas"
+                className="flex min-h-11 cursor-pointer items-start gap-2 rounded-control border border-line px-3 py-2 text-body text-ink transition-colors hover:bg-canvas active:bg-surface"
               >
                 <input
                   type="radio"
@@ -684,7 +695,7 @@ export function PracticeRunner({
           ? question.options.map((option, optionIndex) => (
               <label
                 key={optionIndex}
-                className="flex cursor-pointer items-start gap-2 rounded-control border border-line px-3 py-2 text-body text-ink hover:bg-canvas"
+                className="flex min-h-11 cursor-pointer items-start gap-2 rounded-control border border-line px-3 py-2 text-body text-ink transition-colors hover:bg-canvas active:bg-surface"
               >
                 <input
                   type="checkbox"

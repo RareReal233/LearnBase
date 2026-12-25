@@ -1,10 +1,10 @@
 'use client';
 
 import { useMemo, useState } from 'react';
-import type { MouseEvent as ReactMouseEvent } from 'react';
 import type { HeatmapDay, OverviewHeatmap } from '@/lib/overview/repository';
 
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六'];
+const LEVEL_LABELS = ['0', '1–2', '3–5', '6–10', '11+'];
 
 function levelOf(total: number): number {
   if (total <= 0) return 0;
@@ -20,9 +20,20 @@ function formatDay(dateKey: string): string {
   return `${year} 年 ${month} 月 ${day} 日 · 周${WEEKDAYS[date.getDay()]}`;
 }
 
+/** 供屏幕阅读器与键盘焦点使用的当天完整描述（不依赖颜色）。 */
+function describeDay(day: HeatmapDay): string {
+  const base = formatDay(day.date);
+  if (day.total === 0) return `${base}，没有学习记录`;
+  const documents =
+    day.reviewDocuments.length > 0
+      ? `，复习资料：${day.reviewDocuments.map((item) => `${item.name} ${item.count} 次`).join('、')}`
+      : '';
+  return `${base}，复习 ${day.reviews} 卡${documents}，刷题 ${day.attempts} 题，答对 ${day.correct}，答错 ${day.wrong}，考试 ${day.exams} 场，学习量 ${day.total}`;
+}
+
 type Hover = { day: HeatmapDay; x: number; y: number };
 
-/** 近 12 个月学习热力图：列=周、行=星期，悬停显示当天明细。 */
+/** 近 12 个月学习热力图：列=周、行=星期，悬停或键盘聚焦显示当天明细。 */
 export function LearningHeatmap({ data }: { data: OverviewHeatmap }) {
   const [hover, setHover] = useState<Hover | null>(null);
 
@@ -46,8 +57,8 @@ export function LearningHeatmap({ data }: { data: OverviewHeatmap }) {
     [weeks],
   );
 
-  function showTooltip(day: HeatmapDay, event: ReactMouseEvent<HTMLDivElement>) {
-    const rect = event.currentTarget.getBoundingClientRect();
+  function showTooltip(day: HeatmapDay, element: HTMLElement) {
+    const rect = element.getBoundingClientRect();
     const width = typeof window === 'undefined' ? 160 : Math.min(150, window.innerWidth / 2 - 16);
     const x = Math.min(
       Math.max(rect.left + rect.width / 2, width),
@@ -63,12 +74,18 @@ export function LearningHeatmap({ data }: { data: OverviewHeatmap }) {
           近 12 个月 · 学习 {data.activeDays} 天 · 复习 {data.totalReviews} 次 · 刷题{' '}
           {data.totalAttempts} 题 · 考试 {data.totalExams} 场
         </p>
-        <div className="flex items-center gap-1.5 text-meta app-subtle" aria-label="热力图色深图例">
-          少
-          {[0, 1, 2, 3, 4].map((level) => (
-            <span key={level} className={`heat-cell heat-l${level}`} aria-hidden />
+        <div
+          className="flex items-end gap-1 text-meta app-subtle"
+          aria-label="热力图色阶：0，1 到 2，3 到 5，6 到 10，11 以上"
+        >
+          <span className="mr-0.5">少</span>
+          {LEVEL_LABELS.map((label, level) => (
+            <span key={label} className="flex flex-col items-center gap-0.5">
+              <span className={`heat-cell heat-l${level}`} aria-hidden />
+              <span className="text-[9px] leading-none tabular-nums">{label}</span>
+            </span>
           ))}
-          多
+          <span className="ml-0.5">多</span>
         </div>
       </div>
 
@@ -81,7 +98,7 @@ export function LearningHeatmap({ data }: { data: OverviewHeatmap }) {
           ))}
         </div>
 
-        <div className="overflow-x-auto pb-1">
+        <div className="overflow-x-auto pb-1" role="group" aria-label="近 12 个月学习热力图">
           <div className="inline-block">
             <div className="flex gap-[3px]" aria-hidden>
               {monthLabels.map((label, index) => (
@@ -101,14 +118,21 @@ export function LearningHeatmap({ data }: { data: OverviewHeatmap }) {
                   {week.map((day) => {
                     const level = levelOf(day.total);
                     const isToday = day.date === data.endDate;
+                    const focusable = day.total > 0;
                     return (
                       <div
                         key={day.date}
-                        className={`heat-cell heat-l${level}${isToday ? ' heat-today' : ''}`}
-                        title={`${formatDay(day.date)} · 学习量 ${day.total}`}
-                        aria-label={`${formatDay(day.date)}，学习量 ${day.total}`}
-                        onMouseEnter={(event) => showTooltip(day, event)}
+                        role="img"
+                        tabIndex={focusable ? 0 : -1}
+                        className={`heat-cell heat-l${level}${isToday ? ' heat-today' : ''} ${
+                          focusable ? 'cursor-help' : ''
+                        }`}
+                        title={describeDay(day)}
+                        aria-label={describeDay(day)}
+                        onMouseEnter={(event) => showTooltip(day, event.currentTarget)}
                         onMouseLeave={() => setHover(null)}
+                        onFocus={(event) => showTooltip(day, event.currentTarget)}
+                        onBlur={() => setHover(null)}
                       />
                     );
                   })}
@@ -118,6 +142,39 @@ export function LearningHeatmap({ data }: { data: OverviewHeatmap }) {
           </div>
         </div>
       </div>
+
+      {data.activeDays === 0 ? (
+        <p className="mt-2 text-meta app-subtle">
+          近 12 个月还没有学习记录；完成一次复习、刷题或考试后，对应日期会点亮。
+        </p>
+      ) : null}
+
+      {/* 无障碍数据表：颜色之外的可读明细（仅供屏幕阅读器） */}
+      <table className="sr-only">
+        <caption>近 12 个月有学习记录的日期明细</caption>
+        <thead>
+          <tr>
+            <th scope="col">日期</th>
+            <th scope="col">复习</th>
+            <th scope="col">刷题</th>
+            <th scope="col">考试</th>
+            <th scope="col">学习量</th>
+          </tr>
+        </thead>
+        <tbody>
+          {data.days
+            .filter((day) => day.total > 0)
+            .map((day) => (
+              <tr key={`sr-${day.date}`}>
+                <th scope="row">{day.date}</th>
+                <td>{day.reviews}</td>
+                <td>{day.attempts}</td>
+                <td>{day.exams}</td>
+                <td>{day.total}</td>
+              </tr>
+            ))}
+        </tbody>
+      </table>
 
       {hover ? (
         <div

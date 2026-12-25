@@ -20,8 +20,13 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="min-h-screen bg-canvas font-sans text-body text-ink antialiased">
+        <a href="#main-content" className="app-skip-link">
+          跳到主要内容
+        </a>
         <Sidebar />
-        <div className="pl-16 md:pl-60">{children}</div>
+        <div id="main-content" tabIndex={-1} className="pl-16 outline-none md:pl-60">
+          {children}
+        </div>
       </body>
     </html>
   );

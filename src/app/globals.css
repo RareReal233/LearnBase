@@ -290,6 +290,28 @@
     animation: app-fade var(--duration-normal) var(--ease-standard) both;
   }
 
+  /* 键盘用户跳过侧栏，直达页面主内容 */
+  .app-skip-link {
+    position: fixed;
+    top: 0.75rem;
+    left: 0.75rem;
+    z-index: 100;
+    transform: translateY(-180%);
+    border: 1px solid var(--color-brand);
+    border-radius: var(--radius-control);
+    background-color: var(--color-surface);
+    color: var(--color-brand);
+    padding: 0.5rem 0.9rem;
+    font-size: var(--text-body);
+    font-weight: 600;
+    box-shadow: var(--shadow-popover);
+    transition: transform var(--duration-fast) var(--ease-standard);
+  }
+
+  .app-skip-link:focus-visible {
+    transform: none;
+  }
+
   .app-card {
     border: 1px solid var(--color-line);
     background-color: var(--color-surface);
@@ -604,6 +626,16 @@
     letter-spacing: 0.18em;
     box-shadow: var(--shadow-popover);
     animation: app-excellent 2000ms var(--ease-standard) both;
+  }
+}
+
+/* 移动端触控：按钮与表单控件至少 40px，高度不再随桌面密度压缩 */
+@media (max-width: 767px) {
+  .app-btn,
+  .control-sm,
+  .control-md,
+  .control-lg {
+    min-height: 2.5rem;
   }
 }
 

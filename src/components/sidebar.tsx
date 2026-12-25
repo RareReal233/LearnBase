@@ -203,7 +203,7 @@ export function Sidebar() {
         <span className="hidden text-title font-semibold tracking-tight text-ink md:inline">LearnBase</span>
       </Link>
 
-      <nav className="flex flex-1 flex-col gap-1 p-2 md:p-3">
+      <nav className="flex flex-1 flex-col gap-1 overflow-y-auto p-2 md:p-3" aria-label="主导航">
         {NAV_ITEMS.map((item) => {
           const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
 
@@ -212,6 +212,7 @@ export function Sidebar() {
               key={item.href}
               href={item.href}
               title={item.label}
+              aria-label={item.label}
               aria-current={active ? 'page' : undefined}
               className={`flex items-center gap-3 rounded-control px-3 py-2.5 text-body transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${
                 active ? 'bg-brand text-brand-contrast' : 'text-muted hover:bg-canvas hover:text-ink'
