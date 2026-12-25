@@ -149,32 +149,34 @@ export function LearningHeatmap({ data }: { data: OverviewHeatmap }) {
         </p>
       ) : null}
 
-      {/* 无障碍数据表：颜色之外的可读明细（仅供屏幕阅读器） */}
-      <table className="sr-only">
-        <caption>近 12 个月有学习记录的日期明细</caption>
-        <thead>
-          <tr>
-            <th scope="col">日期</th>
-            <th scope="col">复习</th>
-            <th scope="col">刷题</th>
-            <th scope="col">考试</th>
-            <th scope="col">学习量</th>
-          </tr>
-        </thead>
-        <tbody>
-          {data.days
-            .filter((day) => day.total > 0)
-            .map((day) => (
-              <tr key={`sr-${day.date}`}>
-                <th scope="row">{day.date}</th>
-                <td>{day.reviews}</td>
-                <td>{day.attempts}</td>
-                <td>{day.exams}</td>
-                <td>{day.total}</td>
-              </tr>
-            ))}
-        </tbody>
-      </table>
+      {/* 无障碍数据表：颜色之外的可读明细（仅供屏幕阅读器）；用 div 承载 sr-only，避免 table 忽略 1px 高度撑出空白滚动区 */}
+      <div className="sr-only">
+        <table>
+          <caption>近 12 个月有学习记录的日期明细</caption>
+          <thead>
+            <tr>
+              <th scope="col">日期</th>
+              <th scope="col">复习</th>
+              <th scope="col">刷题</th>
+              <th scope="col">考试</th>
+              <th scope="col">学习量</th>
+            </tr>
+          </thead>
+          <tbody>
+            {data.days
+              .filter((day) => day.total > 0)
+              .map((day) => (
+                <tr key={`sr-${day.date}`}>
+                  <th scope="row">{day.date}</th>
+                  <td>{day.reviews}</td>
+                  <td>{day.attempts}</td>
+                  <td>{day.exams}</td>
+                  <td>{day.total}</td>
+                </tr>
+              ))}
+          </tbody>
+        </table>
+      </div>
 
       {hover ? (
         <div

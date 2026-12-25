@@ -635,15 +635,6 @@
     );
   }
 
-  /* 滚动到视口时渐显（支持 animation-timeline 的浏览器生效，其余保持静态） */
-  @supports (animation-timeline: view()) {
-    .app-reveal {
-      animation: app-rise linear both;
-      animation-timeline: view();
-      animation-range: entry 0% cover 18%;
-    }
-  }
-
   .app-card-hover:active {
     transform: translateY(0);
   }
