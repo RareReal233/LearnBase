@@ -1,8 +1,9 @@
 {
   "name": "learnbase",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": true,
-  "description": "LearnBase - local-first learning workbench (Stage 0 skeleton)",
+  "license": "MIT",
+  "description": "LearnBase — 把零散学习资料转化为可溯源知识点、习题与间隔复习的本地学习工作台",
   "scripts": {
     "dev": "next dev -H 127.0.0.1",
     "build": "next build",

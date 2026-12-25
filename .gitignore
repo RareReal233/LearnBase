@@ -18,4 +18,7 @@
 Thumbs.db
 *.log
 *.tsbuildinfo
+# installer build output
+/dist/
+
 # generated screenshots
