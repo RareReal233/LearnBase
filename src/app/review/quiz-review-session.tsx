@@ -1,28 +1,33 @@
 'use client';
 
 import Link from 'next/link';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { AiExplanationButton } from '@/components/ai-explanation';
-import { Badge } from '@/components/badge';
+import { AskAiButton } from '@/components/ask-ai';
+import { Badge, type BadgeTone } from '@/components/badge';
 import { LatexText } from '@/components/latex-text';
+import { QuestionHints } from '@/components/question-hints';
 import { WRONG_AUTO_REMOVE_STREAK } from '@/lib/practice/constants';
 import {
   formatAnswer,
   QUESTION_TYPE_LABELS,
   type QuestionAnswer,
-  type QuestionType,
 } from '@/lib/questions/types';
 import type { QuizReviewDocument, QuizReviewQuestion } from '@/lib/review/quiz';
 
 type Props = {
   documents: QuizReviewDocument[];
+  /** 从答疑记录「跳回原题」：带入该题直接进入作答阶段。 */
+  initialQuestionId?: number;
 };
 
 type Phase = 'setup' | 'loading' | 'active' | 'finished';
 
+type GradedBy = 'auto' | 'self' | 'ai';
+
 type QuizResult = {
   correct: boolean;
-  gradedBy: 'auto' | 'self';
+  gradedBy: GradedBy;
   correctAnswer: QuestionAnswer;
   explanation: string | null;
   location: string;
@@ -35,15 +40,53 @@ type WrongEntry = {
   userAnswer: unknown;
 };
 
+type SubjectiveVerdict = 'mastered' | 'partial' | 'not_mastered';
+
+type AiJudgement = {
+  verdict: SubjectiveVerdict;
+  verdictLabel: string;
+  gaps: string;
+  correction: string;
+  mappingNote: string;
+  initialGrade: 2 | 3 | 4 | 5;
+  overriddenGrade?: 2 | 3 | 4 | 5;
+  overriddenLabel?: string;
+};
+
 type SubmitResponse = {
   ok?: boolean;
   correct?: boolean;
-  gradedBy?: 'auto' | 'self';
+  gradedBy?: GradedBy;
   correctAnswer?: QuestionAnswer;
   explanation?: string | null;
   location?: string;
   wrongAnswerRemoved?: boolean;
   alreadyProcessed?: boolean;
+  attemptId?: number | null;
+  grade?: 2 | 3 | 4 | 5;
+  error?: string;
+};
+
+type OverrideResponse = {
+  ok?: boolean;
+  correct?: boolean;
+  grade?: 2 | 3 | 4 | 5;
+  gradedBy?: string;
+  wrongAnswerRemoved?: boolean;
+  alreadyProcessed?: boolean;
+  error?: string;
+};
+
+type SubjectiveGradeResponse = {
+  ok?: boolean;
+  verdict?: SubjectiveVerdict;
+  verdictLabel?: string;
+  gaps?: unknown;
+  correction?: unknown;
+  cached?: boolean;
+  mappedGrade?: number;
+  mappedCorrect?: boolean;
+  mappingNote?: string;
   error?: string;
 };
 
@@ -53,12 +96,66 @@ type SessionResponse = {
   error?: string;
 };
 
-const SELF_GRADES: Array<{ value: 2 | 3 | 4 | 5; label: string; hint: string; className: string }> = [
+type SelfGrade = 2 | 3 | 4 | 5;
+
+const SELF_GRADES: Array<{ value: SelfGrade; label: string; hint: string; className: string }> = [
   { value: 2, label: '忘了', hint: '计入错题', className: 'border-danger-line text-danger hover:bg-danger-surface' },
   { value: 3, label: '模糊', hint: '计入错题', className: 'border-warning-line text-warning hover:bg-warning-surface' },
   { value: 4, label: '记得', hint: '计入答对', className: 'border-success-line text-success hover:bg-success-surface' },
   { value: 5, label: '轻松', hint: '计入答对', className: 'border-success bg-success text-white hover:bg-success-hover' },
 ];
+
+const SELF_GRADE_LABELS: Record<SelfGrade, string> = {
+  2: '忘了',
+  3: '模糊',
+  4: '记得',
+  5: '轻松',
+};
+
+const VERDICT_TONES: Record<SubjectiveVerdict, BadgeTone> = {
+  mastered: 'success',
+  partial: 'warning',
+  not_mastered: 'danger',
+};
+
+const VERDICT_DEFAULT_LABELS: Record<SubjectiveVerdict, string> = {
+  mastered: '掌握',
+  partial: '部分掌握',
+  not_mastered: '未掌握',
+};
+
+const VERDICT_DEFAULT_MAPPING: Record<SubjectiveVerdict, string> = {
+  mastered: '掌握：按答对处理（对应四档「轻松」）',
+  partial: '部分掌握：按答对处理（对应四档「记得」）',
+  not_mastered: '未掌握：按没答对处理，进入错题本（对应四档「忘记」）',
+};
+
+function defaultMappedGrade(verdict: SubjectiveVerdict): SelfGrade {
+  if (verdict === 'mastered') return 5;
+  if (verdict === 'partial') return 4;
+  return 2;
+}
+
+function isSelfGrade(value: unknown): value is SelfGrade {
+  return value === 2 || value === 3 || value === 4 || value === 5;
+}
+
+function isSubjectiveVerdict(value: unknown): value is SubjectiveVerdict {
+  return value === 'mastered' || value === 'partial' || value === 'not_mastered';
+}
+
+/** AI 返回的 gaps / correction 可能是字符串或字符串数组，统一转成可展示文本。 */
+function toDisplayText(value: unknown): string {
+  if (typeof value === 'string') return value.trim();
+  if (Array.isArray(value)) {
+    return value
+      .filter((item) => item !== null && item !== undefined && item !== '')
+      .map((item) => (typeof item === 'string' ? `· ${item.trim()}` : `· ${JSON.stringify(item)}`))
+      .join('\n');
+  }
+  if (value && typeof value === 'object') return JSON.stringify(value);
+  return '';
+}
 
 function formatUserAnswer(question: QuizReviewQuestion, answer: unknown): string {
   if (answer === null || answer === undefined || answer === '') return '（未作答）';
@@ -69,9 +166,9 @@ function formatUserAnswer(question: QuizReviewQuestion, answer: unknown): string
   });
 }
 
-export function QuizReviewSession({ documents }: Props) {
+export function QuizReviewSession({ documents, initialQuestionId }: Props) {
   const [scope, setScope] = useState('all');
-  const [phase, setPhase] = useState<Phase>('setup');
+  const [phase, setPhase] = useState<Phase>(initialQuestionId ? 'loading' : 'setup');
   const [questions, setQuestions] = useState<QuizReviewQuestion[]>([]);
   const [index, setIndex] = useState(0);
   const [single, setSingle] = useState<number | null>(null);
@@ -81,14 +178,19 @@ export function QuizReviewSession({ documents }: Props) {
   const [result, setResult] = useState<QuizResult | null>(null);
   const [submittedAnswer, setSubmittedAnswer] = useState<unknown>(null);
   const [step, setStep] = useState(0);
-  const [selfRevealed, setSelfRevealed] = useState(false);
   const [busy, setBusy] = useState(false);
+  const [busyLabel, setBusyLabel] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [answeredIds, setAnsweredIds] = useState<number[]>([]);
   const [correctCount, setCorrectCount] = useState(0);
   const [wrongEntries, setWrongEntries] = useState<WrongEntry[]>([]);
   const [wrongBusy, setWrongBusy] = useState(false);
   const [wrongMessage, setWrongMessage] = useState<string | null>(null);
+  const [hintCount, setHintCount] = useState(0);
+  const [attemptId, setAttemptId] = useState<number | null>(null);
+  const [aiJudgement, setAiJudgement] = useState<AiJudgement | null>(null);
+  const [aiFallback, setAiFallback] = useState<string | null>(null);
+  const [overrideOpen, setOverrideOpen] = useState(false);
   const attemptRef = useRef<{ questionId: number; key: string } | null>(null);
 
   const question = questions[index];
@@ -104,10 +206,61 @@ export function QuizReviewSession({ documents }: Props) {
     setResult(null);
     setSubmittedAnswer(null);
     setStep(0);
-    setSelfRevealed(false);
     setError(null);
+    setHintCount(0);
+    setAttemptId(null);
+    setAiJudgement(null);
+    setAiFallback(null);
+    setOverrideOpen(false);
+    setBusyLabel(null);
     attemptRef.current = null;
   }
+
+  // 从答疑记录跳回原题：带入该题直接进入作答阶段；失败则回退到范围选择。
+  useEffect(() => {
+    if (!initialQuestionId) return;
+    let cancelled = false;
+
+    async function loadInitial() {
+      setPhase('loading');
+      setError(null);
+      try {
+        const response = await fetch(`/api/review/quiz?questionId=${initialQuestionId}`);
+        const data = (await response.json().catch(() => null)) as SessionResponse | null;
+        if (cancelled) return;
+        if (!response.ok || !data?.ok || !Array.isArray(data.questions) || data.questions.length === 0) {
+          setError(data?.error ?? '找不到这道题（可能已删除或未发布），请重新选择范围开始复习。');
+          setPhase('setup');
+          return;
+        }
+        // 只保留目标题：兼容后端返回单题或返回包含该题的列表两种情况。
+        const target = data.questions.find((item) => item.id === initialQuestionId);
+        if (!target) {
+          setError('找不到这道题（可能已删除或未发布），请重新选择范围开始复习。');
+          setPhase('setup');
+          return;
+        }
+        setQuestions([target]);
+        setIndex(0);
+        setAnsweredIds([]);
+        setCorrectCount(0);
+        setWrongEntries([]);
+        resetQuestionState();
+        setPhase('active');
+      } catch {
+        if (cancelled) return;
+        setError('请求失败，请确认本地服务仍在运行。');
+        setPhase('setup');
+      }
+    }
+
+    void loadInitial();
+    return () => {
+      cancelled = true;
+    };
+    // 仅在初始带入题目变化时加载一次；resetQuestionState 为稳定 setter 组合，无需列为依赖。
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [initialQuestionId]);
 
   async function startSession() {
     setPhase('loading');
@@ -135,8 +288,12 @@ export function QuizReviewSession({ documents }: Props) {
     }
   }
 
-  async function postAnswer(payload: { answer?: unknown; selfGrade?: 2 | 3 | 4 | 5 }) {
-    if (!question) return;
+  async function postAnswer(payload: {
+    answer?: unknown;
+    selfGrade?: SelfGrade;
+    gradedBy?: 'ai';
+  }): Promise<boolean> {
+    if (!question) return false;
     setBusy(true);
     setError(null);
     if (!attemptRef.current || attemptRef.current.questionId !== question.id) {
@@ -149,19 +306,21 @@ export function QuizReviewSession({ documents }: Props) {
         body: JSON.stringify({
           questionId: question.id,
           idempotencyKey: attemptRef.current.key,
+          hintCount,
           ...payload,
         }),
       });
       const data = (await response.json().catch(() => null)) as SubmitResponse | null;
       if (!response.ok || !data?.ok || typeof data.correct !== 'boolean') {
         setError(data?.error ?? `提交失败（HTTP ${response.status}）。`);
-        return;
+        return false;
       }
       attemptRef.current = null;
       setSubmittedAnswer(payload.answer ?? null);
+      setAttemptId(typeof data.attemptId === 'number' ? data.attemptId : null);
       setResult({
         correct: data.correct,
-        gradedBy: data.gradedBy === 'self' ? 'self' : 'auto',
+        gradedBy: data.gradedBy === 'self' ? 'self' : data.gradedBy === 'ai' ? 'ai' : 'auto',
         correctAnswer: (data.correctAnswer ?? '') as QuestionAnswer,
         explanation: data.explanation ?? null,
         location: data.location ?? question.location,
@@ -181,10 +340,13 @@ export function QuizReviewSession({ documents }: Props) {
           );
         }
       }
+      return true;
     } catch {
       setError('请求失败，请确认本地服务仍在运行。');
+      return false;
     } finally {
       setBusy(false);
+      setBusyLabel(null);
     }
   }
 
@@ -215,6 +377,136 @@ export function QuizReviewSession({ documents }: Props) {
             ? bool
             : text.trim();
     void postAnswer({ answer });
+  }
+
+  /**
+   * 简答 / 计算题：先由 AI 判答（掌握 / 部分掌握 / 未掌握），再映射为四档分数写入复习记录；
+   * AI 不可用时回退到四档自评（显示参考答案 + 解析 + 四个按钮）。
+   */
+  async function submitManual() {
+    if (!question || busy) return;
+    const answerText = text.trim();
+    if (!answerText) {
+      setError('请先写下你的答案，再提交给 AI 判答。');
+      return;
+    }
+    setError(null);
+    setAiFallback(null);
+    setOverrideOpen(false);
+    setBusy(true);
+    setBusyLabel('AI 正在判答…');
+
+    let judgement: AiJudgement | null = null;
+    try {
+      const response = await fetch(`/api/questions/${question.id}/subjective-grade`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ answer: answerText }),
+      });
+      const data = (await response.json().catch(() => null)) as SubjectiveGradeResponse | null;
+      if (!response.ok || !data?.ok || !isSubjectiveVerdict(data.verdict)) {
+        setAiFallback(data?.error ?? `AI 判答失败（HTTP ${response.status}）`);
+        return;
+      }
+      const verdict = data.verdict;
+      const mappedGrade = isSelfGrade(data.mappedGrade)
+        ? data.mappedGrade
+        : defaultMappedGrade(verdict);
+      judgement = {
+        verdict,
+        verdictLabel:
+          typeof data.verdictLabel === 'string' && data.verdictLabel.trim()
+            ? data.verdictLabel.trim()
+            : VERDICT_DEFAULT_LABELS[verdict],
+        gaps: toDisplayText(data.gaps),
+        correction: toDisplayText(data.correction),
+        mappingNote:
+          typeof data.mappingNote === 'string' && data.mappingNote.trim()
+            ? data.mappingNote.trim()
+            : VERDICT_DEFAULT_MAPPING[verdict],
+        initialGrade: mappedGrade,
+      };
+    } catch {
+      setAiFallback('请求失败，请确认本地服务仍在运行');
+      return;
+    } finally {
+      if (!judgement) {
+        setBusy(false);
+        setBusyLabel(null);
+      }
+    }
+
+    if (!judgement) return;
+    setAiJudgement(judgement);
+    setBusyLabel('正在记录判答结果…');
+    const ok = await postAnswer({
+      answer: answerText,
+      selfGrade: judgement.initialGrade,
+      gradedBy: 'ai',
+    });
+    if (!ok) {
+      setAiJudgement(null);
+    }
+  }
+
+  async function overrideGrade(grade: SelfGrade) {
+    if (!question || !result || busy) return;
+    if (attemptId === null) {
+      setError('缺少作答记录编号，暂时无法改判，请刷新页面后重试。');
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch('/api/review/quiz/override', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ attemptId, questionId: question.id, grade }),
+      });
+      const data = (await response.json().catch(() => null)) as OverrideResponse | null;
+      if (!response.ok || !data?.ok || typeof data.correct !== 'boolean') {
+        setError(data?.error ?? `改判失败（HTTP ${response.status}）。`);
+        return;
+      }
+      const previousCorrect = result.correct;
+      const nextCorrect = data.correct;
+      const nextGrade = isSelfGrade(data.grade) ? data.grade : grade;
+
+      setResult({
+        ...result,
+        correct: nextCorrect,
+        gradedBy: 'self',
+        wrongAnswerRemoved: Boolean(data.wrongAnswerRemoved),
+      });
+      setAiJudgement((current) =>
+        current
+          ? {
+              ...current,
+              overriddenGrade: nextGrade,
+              overriddenLabel: `${SELF_GRADE_LABELS[nextGrade]}（${
+                nextCorrect ? '按答对处理' : '计入错题'
+              }）`,
+            }
+          : current,
+      );
+
+      // 仅当对错发生变化时修正小结统计，避免重复改判导致计数错乱。
+      if (previousCorrect !== nextCorrect) {
+        setCorrectCount((current) => Math.max(0, current + (nextCorrect ? 1 : -1)));
+        setWrongEntries((current) => {
+          if (nextCorrect) {
+            return current.filter((entry) => entry.question.id !== question.id);
+          }
+          if (current.some((entry) => entry.question.id === question.id)) return current;
+          return [...current, { question, userAnswer: submittedAnswer }];
+        });
+      }
+      setOverrideOpen(false);
+    } catch {
+      setError('请求失败，请确认本地服务仍在运行。');
+    } finally {
+      setBusy(false);
+    }
   }
 
   function goNext() {
@@ -289,7 +581,7 @@ export function QuizReviewSession({ documents }: Props) {
           </button>
         </div>
         <p className="mt-3 text-meta app-subtle">
-          本轮作答会写入复习记录（作答历史 + SM-2 复习调度与评分流水）；答错的题按现有规则进入错题本。简答 / 计算题不自动判分，由四档自评（忘了 / 模糊计入错题，记得 / 轻松计入答对）。
+          本轮作答会写入复习记录（作答历史 + SM-2 复习调度与评分流水）；答错的题按现有规则进入错题本。简答 / 计算题由 AI 判答（掌握 / 部分掌握 / 未掌握 → 映射为答对或计入错题），未配置模型或判答失败时自动回退四档自评（忘了 / 模糊计入错题，记得 / 轻松计入答对）；客观题仍自动判分。
         </p>
         {documents.length === 0 ? (
           <p className="mt-3 rounded-control border border-dashed border-line-strong px-3 py-3 text-body app-subtle">
@@ -437,6 +729,16 @@ export function QuizReviewSession({ documents }: Props) {
       </p>
 
       {!result ? (
+        <div className="mt-3">
+          <QuestionHints
+            key={question.id}
+            questionId={question.id}
+            onHintCountChange={setHintCount}
+          />
+        </div>
+      ) : null}
+
+      {!result ? (
         <>
           <div className="mt-4 space-y-2">
             {question.type === 'single_choice' && question.options
@@ -523,7 +825,7 @@ export function QuizReviewSession({ documents }: Props) {
                 onChange={(event) => setText(event.target.value)}
                 rows={4}
                 disabled={busy}
-                placeholder="写下你的答案，提交后对照参考答案自评"
+                placeholder="写下你的答案，提交后由 AI 判答（不可用时回退四档自评）"
                 className="block w-full rounded-control border border-line-strong bg-surface px-3 py-2 text-body text-ink"
               />
             ) : null}
@@ -536,8 +838,14 @@ export function QuizReviewSession({ documents }: Props) {
           ) : null}
 
           {isManual ? (
-            selfRevealed ? (
+            aiFallback ? (
               <>
+                <p
+                  role="alert"
+                  className="mt-4 rounded-control border border-warning-line bg-warning-surface px-3 py-2 text-body text-warning"
+                >
+                  {`AI 判答不可用：${aiFallback}。已回退到四档自评，请对照参考答案自行选择。`}
+                </p>
                 <div className="mt-4 rounded-control border border-line bg-canvas px-4 py-3 text-body app-muted">
                   <p>
                     <span className="font-medium text-ink">参考答案：</span>
@@ -566,15 +874,31 @@ export function QuizReviewSession({ documents }: Props) {
                     </button>
                   ))}
                 </div>
+                <div className="mt-3">
+                  <button
+                    type="button"
+                    disabled={busy}
+                    onClick={() => void submitManual()}
+                    className="app-btn app-btn-secondary control-sm"
+                  >
+                    {busy ? (busyLabel ?? 'AI 正在判答…') : '重试 AI 判答'}
+                  </button>
+                </div>
               </>
             ) : (
-              <button
-                type="button"
-                onClick={() => setSelfRevealed(true)}
-                className="app-btn app-btn-primary control-lg mt-4"
-              >
-                提交答案并查看参考答案
-              </button>
+              <div className="mt-4 flex flex-wrap items-center gap-3">
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => void submitManual()}
+                  className="app-btn app-btn-primary control-lg"
+                >
+                  {busy ? (busyLabel ?? 'AI 正在判答…') : '提交答案，由 AI 判答'}
+                </button>
+                <span className="text-meta app-subtle">
+                  AI 会给出掌握 / 部分掌握 / 未掌握判定并自动计入对错，可事后改判
+                </span>
+              </div>
             )
           ) : (
             <div className="mt-4 flex flex-wrap gap-3">
@@ -589,6 +913,136 @@ export function QuizReviewSession({ documents }: Props) {
             </div>
           )}
         </>
+      ) : result && aiJudgement ? (
+        <div
+          className={`mt-4 rounded-control border px-4 py-3 text-body ${
+            result.correct
+              ? 'border-success-line bg-success-surface'
+              : 'border-danger-line bg-danger-surface'
+          }`}
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={VERDICT_TONES[aiJudgement.verdict]}>
+              {`AI 判定：${aiJudgement.verdictLabel}`}
+            </Badge>
+            {aiJudgement.overriddenGrade !== undefined ? (
+              <Badge tone={result.correct ? 'success' : 'warning'}>
+                {`已改判为：${aiJudgement.overriddenLabel}`}
+              </Badge>
+            ) : null}
+            <span className="text-meta app-subtle">
+              {aiJudgement.overriddenGrade !== undefined ? '以手动改判为准' : '可手动改判'}
+            </span>
+          </div>
+          <p className="mt-2 text-ink">
+            <span className="font-medium">映射说明：</span>
+            {aiJudgement.mappingNote}
+          </p>
+          {aiJudgement.overriddenGrade !== undefined ? (
+            <p className="mt-1 text-meta app-subtle">
+              {`AI 原始判定为「${aiJudgement.verdictLabel}」，最终结果以手动改判为准。`}
+            </p>
+          ) : null}
+          {result.wrongAnswerRemoved && result.correct ? (
+            <p className="mt-1 font-medium text-success">
+              已连续答对 {WRONG_AUTO_REMOVE_STREAK} 次，本题已自动移出错题本。
+            </p>
+          ) : null}
+
+          {aiJudgement.gaps ? (
+            <div className="mt-3 rounded-control border border-line bg-surface px-3 py-2">
+              <p className="text-meta font-semibold text-ink">漏了什么 / 错在哪</p>
+              <p className="mt-1 whitespace-pre-wrap text-ink">
+                <LatexText text={aiJudgement.gaps} />
+              </p>
+            </div>
+          ) : null}
+          {aiJudgement.correction ? (
+            <div className="mt-2 rounded-control border border-accent-line bg-accent-surface px-3 py-2">
+              <p className="text-meta font-semibold text-accent">纠正讲解</p>
+              <p className="mt-1 whitespace-pre-wrap text-ink">
+                <LatexText text={aiJudgement.correction} />
+              </p>
+            </div>
+          ) : null}
+
+          <p className="mt-3 text-ink">
+            <span className="font-medium">你的答案：</span>
+            <LatexText text={formatUserAnswer(question, submittedAnswer)} />
+          </p>
+          <p className="mt-1 text-ink">
+            <span className="font-medium">正确答案：</span>
+            <LatexText
+              text={formatAnswer({
+                type: question.type,
+                options: question.options,
+                answer: result.correctAnswer,
+              })}
+            />
+          </p>
+          {result.explanation ? (
+            <p className="mt-1 text-ink">
+              <span className="font-medium">解析：</span>
+              <LatexText text={result.explanation} />
+            </p>
+          ) : null}
+
+          <div className="mt-2 flex flex-wrap items-start gap-2">
+            <AiExplanationButton
+              questionId={question.id}
+              userAnswer={submittedAnswer}
+              source="quiz"
+            />
+            <AskAiButton questionId={question.id} userAnswer={submittedAnswer} source="quiz" />
+          </div>
+
+          {attemptId !== null ? (
+            overrideOpen ? (
+              <div className="mt-3 rounded-control border border-line bg-surface px-3 py-2">
+                <p className="text-meta app-subtle">
+                  选择你认为更准确的档位，改判后以手动改判为准：
+                </p>
+                <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
+                  {SELF_GRADES.map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void overrideGrade(option.value)}
+                      className={`app-btn flex-col rounded-control border px-3 py-2 text-meta ${option.className}`}
+                    >
+                      <span className="font-medium">{option.label}</span>
+                      <span className="mt-0.5 text-[11px] opacity-80">{option.hint}</span>
+                    </button>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOverrideOpen(false)}
+                  disabled={busy}
+                  className="app-btn app-btn-secondary control-sm mt-2"
+                >
+                  取消改判
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setOverrideOpen(true)}
+                disabled={busy}
+                className="app-btn app-btn-secondary control-sm mt-3"
+              >
+                {aiJudgement.overriddenGrade !== undefined ? '重新改判' : '改判'}
+              </button>
+            )
+          ) : null}
+
+          <div>
+            <button type="button" onClick={goNext} className="app-btn app-btn-primary control-md mt-3">
+              {index + 1 >= totalQuestions ? '查看小结' : '下一题'}
+            </button>
+          </div>
+        </div>
       ) : result.correct ? (
         <div className="mt-4 rounded-control border border-success-line bg-success-surface px-4 py-3 text-body text-success">
           <p className="font-medium">
@@ -615,6 +1069,14 @@ export function QuizReviewSession({ documents }: Props) {
               <LatexText text={result.explanation} />
             </p>
           ) : null}
+          <div className="mt-2 flex flex-wrap items-start gap-2">
+            <AiExplanationButton
+              questionId={question.id}
+              userAnswer={submittedAnswer}
+              source="quiz"
+            />
+            <AskAiButton questionId={question.id} userAnswer={submittedAnswer} source="quiz" />
+          </div>
           <button type="button" onClick={goNext} className="app-btn app-btn-primary control-md mt-3">
             {index + 1 >= totalQuestions ? '查看小结' : '下一题'}
           </button>
@@ -668,7 +1130,14 @@ export function QuizReviewSession({ documents }: Props) {
                 <span className="font-medium">解析：</span>
                 {result.explanation ? <LatexText text={result.explanation} /> : '暂无解析。'}
               </p>
-              <AiExplanationButton questionId={question.id} userAnswer={submittedAnswer} />
+              <div className="flex flex-wrap items-start gap-2">
+                <AiExplanationButton
+                  questionId={question.id}
+                  userAnswer={submittedAnswer}
+                  source="quiz"
+                />
+                <AskAiButton questionId={question.id} userAnswer={submittedAnswer} source="quiz" />
+              </div>
               <button type="button" onClick={goNext} className="app-btn app-btn-primary control-md">
                 {index + 1 >= totalQuestions ? '查看小结' : '下一题'}
               </button>
@@ -694,7 +1163,14 @@ export function QuizReviewSession({ documents }: Props) {
               <LatexText text={result.explanation} />
             </p>
           ) : null}
-          <AiExplanationButton className="mt-2" questionId={question.id} userAnswer={submittedAnswer} />
+          <div className="mt-2 flex flex-wrap items-start gap-2">
+            <AiExplanationButton
+              questionId={question.id}
+              userAnswer={submittedAnswer}
+              source="quiz"
+            />
+            <AskAiButton questionId={question.id} userAnswer={submittedAnswer} source="quiz" />
+          </div>
           <button type="button" onClick={goNext} className="app-btn app-btn-primary control-md mt-3">
             {index + 1 >= totalQuestions ? '查看小结' : '下一题'}
           </button>

@@ -104,6 +104,7 @@ CREATE TABLE IF NOT EXISTS attempts (
   is_correct      INTEGER NOT NULL,
   graded_by       TEXT    NOT NULL,
   idempotency_key TEXT,
+  hint_count      INTEGER NOT NULL DEFAULT 0,
   created_at      TEXT    NOT NULL
 );
 
@@ -352,6 +353,52 @@ CREATE TABLE IF NOT EXISTS ai_explanations (
   content     TEXT NOT NULL,
   created_at  TEXT NOT NULL
 );
+
+-- 主观题 AI 判分缓存：同一题同一作答文本只判定一次。
+CREATE TABLE IF NOT EXISTS ai_subjective_grades (
+  question_id  INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+  answer_hash  TEXT    NOT NULL,
+  answer_text  TEXT    NOT NULL,
+  verdict      TEXT    NOT NULL,
+  gaps         TEXT    NOT NULL DEFAULT '',
+  correction   TEXT    NOT NULL DEFAULT '',
+  created_at   TEXT    NOT NULL,
+  PRIMARY KEY (question_id, answer_hash)
+);
+
+-- 两级渐进提示缓存：按题存两条提示，避免直接泄露答案。
+CREATE TABLE IF NOT EXISTS ai_question_hints (
+  question_id INTEGER PRIMARY KEY REFERENCES questions(id) ON DELETE CASCADE,
+  hint_one    TEXT    NOT NULL,
+  hint_two    TEXT    NOT NULL,
+  created_at  TEXT    NOT NULL
+);
+
+-- 题目 AI 问答记录：explain（答错讲解）与 ask（看懂答案后仍有疑问的追问）。
+CREATE TABLE IF NOT EXISTS ai_qa_records (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  question_id INTEGER NOT NULL REFERENCES questions(id) ON DELETE CASCADE,
+  document_id INTEGER NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
+  kind        TEXT    NOT NULL,
+  source      TEXT    NOT NULL,
+  confusion   TEXT    NOT NULL DEFAULT '',
+  answer      TEXT    NOT NULL,
+  created_at  TEXT    NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_qa_records_document ON ai_qa_records (document_id, created_at);
+
+-- 提问式复习简答题 AI 判分的改判快照：记录判分前的复习与错题状态，支持改判回滚重算。
+CREATE TABLE IF NOT EXISTS quiz_review_decisions (
+  attempt_id         INTEGER PRIMARY KEY,
+  question_id        INTEGER NOT NULL,
+  before_review_json TEXT,
+  before_wrong_json  TEXT,
+  review_log_id      INTEGER,
+  initial_grade      INTEGER NOT NULL,
+  final_grade        INTEGER NOT NULL,
+  created_at         TEXT    NOT NULL
+);
 `;
 
 type SqliteDb = Database.Database;
@@ -429,12 +476,15 @@ function migrateDocumentAssetsTable(db: SqliteDb): void {
   }
 }
 
-/** attempts 旧库补 idempotency_key，并建立同题同键唯一索引。 */
+/** attempts 旧库补 idempotency_key / hint_count，并建立同题同键唯一索引。 */
 function migrateAttemptsTable(db: SqliteDb): void {
   const columns = db.prepare('PRAGMA table_info(attempts)').all() as Array<{ name: string }>;
   if (columns.length === 0) return;
   if (!columns.some((column) => column.name === 'idempotency_key')) {
     db.exec('ALTER TABLE attempts ADD COLUMN idempotency_key TEXT');
+  }
+  if (!columns.some((column) => column.name === 'hint_count')) {
+    db.exec('ALTER TABLE attempts ADD COLUMN hint_count INTEGER NOT NULL DEFAULT 0');
   }
   db.exec(
     `CREATE UNIQUE INDEX IF NOT EXISTS idx_attempts_idempotency

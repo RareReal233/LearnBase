@@ -2,8 +2,10 @@ import { loadAIConfig, requestCompletion } from '../ai/provider';
 import { getDb } from '../db';
 import { formatAnswer, type QuestionAnswer, type QuestionType } from './types';
 
-const MAX_CONTEXT_CHARS = 4000;
+export const MAX_CONTEXT_CHARS = 4000;
 const MAX_EXPLANATION_OUTPUT = 1500;
+
+export type QaRecordSource = 'practice' | 'quiz';
 
 export class QuestionExplainError extends Error {
   status: number;
@@ -15,7 +17,7 @@ export class QuestionExplainError extends Error {
   }
 }
 
-type ExplainQuestionRow = {
+export type ExplainQuestionRow = {
   id: number;
   documentId: number;
   knowledgePointId: number | null;
@@ -30,7 +32,7 @@ type ExplainQuestionRow = {
   kpContent: string | null;
 };
 
-function parseJson<T>(value: string | null): T | null {
+export function parseJson<T>(value: string | null): T | null {
   if (!value) return null;
   try {
     return JSON.parse(value) as T;
@@ -56,7 +58,7 @@ function saveExplanation(questionId: number, content: string): void {
     .run(questionId, content, new Date().toISOString());
 }
 
-function loadExplainContext(questionId: number): ExplainQuestionRow | null {
+export function loadExplainContext(questionId: number): ExplainQuestionRow | null {
   const db = getDb();
   const row = db
     .prepare(
@@ -88,7 +90,7 @@ function loadExplainContext(questionId: number): ExplainQuestionRow | null {
   };
 }
 
-function originalPassages(question: ExplainQuestionRow): string[] {
+export function originalPassages(question: ExplainQuestionRow): string[] {
   const rows = getDb()
     .prepare(
       `SELECT content FROM raw_passages
@@ -142,14 +144,44 @@ function buildExplainPrompt(question: ExplainQuestionRow, userAnswer: unknown): 
   ].join('\n');
 }
 
+function hasExplainRecord(questionId: number): boolean {
+  const row = getDb()
+    .prepare("SELECT id FROM ai_qa_records WHERE question_id = ? AND kind = 'explain' LIMIT 1")
+    .get(questionId);
+  return Boolean(row);
+}
+
+function insertExplainRecord(question: ExplainQuestionRow, source: QaRecordSource, answer: string): void {
+  getDb()
+    .prepare(
+      `INSERT INTO ai_qa_records (question_id, document_id, kind, source, confusion, answer, created_at)
+       VALUES (?, ?, 'explain', ?, '', ?, ?)`,
+    )
+    .run(question.id, question.documentId, source, answer, new Date().toISOString());
+}
+
+/** 同一题只保留一条 explain 记录：已存在时更新正文，不重复插入。 */
+function upsertExplainRecord(question: ExplainQuestionRow, source: QaRecordSource, answer: string): void {
+  if (hasExplainRecord(question.id)) {
+    getDb()
+      .prepare("UPDATE ai_qa_records SET answer = ?, created_at = ? WHERE question_id = ? AND kind = 'explain'")
+      .run(answer, new Date().toISOString(), question.id);
+    return;
+  }
+  insertExplainRecord(question, source, answer);
+}
+
 /**
  * 答错后的 AI 详细讲解：同一道题生成成功后会缓存，后续直接复用不再调用模型。
  * 只有缓存未命中且模型已配置时才会发起请求；失败会抛出带明确原因的异常。
+ * 同时写入 ai_qa_records（kind='explain'），供问答记录页统一查看。
  */
 export async function explainQuestion(
   questionId: number,
   userAnswer: unknown,
+  source: QaRecordSource = 'practice',
 ): Promise<{ explanation: string; cached: boolean }> {
+  const safeSource: QaRecordSource = source === 'quiz' ? 'quiz' : 'practice';
   const question = loadExplainContext(questionId);
   if (!question) {
     throw new QuestionExplainError('题目不存在或已删除，无法生成讲解。', 404);
@@ -157,6 +189,10 @@ export async function explainQuestion(
 
   const cached = getCachedExplanation(questionId);
   if (cached) {
+    // 缓存命中不调用模型；仅在缺少记录时补写一条 explain 记录。
+    if (!hasExplainRecord(questionId)) {
+      insertExplainRecord(question, safeSource, cached);
+    }
     return { explanation: cached, cached: true };
   }
 
@@ -171,5 +207,6 @@ export async function explainQuestion(
     throw new QuestionExplainError('AI 未返回有效讲解，请稍后重试。', 502);
   }
   saveExplanation(questionId, content);
+  upsertExplainRecord(question, safeSource, content);
   return { explanation: content, cached: false };
 }

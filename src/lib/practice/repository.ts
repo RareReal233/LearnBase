@@ -116,44 +116,70 @@ export function recordAttempt(input: {
   documentId: number;
   answer: unknown;
   correct: boolean;
-  gradedBy: 'auto' | 'self';
+  gradedBy: 'auto' | 'self' | 'ai';
   idempotencyKey?: string | null;
-}): { wrongAnswerRemoved: boolean; alreadyProcessed: boolean; correct: boolean } {
+  hintCount?: number;
+}): {
+  wrongAnswerRemoved: boolean;
+  alreadyProcessed: boolean;
+  correct: boolean;
+  attemptId: number | null;
+} {
   const db = getDb();
   const now = new Date().toISOString();
   const answerJson = JSON.stringify(input.answer ?? null);
   const idempotencyKey = input.idempotencyKey?.trim() || null;
+  let hintCount = 0;
+  if (input.hintCount !== undefined && input.hintCount !== null) {
+    if (
+      typeof input.hintCount !== 'number' ||
+      !Number.isInteger(input.hintCount) ||
+      input.hintCount < 0 ||
+      input.hintCount > 2
+    ) {
+      throw new Error('hintCount 必须是 0–2 的整数。');
+    }
+    hintCount = input.hintCount;
+  }
   let wrongAnswerRemoved = false;
   let alreadyProcessed = false;
   let resultCorrect = input.correct;
+  let attemptId: number | null = null;
 
   const run = db.transaction(() => {
     if (idempotencyKey) {
       const existing = db
         .prepare(
-          'SELECT is_correct AS isCorrect FROM attempts WHERE question_id = ? AND idempotency_key = ?',
+          'SELECT id, is_correct AS isCorrect FROM attempts WHERE question_id = ? AND idempotency_key = ?',
         )
-        .get(input.questionId, idempotencyKey) as { isCorrect: number } | undefined;
+        .get(input.questionId, idempotencyKey) as
+        | { id: number; isCorrect: number }
+        | undefined;
       if (existing) {
         alreadyProcessed = true;
         resultCorrect = Boolean(existing.isCorrect);
+        attemptId = existing.id;
         return;
       }
     }
 
-    db.prepare(
-      `INSERT INTO attempts
-         (question_id, document_id, answer, is_correct, graded_by, idempotency_key, created_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?)`,
-    ).run(
-      input.questionId,
-      input.documentId,
-      answerJson,
-      input.correct ? 1 : 0,
-      input.gradedBy,
-      idempotencyKey,
-      now,
-    );
+    const info = db
+      .prepare(
+        `INSERT INTO attempts
+           (question_id, document_id, answer, is_correct, graded_by, idempotency_key, hint_count, created_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+      )
+      .run(
+        input.questionId,
+        input.documentId,
+        answerJson,
+        input.correct ? 1 : 0,
+        input.gradedBy,
+        idempotencyKey,
+        hintCount,
+        now,
+      );
+    attemptId = Number(info.lastInsertRowid);
 
     // 首答入队：题目（无论对错）建立 question 复习状态；已有状态不重置进度。
     const existingState = db
@@ -210,7 +236,7 @@ export function recordAttempt(input: {
   });
 
   run();
-  return { wrongAnswerRemoved, alreadyProcessed, correct: resultCorrect };
+  return { wrongAnswerRemoved, alreadyProcessed, correct: resultCorrect, attemptId };
 }
 
 const SELECT_WRONG = `

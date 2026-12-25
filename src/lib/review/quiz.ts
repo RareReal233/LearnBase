@@ -1,9 +1,10 @@
 import { getDb } from '../db';
+import { WRONG_AUTO_REMOVE_STREAK } from '../practice/constants';
 import { gradeObjectiveAnswer, requiresSelfGrading } from '../practice/grading';
 import { getPracticeQuestion, recordAttempt } from '../practice/repository';
 import { formatAnswer, type QuestionAnswer, type QuestionType } from '../questions/types';
 import { gradeReview, ReviewError } from './repository';
-import { isReviewGrade, type ReviewGrade } from './sm2';
+import { applySm2, isReviewGrade, type ReviewGrade } from './sm2';
 
 export const QUIZ_REVIEW_LIMIT = 10;
 
@@ -105,6 +106,32 @@ export function listQuizReviewDocuments(): QuizReviewDocument[] {
  * 1) 错题本中的错题优先（按最近答错时间倒序）；
  * 2) 不足 10 题时从已发布题库随机补齐。
  */
+/** 按题目 ID 取单题（用于从答疑记录跳回原题）。 */
+export function getQuizReviewQuestion(questionId: number): QuizReviewQuestion | null {
+  const row = getDb()
+    .prepare(
+      `SELECT q.id,
+              q.document_id AS documentId,
+              d.filename,
+              q.type,
+              q.stem,
+              q.options,
+              q.answer,
+              q.explanation,
+              q.location,
+              k.title AS kpTitle,
+              w.wrong_count AS wrongCount,
+              CASE WHEN w.id IS NOT NULL THEN 'wrong' ELSE 'bank' END AS source
+         FROM questions q
+         JOIN documents d ON d.id = q.document_id
+         LEFT JOIN knowledge_points k ON k.id = q.knowledge_point_id
+         LEFT JOIN wrong_answers w ON w.question_id = q.id
+        WHERE q.id = ? AND ${ACTIVE_PUBLISHED}`,
+    )
+    .get(questionId) as QuizRow | undefined;
+  return row ? toQuizQuestion(row) : null;
+}
+
 export function getQuizReviewSession(
   documentId: number | null,
   limit: number = QUIZ_REVIEW_LIMIT,
@@ -169,20 +196,67 @@ export function getQuizReviewSession(
   return [...result, ...bankRows.map(toQuizQuestion)];
 }
 
+type ReviewStateSnapshotRow = {
+  id: number;
+  item_type: string;
+  item_id: number;
+  ease: number;
+  interval_days: number;
+  reps: number;
+  lapses: number;
+  due_at: string;
+  last_reviewed_at: string | null;
+  last_grade_key: string | null;
+};
+
+type WrongAnswerSnapshotRow = {
+  id: number;
+  question_id: number;
+  document_id: number;
+  wrong_count: number;
+  last_answer: string;
+  first_wrong_at: string;
+  last_wrong_at: string;
+};
+
+type QuizReviewDecisionRow = {
+  attemptId: number;
+  questionId: number;
+  beforeReviewJson: string | null;
+  beforeWrongJson: string | null;
+  reviewLogId: number | null;
+  initialGrade: number;
+  finalGrade: number;
+  createdAt: string;
+};
+
+function latestReviewLogId(questionId: number): number | null {
+  const row = getDb()
+    .prepare(
+      "SELECT MAX(id) AS maxId FROM review_logs WHERE item_type = 'question' AND item_id = ?",
+    )
+    .get(questionId) as { maxId: number | null } | undefined;
+  return row?.maxId ?? null;
+}
+
 /**
  * 提交一道提问式复习题的作答：
- * - 复用现有判分逻辑（客观题自动判分；简答/计算用四档自评：2 忘了 / 3 模糊 / 4 记得 / 5 轻松）；
+ * - 复用现有判分逻辑（客观题自动判分；简答/计算用四档自评：2 忘了 / 3 模糊 / 4 记得 / 5 轻松，
+ *   也可由 AI 判分结果映射后传入 gradedBy='ai'）；
  * - 复用 recordAttempt 写 attempts、错题本与首次复习状态；
- * - 复用 gradeReview 推进 SM-2 并写 review_logs（本轮作答进入复习记录）。
+ * - 复用 gradeReview 推进 SM-2 并写 review_logs（本轮作答进入复习记录）；
+ * - 记录判分前的 review_state / wrong_answers 快照与 review_logs id，供后续改判回滚重算。
  */
 export function recordQuizReviewAnswer(input: {
   questionId: number;
   answer?: unknown;
   selfGrade?: unknown;
   idempotencyKey?: string | null;
+  hintCount?: number;
+  gradedBy?: 'self' | 'ai';
 }): {
   correct: boolean;
-  gradedBy: 'auto' | 'self';
+  gradedBy: 'auto' | 'self' | 'ai';
   correctAnswer: QuestionAnswer;
   explanation: string | null;
   location: string;
@@ -190,6 +264,7 @@ export function recordQuizReviewAnswer(input: {
   wrongAnswerRemoved: boolean;
   alreadyProcessed: boolean;
   grade: ReviewGrade;
+  attemptId: number | null;
 } {
   const question = getPracticeQuestion(input.questionId);
   if (!question) {
@@ -198,9 +273,12 @@ export function recordQuizReviewAnswer(input: {
   if (question.status !== 'published') {
     throw new QuizReviewError('该题尚未发布，暂不能作答。', 422);
   }
+  if (input.gradedBy !== undefined && input.gradedBy !== 'self' && input.gradedBy !== 'ai') {
+    throw new QuizReviewError("gradedBy 只能是 'self' 或 'ai'。", 400);
+  }
 
   let correct: boolean;
-  let gradedBy: 'auto' | 'self';
+  let gradedBy: 'auto' | 'self' | 'ai';
   let requestedGrade: ReviewGrade;
 
   if (requiresSelfGrading(question.type)) {
@@ -210,8 +288,11 @@ export function recordQuizReviewAnswer(input: {
     requestedGrade = input.selfGrade;
     // 忘了 / 模糊视为未掌握（进错题本），记得 / 轻松视为答对。
     correct = requestedGrade >= 4;
-    gradedBy = 'self';
+    gradedBy = input.gradedBy === 'ai' ? 'ai' : 'self';
   } else {
+    if (input.gradedBy === 'ai') {
+      throw new QuizReviewError('只有简答/计算题可以使用 AI 判分。', 400);
+    }
     const graded = gradeObjectiveAnswer(question.type, question.answer, input.answer);
     if (graded === null) {
       throw new QuizReviewError('答案格式不正确。', 400);
@@ -220,6 +301,24 @@ export function recordQuizReviewAnswer(input: {
     gradedBy = 'auto';
     requestedGrade = correct ? 4 : 2;
   }
+
+  const db = getDb();
+  // 改判快照：记录本次作答处理前的复习状态与错题本状态（同一题只保留最新一次）。
+  const beforeReviewRow = db
+    .prepare(
+      `SELECT id, item_type, item_id, ease, interval_days, reps, lapses, due_at,
+              last_reviewed_at, last_grade_key
+         FROM review_state
+        WHERE item_type = 'question' AND item_id = ?`,
+    )
+    .get(question.id) as ReviewStateSnapshotRow | undefined;
+  const beforeWrongRow = db
+    .prepare(
+      `SELECT id, question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at
+         FROM wrong_answers
+        WHERE question_id = ?`,
+    )
+    .get(question.id) as WrongAnswerSnapshotRow | undefined;
 
   const idempotencyKey = input.idempotencyKey?.trim() || null;
   // 记录作答 + 错题本（沿用现有规则），再写复习调度与 review_logs。
@@ -230,10 +329,11 @@ export function recordQuizReviewAnswer(input: {
     correct,
     gradedBy,
     idempotencyKey,
+    hintCount: input.hintCount,
   });
   const finalCorrect = attempt.alreadyProcessed ? attempt.correct : correct;
   const finalGrade: ReviewGrade =
-    gradedBy === 'self' ? requestedGrade : finalCorrect ? 4 : 2;
+    gradedBy === 'auto' ? (finalCorrect ? 4 : 2) : requestedGrade;
 
   try {
     gradeReview({
@@ -249,6 +349,33 @@ export function recordQuizReviewAnswer(input: {
     throw error;
   }
 
+  // 幂等重放（无新 attempt）不写改判快照。
+  if (!attempt.alreadyProcessed && attempt.attemptId !== null) {
+    db.prepare(
+      `INSERT INTO quiz_review_decisions
+         (attempt_id, question_id, before_review_json, before_wrong_json,
+          review_log_id, initial_grade, final_grade, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(attempt_id) DO UPDATE SET
+         question_id = excluded.question_id,
+         before_review_json = excluded.before_review_json,
+         before_wrong_json = excluded.before_wrong_json,
+         review_log_id = excluded.review_log_id,
+         initial_grade = excluded.initial_grade,
+         final_grade = excluded.final_grade,
+         created_at = excluded.created_at`,
+    ).run(
+      attempt.attemptId,
+      question.id,
+      beforeReviewRow ? JSON.stringify(beforeReviewRow) : null,
+      beforeWrongRow ? JSON.stringify(beforeWrongRow) : null,
+      latestReviewLogId(question.id),
+      finalGrade,
+      finalGrade,
+      new Date().toISOString(),
+    );
+  }
+
   return {
     correct: finalCorrect,
     gradedBy,
@@ -259,7 +386,255 @@ export function recordQuizReviewAnswer(input: {
     wrongAnswerRemoved: attempt.wrongAnswerRemoved,
     alreadyProcessed: attempt.alreadyProcessed,
     grade: finalGrade,
+    attemptId: attempt.attemptId,
   };
+}
+
+/**
+ * 改判提问式复习中简答/计算题的评分：
+ * 先把 review_state / wrong_answers 回滚到判分前快照、删除旧 review_logs，
+ * 再按新评分重算 attempts、错题本与 SM-2 调度，并更新改判快照。
+ * 同一 attempt 重复提交相同评分时幂等返回当前结果。
+ */
+export function overrideQuizReviewGrade(input: {
+  attemptId: number;
+  questionId: number;
+  grade: 2 | 3 | 4 | 5;
+}): {
+  correct: boolean;
+  grade: 2 | 3 | 4 | 5;
+  gradedBy: 'self';
+  wrongAnswerRemoved: boolean;
+  alreadyProcessed: boolean;
+} {
+  if (!Number.isInteger(input.attemptId) || input.attemptId <= 0) {
+    throw new QuizReviewError('无效的作答记录 ID。', 400);
+  }
+  if (!Number.isInteger(input.questionId) || input.questionId <= 0) {
+    throw new QuizReviewError('无效的习题 ID。', 400);
+  }
+  if (!isReviewGrade(input.grade)) {
+    throw new QuizReviewError('评分只能是 2 / 3 / 4 / 5。', 400);
+  }
+
+  const db = getDb();
+  const decision = db
+    .prepare(
+      `SELECT attempt_id AS attemptId,
+              question_id AS questionId,
+              before_review_json AS beforeReviewJson,
+              before_wrong_json AS beforeWrongJson,
+              review_log_id AS reviewLogId,
+              initial_grade AS initialGrade,
+              final_grade AS finalGrade,
+              created_at AS createdAt
+         FROM quiz_review_decisions
+        WHERE attempt_id = ?`,
+    )
+    .get(input.attemptId) as QuizReviewDecisionRow | undefined;
+  if (!decision) {
+    throw new QuizReviewError('未找到可改判的作答记录。', 404);
+  }
+  if (decision.questionId !== input.questionId) {
+    throw new QuizReviewError('作答记录与题目不匹配。', 404);
+  }
+
+  const question = getPracticeQuestion(input.questionId);
+  if (!question) {
+    throw new QuizReviewError('题目不存在或已删除。', 404);
+  }
+  if (!requiresSelfGrading(question.type)) {
+    throw new QuizReviewError('只有简答/计算题支持改判。', 400);
+  }
+
+  const attempt = db
+    .prepare('SELECT id, answer, is_correct AS isCorrect FROM attempts WHERE id = ?')
+    .get(input.attemptId) as { id: number; answer: string; isCorrect: number } | undefined;
+  if (!attempt) {
+    throw new QuizReviewError('作答记录不存在。', 404);
+  }
+
+  if (decision.finalGrade === input.grade) {
+    return {
+      correct: Boolean(attempt.isCorrect),
+      grade: input.grade,
+      gradedBy: 'self',
+      wrongAnswerRemoved: false,
+      alreadyProcessed: true,
+    };
+  }
+
+  const grade = input.grade;
+  const correct = grade >= 4;
+  const nowDate = new Date();
+  const now = nowDate.toISOString();
+  let wrongAnswerRemoved = false;
+
+  const run = db.transaction(() => {
+    // 1) 恢复 review_state 到判分前快照。
+    const beforeReview = parseJson<ReviewStateSnapshotRow>(decision.beforeReviewJson);
+    if (beforeReview) {
+      db.prepare(
+        `UPDATE review_state
+            SET ease = ?, interval_days = ?, reps = ?, lapses = ?, due_at = ?,
+                last_reviewed_at = ?, last_grade_key = ?
+          WHERE item_type = 'question' AND item_id = ?`,
+      ).run(
+        beforeReview.ease,
+        beforeReview.interval_days,
+        beforeReview.reps,
+        beforeReview.lapses,
+        beforeReview.due_at,
+        beforeReview.last_reviewed_at,
+        beforeReview.last_grade_key,
+        input.questionId,
+      );
+      const exists = db
+        .prepare("SELECT id FROM review_state WHERE item_type = 'question' AND item_id = ?")
+        .get(input.questionId);
+      if (!exists) {
+        db.prepare(
+          `INSERT INTO review_state
+             (id, item_type, item_id, ease, interval_days, reps, lapses, due_at,
+              last_reviewed_at, last_grade_key)
+           VALUES (?, 'question', ?, ?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          beforeReview.id,
+          input.questionId,
+          beforeReview.ease,
+          beforeReview.interval_days,
+          beforeReview.reps,
+          beforeReview.lapses,
+          beforeReview.due_at,
+          beforeReview.last_reviewed_at,
+          beforeReview.last_grade_key,
+        );
+      }
+    } else {
+      db.prepare("DELETE FROM review_state WHERE item_type = 'question' AND item_id = ?").run(
+        input.questionId,
+      );
+    }
+
+    // 2) 恢复 wrong_answers 到判分前快照。
+    const beforeWrong = parseJson<WrongAnswerSnapshotRow>(decision.beforeWrongJson);
+    if (beforeWrong) {
+      const info = db
+        .prepare(
+          `UPDATE wrong_answers
+              SET document_id = ?, wrong_count = ?, last_answer = ?, first_wrong_at = ?, last_wrong_at = ?
+            WHERE question_id = ?`,
+        )
+        .run(
+          beforeWrong.document_id,
+          beforeWrong.wrong_count,
+          beforeWrong.last_answer,
+          beforeWrong.first_wrong_at,
+          beforeWrong.last_wrong_at,
+          input.questionId,
+        );
+      if (info.changes === 0) {
+        db.prepare(
+          `INSERT INTO wrong_answers
+             (id, question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at)
+           VALUES (?, ?, ?, ?, ?, ?, ?)`,
+        ).run(
+          beforeWrong.id,
+          input.questionId,
+          beforeWrong.document_id,
+          beforeWrong.wrong_count,
+          beforeWrong.last_answer,
+          beforeWrong.first_wrong_at,
+          beforeWrong.last_wrong_at,
+        );
+      }
+    } else {
+      db.prepare('DELETE FROM wrong_answers WHERE question_id = ?').run(input.questionId);
+    }
+
+    // 3) 删除旧评分流水。
+    if (decision.reviewLogId !== null && decision.reviewLogId !== undefined) {
+      db.prepare('DELETE FROM review_logs WHERE id = ?').run(decision.reviewLogId);
+    }
+
+    // 4) 更新 attempts 判分结果。
+    db.prepare('UPDATE attempts SET is_correct = ?, graded_by = ? WHERE id = ?').run(
+      correct ? 1 : 0,
+      'self',
+      input.attemptId,
+    );
+
+    // 5) 错题本后果（与 recordAttempt 同口径，先于 gradeReview 以便掌握阈值生效）。
+    if (correct) {
+      const wrong = db
+        .prepare('SELECT id, last_wrong_at AS lastWrongAt FROM wrong_answers WHERE question_id = ?')
+        .get(input.questionId) as { id: number; lastWrongAt: string } | undefined;
+      if (wrong) {
+        const streak = db
+          .prepare(
+            `SELECT COUNT(1) AS c
+               FROM attempts
+              WHERE question_id = ? AND is_correct = 1 AND created_at > ?`,
+          )
+          .get(input.questionId, wrong.lastWrongAt) as { c: number };
+        if (streak.c >= WRONG_AUTO_REMOVE_STREAK) {
+          db.prepare('DELETE FROM wrong_answers WHERE id = ?').run(wrong.id);
+          wrongAnswerRemoved = true;
+        }
+      }
+    } else {
+      db.prepare(
+        `INSERT INTO wrong_answers
+           (question_id, document_id, wrong_count, last_answer, first_wrong_at, last_wrong_at)
+         VALUES (?, ?, 1, ?, ?, ?)
+         ON CONFLICT(question_id) DO UPDATE SET
+           wrong_count = wrong_count + 1,
+           last_answer = excluded.last_answer,
+           last_wrong_at = excluded.last_wrong_at`,
+      ).run(input.questionId, question.documentId, attempt.answer, now, now);
+    }
+
+    // 6) 恢复后若不存在 review_state，则像 recordAttempt 一样建立初始状态（reps=0）。
+    const state = db
+      .prepare("SELECT id FROM review_state WHERE item_type = 'question' AND item_id = ?")
+      .get(input.questionId);
+    if (!state) {
+      const initial = applySm2(
+        { ease: 2.5, intervalDays: 0, reps: 0, lapses: 0 },
+        correct ? 4 : 2,
+        nowDate,
+      );
+      db.prepare(
+        `INSERT INTO review_state
+           (item_type, item_id, ease, interval_days, reps, lapses, due_at, last_reviewed_at)
+         VALUES ('question', ?, ?, ?, 0, ?, ?, NULL)`,
+      ).run(input.questionId, initial.ease, initial.intervalDays, initial.lapses, initial.dueAt);
+    }
+
+    // 7) 按新评分重新推进 SM-2（使用新幂等键，避免被旧 last_grade_key 阻断）。
+    try {
+      gradeReview({
+        itemType: 'question',
+        itemId: input.questionId,
+        grade,
+        idempotencyKey: `override:${input.attemptId}:${Date.now()}`,
+        now: nowDate,
+      });
+    } catch (error) {
+      if (error instanceof ReviewError) {
+        throw new QuizReviewError(error.message, error.status);
+      }
+      throw error;
+    }
+
+    const newLogId = latestReviewLogId(input.questionId);
+    db.prepare(
+      'UPDATE quiz_review_decisions SET final_grade = ?, review_log_id = ? WHERE attempt_id = ?',
+    ).run(grade, newLogId, input.attemptId);
+  });
+
+  run();
+  return { correct, grade, gradedBy: 'self', wrongAnswerRemoved, alreadyProcessed: false };
 }
 
 /**

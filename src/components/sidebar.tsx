@@ -161,6 +161,17 @@ const NAV_ITEMS: NavItem[] = [
     ),
   },
   {
+    href: '/qa-records',
+    label: '答疑记录',
+    icon: (
+      <svg {...ICON_PROPS}>
+        <path d="M4 5h16a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H9l-5 4V6a1 1 0 0 1 1-1z" />
+        <path d="M9.5 9.5a2.5 2.5 0 1 1 3.6 2.2c-.7.4-1.1.9-1.1 1.8" />
+        <path d="M12 15h.01" />
+      </svg>
+    ),
+  },
+  {
     href: '/search',
     label: '搜索',
     icon: (
@@ -205,7 +216,7 @@ const NAV_GROUPS: Array<{ label: string; hrefs: string[] }> = [
     hrefs: ['/documents', '/questions', '/wrong-answers', '/knowledge', '/flashcards', '/notes', '/map'],
   },
   { label: '练习', hrefs: ['/exams', '/review'] },
-  { label: '工具', hrefs: ['/search', '/trash', '/settings'] },
+  { label: '工具', hrefs: ['/search', '/qa-records', '/trash', '/settings'] },
 ];
 
 export function Sidebar() {

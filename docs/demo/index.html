@@ -159,7 +159,7 @@
         <div>
           <span class="kicker">TRAE AI 全国大学生创造力大赛 · 学习科研</span>
           <h1>把零散学习资料，<br/>变成能刷、能错、能复习的<br/>本地学习闭环</h1>
-          <p class="lead">LearnBase 是本地优先的学习工作台：导入 PDF / PPTX / DOCX / Markdown / TXT 后，依次完成原文阅读与笔记、AI 抽取带出处知识点、审核生成习题、刷题/考试、错题本、闪卡与 SM-2 间隔复习。每条知识点与题目都保留原文位置，可一键跳回原文。</p>
+          <p class="lead">LearnBase 是本地优先的学习工作台：导入 PDF / PPTX / DOCX / Markdown / TXT 后，依次完成原文阅读与笔记、AI 抽取带出处知识点、审核生成习题、刷题（作答前两级提示，答后 AI 讲解 / 问 AI）/ 考试、错题本、闪卡与 SM-2 间隔复习、提问式复习（AI 判答与改判）、答疑记录。每条知识点与题目都保留原文位置，可一键跳回原文。</p>
           <div class="hero-actions">
             <button class="btn primary" data-go="practice">体验刷题</button>
             <button class="btn" data-go="review">体验复习翻卡</button>
@@ -169,16 +169,17 @@
         <div class="hero-steps">
           <div class="hero-step"><i>01</i>导入资料 · 自动解析带页码 / 行号的原文</div>
           <div class="hero-step"><i>02</i>AI 抽取知识点 → 人工审核发布</div>
-          <div class="hero-step"><i>03</i>按题型配额生成习题 → 刷题（分步提示 + AI 讲解）/ 整卷考试</div>
+          <div class="hero-step"><i>03</i>按题型配额生成习题 → 刷题（作答前两级提示 + 分步解析 + AI 讲解 / 问 AI）/ 整卷考试</div>
           <div class="hero-step"><i>04</i>错题本自动收录 · 连续答对 3 次移出</div>
-          <div class="hero-step"><i>05</i>三类闪卡 · SM-2 翻卡 + 提问式复习</div>
-          <div class="hero-step"><i>06</i>专注番茄钟 · 学习地图 · 12 个月热力图</div>
+          <div class="hero-step"><i>05</i>三类闪卡 · SM-2 翻卡 + 提问式复习（AI 判答与改判）</div>
+          <div class="hero-step"><i>06</i>答疑记录 · 专注番茄钟 · 学习地图 · 12 个月热力图</div>
         </div>
       </div>
       <figure class="shot-card"><img data-key="overview" alt="LearnBase 学习概览"/><figcaption class="shot-caption"><span>学习概览：今日复习、待办、学习地图下一步、内容资产</span><span>合成演示数据</span></figcaption></figure>
       <div class="notes">
         <div class="note-card"><b>全链路可溯源</b><span>知识点、习题、闪卡与笔记都带资料名 + 页码 / 幻灯片 / 行号，点一下回到原文。</span></div>
         <div class="note-card"><b>AI 只在你点击时调用</b><span>按你配置的服务商调用模型；知识卡、标签建议、组卷、评分都先预览审核，不直接写库。</span></div>
+        <div class="note-card"><b>AI 学习辅助闭环</b><span>作答前两级渐进提示不直接给答案；提问式复习简答 / 计算由 AI 判答并可改判；答后「没看懂？问 AI」与 AI 讲解统一收进侧栏「答疑记录」，可跳回原题。</span></div>
         <div class="note-card"><b>本地优先</b><span>无账号、无云同步、无遥测；API Key 加密存储，数据都在自己的电脑里。</span></div>
       </div>
       <footer><span>LearnBase v1.0.0 · MIT 开源 · Windows 安装包免配置环境</span><span><span>演示视频仅本地保留（未在 GitHub 发布）</span></span></footer>
@@ -235,7 +236,7 @@
     <section class="view" id="view-practice">
       <span class="kicker">04 / 刷题体验 · 可交互</span>
       <h1>刷一题试试：即时判分与解析</h1>
-      <p class="lead">真实产品中支持单选 / 多选 / 判断 / 填空 / 简答 / 计算六种题型，以及 <span class="kbd">1</span>-<span class="kbd">4</span> / <span class="kbd">Q</span><span class="kbd">W</span><span class="kbd">E</span><span class="kbd">R</span> 与 <span class="kbd">Enter</span> 快捷键。下面用两道合成示例题让你直接体验：</p>
+      <p class="lead">真实产品中支持单选 / 多选 / 判断 / 填空 / 简答 / 计算六种题型，以及 <span class="kbd">1</span>-<span class="kbd">4</span> / <span class="kbd">Q</span><span class="kbd">W</span><span class="kbd">E</span><span class="kbd">R</span> 与 <span class="kbd">Enter</span> 快捷键；作答前还可点「看提示（1/2）→ 看提示（2/2）」（提示不会直接给出答案），答后可在解析区「没看懂？问 AI」。下面用两道合成示例题让你直接体验：</p>
       <div class="widget-card" id="quizWidget">
         <div class="widget-top"><span><span class="badge brand">交互演示</span> <span id="quizProgress" style="margin-left:8px">第 1 / 2 题</span></span><span id="quizScore">已答对 0 题</span></div>
         <h2 id="quizStem"></h2>
@@ -251,7 +252,8 @@
       <div class="notes">
         <div class="note-card"><b>题型配额</b><span>六种题型可勾选并为每种设置数量，未勾选的题型不会生成。</span></div>
         <div class="note-card"><b>分步提示</b><span>答错先提示再想想，逐步查看正确答案与解析，避免一屏糊答案。</span></div>
-        <div class="note-card"><b>AI 讲解</b><span>结合题干、你的答案、正确答案与解析生成错因和思路，按题缓存不重复调用。</span></div>
+        <div class="note-card"><b>作答前两级提示</b><span>作答卡内可点「看提示（1/2）→ 看提示（2/2）」，由 AI 生成逐级逼近的提示，永远不会直接给出答案；按题缓存两条，用完仍可直接作答。</span></div>
+        <div class="note-card"><b>AI 讲解与问 AI</b><span>结合题干、你的答案、正确答案与解析生成错因和思路，按题缓存；解析区还可点「没看懂？问 AI」填写疑问，回答同步记入「答疑记录」并提示已记录。</span></div>
       </div>
       <figure class="shot-card"><img data-key="questionsGen" alt="题型配额出题表单"/><figcaption class="shot-caption"><span>题库出题表单：勾选题型并分别设置数量</span><span>截图对应真实产品界面</span></figcaption></figure>
     </section>
@@ -283,12 +285,14 @@
     <section class="view" id="view-quizReview">
       <span class="kicker">间隔复习 / 提问式复习</span>
       <h1>抽十道题，当场判分并给小结</h1>
-      <p class="lead">除闪卡翻卡外，复习页还提供「提问式复习」：按资料范围组 10 题，错题本中的错题优先（按最近答错排序），不足时从已发布题库随机补齐；逐题作答后立即判分并展示解析，答完给出小结并可一键确保错题进入错题本。</p>
-      <figure class="shot-card"><img data-key="quizReview" alt="提问式复习"/><figcaption class="shot-caption"><span>提问式复习：错题来源徽标、即时判分、简答 / 计算四档自评</span><span>截图对应真实产品界面</span></figcaption></figure>
+      <p class="lead">除闪卡翻卡外，复习页还提供「提问式复习」：按资料范围组 10 题，错题本中的错题优先（按最近答错排序），不足时从已发布题库随机补齐；逐题作答后立即判分并展示解析，简答 / 计算题由 AI 判答（掌握 / 部分掌握 / 未掌握，附漏点与纠正讲解），可手动改判并回滚重算，模型不可用时回退四档自评；答完给出小结并可一键确保错题进入错题本。</p>
+      <figure class="shot-card"><img data-key="quizReview" alt="提问式复习"/><figcaption class="shot-caption"><span>提问式复习：错题来源徽标、即时判分；最新版简答 / 计算默认由 AI 判答并可改判</span><span>截图对应真实产品界面</span></figcaption></figure>
       <div class="notes">
         <div class="note-card"><b>复用现有数据</b><span>作答写入 attempts、review_state 与 review_logs，答错沿用错题本规则。</span></div>
         <div class="note-card"><b>两种模式自由切换</b><span>复习页顶部卡片切换「闪卡翻卡」与「提问式复习」。</span></div>
-        <div class="note-card"><b>分步揭示</b><span>答错后同样分三步查看提示、正确答案与解析，并可请求 AI 讲解。</span></div>
+        <div class="note-card"><b>简答 / 计算 AI 判答</b><span>提交答案后由 AI 判定掌握 / 部分掌握 / 未掌握（未掌握按没答对处理并进入错题本，部分掌握与掌握按答对处理），给出漏点与 2–4 句纠正讲解；可手动改判任意一档，以改判为准并回滚重算；模型不可用或失败时明确提示并回退四档自评。</span></div>
+        <div class="note-card"><b>分步揭示</b><span>答错后同样分三步查看提示、正确答案与解析，并可请求 AI 讲解或「没看懂？问 AI」。</span></div>
+        <div class="note-card"><b>两级提示 + 答疑记录</b><span>作答前同样可看「看提示（1/2）→（2/2）」；答后「没看懂？问 AI」的回答与 AI 讲解统一收进侧栏「答疑记录」，可按资料筛选并跳回原题。</span></div>
       </div>
     </section>
 

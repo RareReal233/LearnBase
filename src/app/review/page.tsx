@@ -9,9 +9,19 @@ export const metadata: Metadata = {
   title: '复习',
 };
 
-export default function ReviewPage() {
+export default async function ReviewPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ mode?: string; questionId?: string }>;
+}) {
   const today = getReviewToday();
   const quizDocuments = listQuizReviewDocuments();
+  const { mode, questionId } = await searchParams;
+
+  const parsedQuestionId = questionId ? Number.parseInt(questionId, 10) : Number.NaN;
+  const initialQuestionId =
+    Number.isInteger(parsedQuestionId) && parsedQuestionId > 0 ? parsedQuestionId : undefined;
+  const initialMode = mode === 'quiz' ? 'quiz' : 'cards';
 
   return (
     <main className="app-page">
@@ -22,7 +32,12 @@ export default function ReviewPage() {
         </p>
       </header>
 
-      <ReviewWorkspace initial={today} documents={quizDocuments} />
+      <ReviewWorkspace
+        initial={today}
+        documents={quizDocuments}
+        initialMode={initialMode}
+        initialQuestionId={initialQuestionId}
+      />
     </main>
   );
 }

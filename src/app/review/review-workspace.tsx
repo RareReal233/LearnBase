@@ -9,6 +9,10 @@ import { ReviewSession } from './review-session';
 type Props = {
   initial: ReviewToday;
   documents: QuizReviewDocument[];
+  /** 初始模式（URL ?mode=quiz 直接进入提问式复习）。 */
+  initialMode?: Mode;
+  /** 从答疑记录跳回原题：带入该题直接进入提问式复习作答。 */
+  initialQuestionId?: number;
 };
 
 type Mode = 'cards' | 'quiz';
@@ -46,8 +50,13 @@ const MODES: Array<{
   },
 ];
 
-export function ReviewWorkspace({ initial, documents }: Props) {
-  const [mode, setMode] = useState<Mode>('cards');
+export function ReviewWorkspace({
+  initial,
+  documents,
+  initialMode = 'cards',
+  initialQuestionId,
+}: Props) {
+  const [mode, setMode] = useState<Mode>(initialMode === 'quiz' ? 'quiz' : 'cards');
 
   return (
     <div>
@@ -89,7 +98,7 @@ export function ReviewWorkspace({ initial, documents }: Props) {
       {mode === 'cards' ? (
         <ReviewSession initial={initial} />
       ) : (
-        <QuizReviewSession documents={documents} />
+        <QuizReviewSession documents={documents} initialQuestionId={initialQuestionId} />
       )}
     </div>
   );

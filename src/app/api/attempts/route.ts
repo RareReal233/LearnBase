@@ -19,7 +19,13 @@ export async function POST(request: Request) {
   }
 
   const body = (await request.json().catch(() => null)) as
-    | { questionId?: unknown; answer?: unknown; selfCorrect?: unknown; idempotencyKey?: unknown }
+    | {
+        questionId?: unknown;
+        answer?: unknown;
+        selfCorrect?: unknown;
+        idempotencyKey?: unknown;
+        hintCount?: unknown;
+      }
     | null;
 
   const questionId = Number(body?.questionId);
@@ -36,6 +42,22 @@ export async function POST(request: Request) {
   }
   const idempotencyKey = typeof rawKey === 'string' ? rawKey : null;
 
+  let hintCount: number | undefined;
+  if (body.hintCount !== undefined && body.hintCount !== null) {
+    if (
+      typeof body.hintCount !== 'number' ||
+      !Number.isInteger(body.hintCount) ||
+      body.hintCount < 0 ||
+      body.hintCount > 2
+    ) {
+      return NextResponse.json(
+        { ok: false, error: 'hintCount 必须是 0–2 的整数。' },
+        { status: 400, headers: NO_STORE },
+      );
+    }
+    hintCount = body.hintCount;
+  }
+
   const question = getPracticeQuestion(questionId);
   if (!question) {
     return NextResponse.json({ ok: false, error: '习题不存在。' }, { status: 404, headers: NO_STORE });
@@ -48,7 +70,7 @@ export async function POST(request: Request) {
   }
 
   let correct: boolean;
-  let gradedBy: 'auto' | 'self';
+  let gradedBy: 'auto' | 'self' | 'ai';
 
   if (requiresSelfGrading(question.type)) {
     if (typeof body.selfCorrect !== 'boolean') {
@@ -75,6 +97,7 @@ export async function POST(request: Request) {
     correct,
     gradedBy,
     idempotencyKey,
+    hintCount,
   });
 
   return NextResponse.json(

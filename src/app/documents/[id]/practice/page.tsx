@@ -11,7 +11,13 @@ export const metadata: Metadata = {
   title: '刷题',
 };
 
-export default async function PracticePage({ params }: { params: Promise<{ id: string }> }) {
+export default async function PracticePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ questionId?: string }>;
+}) {
   const { id } = await params;
   const documentId = Number.parseInt(id, 10);
   if (!Number.isInteger(documentId) || documentId <= 0) {
@@ -22,6 +28,11 @@ export default async function PracticePage({ params }: { params: Promise<{ id: s
   if (!detail) {
     notFound();
   }
+
+  const { questionId: rawQuestionId } = await searchParams;
+  const parsedQuestionId = rawQuestionId ? Number.parseInt(rawQuestionId, 10) : Number.NaN;
+  const focusQuestionId =
+    Number.isInteger(parsedQuestionId) && parsedQuestionId > 0 ? parsedQuestionId : undefined;
 
   const questions = listPracticeQuestions(documentId);
 
@@ -56,6 +67,7 @@ export default async function PracticePage({ params }: { params: Promise<{ id: s
           completedPrimaryLabel="返回文档"
           backHref={`/documents/${documentId}`}
           backLabel="返回文档"
+          focusQuestionId={focusQuestionId}
         />
       </div>
     </main>

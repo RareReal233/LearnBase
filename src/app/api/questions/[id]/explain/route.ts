@@ -32,11 +32,21 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
     return NextResponse.json({ ok: false, error: '无效的习题 ID。' }, { status: 400, headers: NO_STORE });
   }
 
-  const body = (await request.json().catch(() => null)) as { userAnswer?: unknown } | null;
+  const body = (await request.json().catch(() => null)) as
+    | { userAnswer?: unknown; source?: unknown }
+    | null;
   const userAnswer = body?.userAnswer ?? null;
+  const rawSource = body?.source;
+  if (rawSource !== undefined && rawSource !== null && rawSource !== 'practice' && rawSource !== 'quiz') {
+    return NextResponse.json(
+      { ok: false, error: 'source 只能是 practice 或 quiz。' },
+      { status: 400, headers: NO_STORE },
+    );
+  }
+  const source = rawSource === 'quiz' ? 'quiz' : 'practice';
 
   try {
-    const result = await explainQuestion(questionId, userAnswer);
+    const result = await explainQuestion(questionId, userAnswer, source);
     return NextResponse.json(
       { ok: true, explanation: result.explanation, cached: result.cached },
       { headers: NO_STORE },

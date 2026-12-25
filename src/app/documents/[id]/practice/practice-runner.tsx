@@ -3,9 +3,11 @@
 import Link from 'next/link';
 import { useEffect, useRef, useState } from 'react';
 import { AiExplanationButton } from '@/components/ai-explanation';
+import { AskAiButton } from '@/components/ask-ai';
 import { Badge } from '@/components/badge';
 import { HotkeyHint } from '@/components/hotkey-hint';
 import { LatexText } from '@/components/latex-text';
+import { QuestionHints } from '@/components/question-hints';
 import { useHotkeys } from '@/lib/hooks/use-hotkeys';
 import { WRONG_AUTO_REMOVE_STREAK } from '@/lib/practice/constants';
 import {
@@ -47,6 +49,8 @@ type Props = {
   originalOrderLabel?: string;
   completedPrimaryHref?: string;
   completedPrimaryLabel?: string;
+  /** 从答疑记录「跳回原题」：进入时直接定位到该题开始练习（仅初始挂载生效一次）。 */
+  focusQuestionId?: number;
 };
 
 type AttemptResult = {
@@ -98,6 +102,7 @@ export function PracticeRunner({
   originalOrderLabel = '按错题顺序',
   completedPrimaryHref = '/wrong-answers',
   completedPrimaryLabel = '查看错题本',
+  focusQuestionId,
 }: Props) {
   const [index, setIndex] = useState(0);
   const [single, setSingle] = useState<number | null>(null);
@@ -119,6 +124,8 @@ export function PracticeRunner({
   const [order, setOrder] = useState<PracticeOrder>('random');
   const [history, setHistory] = useState<PracticeHistoryEntry[]>([]);
   const [answeredIds, setAnsweredIds] = useState<number[]>([]);
+  const [hintCount, setHintCount] = useState(0);
+  const focusAppliedRef = useRef(false);
   const attemptRef = useRef<{ questionId: number; key: string } | null>(null);
   const hotkeyRef = useRef<((event: KeyboardEvent, context: { editable: boolean }) => void) | null>(
     null,
@@ -144,6 +151,43 @@ export function PracticeRunner({
       }
 
       const raw = window.localStorage.getItem(sessionKey);
+
+      // 从答疑记录「跳回原题」：仅初始挂载生效一次，优先于断点续练，直接定位到该题开始练习。
+      if (!focusAppliedRef.current && typeof focusQuestionId === 'number') {
+        focusAppliedRef.current = true;
+        const focusIndex = questions.findIndex((item) => item.id === focusQuestionId);
+        if (focusIndex >= 0) {
+          const base = [...questions];
+          setOrderedQuestions(base);
+          setOrder('original');
+          setIndex(focusIndex);
+          setAnswered(0);
+          setCorrectCount(0);
+          setAnsweredIds([]);
+          setFinished(false);
+          setStage('active');
+          resetForNext();
+          try {
+            window.localStorage.setItem(
+              sessionKey,
+              JSON.stringify({
+                ids: base.map((item) => item.id),
+                index: focusIndex,
+                answered: 0,
+                correct: 0,
+                finished: false,
+                order: 'original',
+                answeredIds: [],
+                updatedAt: new Date().toISOString(),
+              } satisfies SessionSnapshot),
+            );
+          } catch {
+            // 忽略写入失败，本次练习仍可继续。
+          }
+          return;
+        }
+      }
+
       if (!raw) {
         // 文档刷题进入即开始：写入初始快照，刷新后从断点恢复。
         if (autoStart) {
@@ -218,7 +262,7 @@ export function PracticeRunner({
     } finally {
       setSessionReady(true);
     }
-  }, [sessionKey, questions, autoStart, defaultOrder, enableShuffle]);
+  }, [sessionKey, questions, autoStart, defaultOrder, enableShuffle, focusQuestionId]);
 
   function persistSession(next: {
     ids: number[];
@@ -310,6 +354,7 @@ export function PracticeRunner({
     setRevealStep(0);
     setRevealed(false);
     setError(null);
+    setHintCount(0);
     attemptRef.current = null;
   }
 
@@ -333,7 +378,7 @@ export function PracticeRunner({
       const response = await fetch('/api/attempts', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ questionId: question.id, idempotencyKey, ...payload }),
+        body: JSON.stringify({ questionId: question.id, idempotencyKey, hintCount, ...payload }),
       });
       const data = (await response.json().catch(() => null)) as AttemptResponse | null;
 
@@ -681,6 +726,16 @@ export function PracticeRunner({
         <LatexText text={question.stem} />
       </p>
 
+      {!result ? (
+        <div className="mt-3">
+          <QuestionHints
+            key={question.id}
+            questionId={question.id}
+            onHintCountChange={setHintCount}
+          />
+        </div>
+      ) : null}
+
       <div className="mt-4 space-y-2">
         {question.type === 'single_choice' && question.options
           ? question.options.map((option, optionIndex) => (
@@ -849,6 +904,12 @@ export function PracticeRunner({
                 已连续答对 {WRONG_AUTO_REMOVE_STREAK} 次，本题已自动移出错题本。
               </p>
             ) : null}
+            <AskAiButton
+              className="mt-2 text-ink"
+              questionId={question.id}
+              userAnswer={lastAnswer}
+              source="practice"
+            />
             <button
               type="button"
               onClick={goNext}
@@ -902,7 +963,18 @@ export function PracticeRunner({
                   <span className="font-medium">解析：</span>
                   {result.explanation ? <LatexText text={result.explanation} /> : '暂无解析。'}
                 </p>
-                <AiExplanationButton questionId={question.id} userAnswer={lastAnswer} />
+                <div className="flex flex-wrap items-start gap-2">
+                  <AiExplanationButton
+                    questionId={question.id}
+                    userAnswer={lastAnswer}
+                    source="practice"
+                  />
+                  <AskAiButton
+                    questionId={question.id}
+                    userAnswer={lastAnswer}
+                    source="practice"
+                  />
+                </div>
                 <button
                   type="button"
                   onClick={goNext}
@@ -928,7 +1000,14 @@ export function PracticeRunner({
                 <LatexText text={result.explanation} />
               </p>
             ) : null}
-            <AiExplanationButton className="mt-2" questionId={question.id} userAnswer={lastAnswer} />
+            <div className="mt-2 flex flex-wrap items-start gap-2">
+              <AiExplanationButton
+                questionId={question.id}
+                userAnswer={lastAnswer}
+                source="practice"
+              />
+              <AskAiButton questionId={question.id} userAnswer={lastAnswer} source="practice" />
+            </div>
             <button
               type="button"
               onClick={goNext}

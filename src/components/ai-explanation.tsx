@@ -6,6 +6,8 @@ import { LatexText } from '@/components/latex-text';
 type Props = {
   questionId: number;
   userAnswer: unknown;
+  /** 来源场景：刷题或提问式复习（用于答疑记录归类）。 */
+  source?: 'practice' | 'quiz';
   className?: string;
 };
 
@@ -20,7 +22,7 @@ type ExplainResponse = {
  * 答错后的 AI 详细讲解按钮：显式点击才调用模型；服务端按题缓存，同一题再次查看不会重复调用模型。
  * 未配置模型或调用失败时展示明确错误，不阻塞页面且可再次重试。
  */
-export function AiExplanationButton({ questionId, userAnswer, className }: Props) {
+export function AiExplanationButton({ questionId, userAnswer, source = 'practice', className }: Props) {
   const [content, setContent] = useState<string | null>(null);
   const [cached, setCached] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -34,7 +36,7 @@ export function AiExplanationButton({ questionId, userAnswer, className }: Props
       const response = await fetch(`/api/questions/${questionId}/explain`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ userAnswer: userAnswer ?? null }),
+        body: JSON.stringify({ userAnswer: userAnswer ?? null, source }),
       });
       const data = (await response.json().catch(() => null)) as ExplainResponse | null;
       if (!response.ok || !data?.ok || !data.explanation) {
