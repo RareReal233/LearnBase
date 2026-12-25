@@ -1,8 +1,8 @@
 'use client';
 
 import Link from 'next/link';
-import { usePathname } from 'next/navigation';
-import type { ReactNode } from 'react';
+import { usePathname, useRouter } from 'next/navigation';
+import { useEffect, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 
 type NavItem = {
   href: string;
@@ -198,20 +198,55 @@ const NAV_GROUPS: Array<{ label: string; hrefs: string[] }> = [
 
 export function Sidebar() {
   const pathname = usePathname();
+  const router = useRouter();
+
+  // 导航完成后清除离开态（淡出），由 template 接管进入淡入
+  useEffect(() => {
+    document.getElementById('main-content')?.classList.remove('app-route-leaving');
+  }, [pathname]);
+
+  /** 站内导航先让主内容淡出 130ms，再跳转，形成淡出 → 淡入的衔接。 */
+  function handleNavClick(event: ReactMouseEvent<HTMLAnchorElement>, href: string) {
+    if (
+      event.defaultPrevented ||
+      event.button !== 0 ||
+      event.metaKey ||
+      event.ctrlKey ||
+      event.shiftKey ||
+      event.altKey
+    ) {
+      return;
+    }
+    if (window.location.pathname === href) return;
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    const main = document.getElementById('main-content');
+    if (!main) return;
+
+    event.preventDefault();
+    main.classList.add('app-route-leaving');
+    window.setTimeout(() => {
+      router.push(href);
+      // 兜底：导航异常时也把页面恢复出来
+      window.setTimeout(() => main.classList.remove('app-route-leaving'), 1400);
+    }, 130);
+  }
 
   return (
     <aside
-      className="fixed inset-y-0 left-0 z-30 flex w-16 flex-col border-r border-line bg-surface md:w-60"
+      className="fixed inset-y-0 left-0 z-30 flex w-16 flex-col border-r border-line bg-surface/85 backdrop-blur-xl md:w-60"
       aria-label="侧边导航"
     >
       <Link
         href="/documents"
-        className="flex h-14 shrink-0 items-center gap-2 border-b border-line px-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand md:px-5"
+        className="flex h-16 shrink-0 items-center gap-2.5 border-b border-line px-3 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-brand md:px-5"
       >
-        <span className="grid h-8 w-8 shrink-0 place-items-center rounded-control bg-brand text-meta font-bold text-brand-contrast">
+        <span className="grid h-9 w-9 shrink-0 place-items-center rounded-control bg-gradient-to-br from-brand to-accent text-meta font-bold text-brand-contrast shadow-[0_8px_18px_-8px_var(--color-brand)]">
           LB
         </span>
-        <span className="hidden text-title font-semibold tracking-tight text-ink md:inline">LearnBase</span>
+        <span className="hidden flex-col leading-tight md:flex">
+          <span className="text-title font-semibold tracking-tight text-ink">LearnBase</span>
+          <span className="text-[10px] tracking-[0.12em] text-subtle uppercase">本地学习工作台</span>
+        </span>
       </Link>
 
       <nav
@@ -243,10 +278,9 @@ export function Sidebar() {
                       title={item.label}
                       aria-label={item.label}
                       aria-current={active ? 'page' : undefined}
-                      className={`flex items-center gap-3 rounded-control px-3 py-2.5 text-body transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${
-                        active
-                          ? 'bg-brand text-brand-contrast'
-                          : 'text-muted hover:bg-canvas hover:text-ink'
+                      onClick={(event) => handleNavClick(event, item.href)}
+                      className={`app-nav-item flex items-center gap-3 rounded-control px-3 py-2.5 text-body focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand ${
+                        active ? '' : 'text-muted hover:bg-canvas hover:text-ink'
                       }`}
                     >
                       <span className="shrink-0">{item.icon}</span>
@@ -260,7 +294,13 @@ export function Sidebar() {
         })}
       </nav>
 
-      <p className="hidden px-4 py-4 text-meta app-subtle md:block">本地学习工作台</p>
+      <div className="mx-3 mb-3 hidden items-center gap-2 rounded-control border border-line bg-canvas px-3 py-2.5 md:flex">
+        <span className="relative flex h-2 w-2" aria-hidden>
+          <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-success opacity-60" />
+          <span className="relative inline-flex h-2 w-2 rounded-full bg-success" />
+        </span>
+        <span className="text-meta app-subtle">本地运行中</span>
+      </div>
     </aside>
   );
 }

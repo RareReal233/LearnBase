@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import { ClickSparkles } from '@/components/click-sparkles';
 import { Sidebar } from '@/components/sidebar';
 import './globals.css';
 
@@ -20,12 +21,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <script dangerouslySetInnerHTML={{ __html: THEME_SCRIPT }} />
       </head>
       <body className="min-h-screen bg-canvas font-sans text-body text-ink antialiased">
+        <div className="app-aurora" aria-hidden="true" />
         <a href="#main-content" className="app-skip-link">
           跳到主要内容
         </a>
         <Sidebar />
-        <div id="main-content" tabIndex={-1} className="pl-16 outline-none md:pl-60">
+        <div
+          id="main-content"
+          tabIndex={-1}
+          className="relative z-[1] pl-16 outline-none md:pl-60"
+        >
           {children}
+          <ClickSparkles />
         </div>
       </body>
     </html>

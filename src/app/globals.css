@@ -78,15 +78,15 @@
   --text-meta: 0.75rem;
   --text-meta--line-height: 1rem;
 
-  /* 圆角：sm 6 / md 10 / lg 14 */
+  /* 圆角：sm 6 / md 12 / lg 16 */
   --radius-badge: 0.375rem;
-  --radius-card: 0.875rem;
-  --radius-control: 0.625rem;
+  --radius-card: 1rem;
+  --radius-control: 0.75rem;
 
   /* 阴影三级：卡片 / 浮层 / 弹窗 */
-  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 8px 24px rgb(15 23 42 / 0.06);
-  --shadow-popover: 0 12px 32px rgb(15 23 42 / 0.14);
-  --shadow-overlay: 0 24px 64px rgb(15 23 42 / 0.24);
+  --shadow-card: 0 1px 2px rgb(15 23 42 / 0.04), 0 10px 28px -12px rgb(15 23 42 / 0.14);
+  --shadow-popover: 0 16px 40px rgb(15 23 42 / 0.16);
+  --shadow-overlay: 0 28px 72px rgb(15 23 42 / 0.28);
 
   /* 动效令牌 */
   --duration-fast: 120ms;
@@ -329,17 +329,17 @@
   .app-page {
     margin-inline: auto;
     width: 100%;
-    max-width: 56rem;
-    padding-inline: 1.5rem;
-    padding-block: var(--spacing-page);
+    max-width: 58rem;
+    padding-inline: clamp(1.25rem, 3vw, 2.75rem);
+    padding-block: clamp(1.75rem, 3vw, 2.75rem);
     animation: app-fade var(--duration-normal) var(--ease-standard) both;
   }
 
-  /* 页头统一：品牌渐变短线 + 分隔线，所有顶层页面共享 */
+  /* 页头统一：品牌渐变短线 + 渐变分隔线 + 渐变标题，所有顶层页面共享 */
   .app-page > header {
     position: relative;
-    padding-top: 0.85rem;
-    padding-bottom: 1rem;
+    padding-top: 0.9rem;
+    padding-bottom: 1.15rem;
     border-bottom: 1px solid var(--color-line);
   }
 
@@ -348,15 +348,169 @@
     position: absolute;
     top: 0;
     left: 0;
-    width: 2.25rem;
-    height: 3px;
+    width: 3.25rem;
+    height: 4px;
     border-radius: 999px;
     background-image: linear-gradient(90deg, var(--color-brand), var(--color-accent));
+    box-shadow: 0 0 14px color-mix(in srgb, var(--color-brand) 45%, transparent);
+  }
+
+  .app-page > header::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    bottom: -1px;
+    width: min(24rem, 70%);
+    height: 1px;
+    background-image: linear-gradient(
+      90deg,
+      var(--color-brand),
+      color-mix(in srgb, var(--color-accent) 50%, transparent) 45%,
+      transparent
+    );
+  }
+
+  .app-page > header h1,
+  .app-page > header .app-heading {
+    background-image: linear-gradient(
+      118deg,
+      var(--color-ink) 0%,
+      color-mix(in srgb, var(--color-ink) 70%, var(--color-brand)) 62%,
+      var(--color-brand) 125%
+    );
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
   }
 
   /* 仪表盘类页面放宽内容宽度，减少长卡片纵向堆叠 */
   .app-page-wide {
-    max-width: 64rem;
+    max-width: 66rem;
+  }
+
+  .app-page-dashboard {
+    max-width: 74rem;
+  }
+
+  /* 背景极光：低饱和漂移光斑，给纯色画布增加纵深 */
+  .app-aurora {
+    position: fixed;
+    inset: 0;
+    z-index: 0;
+    overflow: hidden;
+    pointer-events: none;
+  }
+
+  .app-aurora::before,
+  .app-aurora::after {
+    content: "";
+    position: absolute;
+    width: 46vw;
+    height: 46vw;
+    border-radius: 50%;
+    filter: blur(90px);
+    opacity: 0.32;
+  }
+
+  .app-aurora::before {
+    left: -12vw;
+    top: -14vw;
+    background: radial-gradient(circle at 35% 35%, var(--color-brand), transparent 68%);
+    animation: app-drift-a 26s ease-in-out infinite alternate;
+  }
+
+  .app-aurora::after {
+    right: -10vw;
+    top: 14vh;
+    width: 38vw;
+    height: 38vw;
+    background: radial-gradient(circle at 60% 40%, var(--color-accent), transparent 68%);
+    animation: app-drift-b 32s ease-in-out infinite alternate;
+  }
+
+  @keyframes app-drift-a {
+    from {
+      transform: translate3d(0, 0, 0) scale(1);
+    }
+    to {
+      transform: translate3d(8vw, 6vh, 0) scale(1.12);
+    }
+  }
+
+  @keyframes app-drift-b {
+    from {
+      transform: translate3d(0, 0, 0) scale(1.05);
+    }
+    to {
+      transform: translate3d(-7vw, 9vh, 0) scale(0.94);
+    }
+  }
+
+  /* 路由切换：进入淡入上移，离开淡出（由侧栏导航触发） */
+  .app-route-enter {
+    animation: app-route-in 360ms var(--ease-standard) both;
+  }
+
+  #main-content.app-route-leaving {
+    animation: app-route-out 150ms ease-in both;
+    pointer-events: none;
+  }
+
+  @keyframes app-route-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+      filter: blur(3px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+      filter: blur(0);
+    }
+  }
+
+  @keyframes app-route-out {
+    to {
+      opacity: 0;
+      transform: translateY(-6px);
+      filter: blur(2px);
+    }
+  }
+
+  /* 侧栏导航项：hover 轻移，当前项渐变高亮 + 左侧光条 */
+  .app-nav-item {
+    position: relative;
+    transition:
+      background-color var(--duration-fast) var(--ease-standard),
+      color var(--duration-fast) var(--ease-standard),
+      transform var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-normal) var(--ease-standard);
+  }
+
+  .app-nav-item:hover:not([aria-current="page"]) {
+    transform: translateX(2px);
+  }
+
+  .app-nav-item[aria-current="page"] {
+    background-image: linear-gradient(
+      135deg,
+      var(--color-brand) 0%,
+      color-mix(in srgb, var(--color-brand) 78%, var(--color-accent)) 100%
+    );
+    color: var(--color-brand-contrast);
+    box-shadow: 0 8px 20px -8px color-mix(in srgb, var(--color-brand) 65%, transparent);
+  }
+
+  .app-nav-item[aria-current="page"]::before {
+    content: "";
+    position: absolute;
+    left: -0.45rem;
+    top: 50%;
+    width: 3px;
+    height: 1.35rem;
+    border-radius: 999px;
+    background-color: var(--color-brand);
+    transform: translateY(-50%);
   }
 
   /* 侧栏滚动条：细、无轨道，避免默认滚动条打断导航 */
@@ -403,6 +557,11 @@
   .app-card {
     border: 1px solid var(--color-line);
     background-color: var(--color-surface);
+    background-image: linear-gradient(
+      180deg,
+      color-mix(in srgb, var(--color-surface) 94%, var(--color-brand)) 0%,
+      var(--color-surface) 110px
+    );
     border-radius: var(--radius-card);
     box-shadow: var(--shadow-card);
     transition:
@@ -412,9 +571,77 @@
   }
 
   .app-card-hover:hover {
-    transform: translateY(-1px);
+    transform: translateY(-2px);
     border-color: var(--color-line-strong);
     box-shadow: var(--shadow-popover);
+  }
+
+  /* 概览 Hero：主题色渐变底 + 柔光，承载今日复习的核心数字 */
+  .app-hero {
+    position: relative;
+    overflow: hidden;
+    border-color: color-mix(in srgb, var(--color-brand) 22%, var(--color-line));
+    background-color: var(--color-surface);
+    background-image:
+      radial-gradient(
+        620px 260px at 100% 0%,
+        color-mix(in srgb, var(--color-accent) 18%, transparent),
+        transparent 68%
+      ),
+      linear-gradient(
+        135deg,
+        color-mix(in srgb, var(--color-brand) 10%, var(--color-surface)) 0%,
+        var(--color-surface) 58%
+      );
+    box-shadow: 0 18px 48px -24px color-mix(in srgb, var(--color-brand) 45%, transparent);
+  }
+
+  .app-hero::after {
+    content: "";
+    position: absolute;
+    right: -4rem;
+    top: -5rem;
+    width: 16rem;
+    height: 16rem;
+    border-radius: 50%;
+    border: 1px solid color-mix(in srgb, var(--color-brand) 18%, transparent);
+    pointer-events: none;
+  }
+
+  /* Hero 内的迷你统计格 */
+  .app-stat-tile {
+    border: 1px solid color-mix(in srgb, var(--color-line) 85%, transparent);
+    border-radius: var(--radius-control);
+    background-color: color-mix(in srgb, var(--color-surface) 78%, transparent);
+    padding: 0.85rem 1rem;
+    transition:
+      transform var(--duration-fast) var(--ease-standard),
+      border-color var(--duration-fast) var(--ease-standard),
+      box-shadow var(--duration-fast) var(--ease-standard);
+  }
+
+  .app-stat-tile:hover {
+    transform: translateY(-2px);
+    border-color: color-mix(in srgb, var(--color-brand) 35%, var(--color-line));
+    box-shadow: var(--shadow-card);
+  }
+
+  .app-stat-tile-featured {
+    border-color: color-mix(in srgb, var(--color-brand) 32%, transparent);
+    background-image: linear-gradient(
+      140deg,
+      color-mix(in srgb, var(--color-brand) 16%, var(--color-surface)),
+      color-mix(in srgb, var(--color-accent) 8%, var(--color-surface))
+    );
+  }
+
+  /* 滚动到视口时渐显（支持 animation-timeline 的浏览器生效，其余保持静态） */
+  @supports (animation-timeline: view()) {
+    .app-reveal {
+      animation: app-rise linear both;
+      animation-timeline: view();
+      animation-range: entry 0% cover 18%;
+    }
   }
 
   .app-card-hover:active {
@@ -584,6 +811,11 @@
     opacity: 0.6;
   }
 
+  .app-btn {
+    position: relative;
+    overflow: hidden;
+  }
+
   .app-btn-primary {
     background-color: var(--color-brand);
     color: var(--color-brand-contrast);
@@ -593,6 +825,26 @@
   .app-btn-primary:hover:not(:disabled) {
     background-color: var(--color-brand-hover);
     box-shadow: var(--shadow-card);
+  }
+
+  /* 主按钮悬停时的高光扫过 */
+  .app-btn-primary::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    background-image: linear-gradient(
+      110deg,
+      transparent 20%,
+      rgb(255 255 255 / 0.28) 45%,
+      transparent 70%
+    );
+    transform: translateX(-120%);
+    transition: transform 520ms var(--ease-standard);
+    pointer-events: none;
+  }
+
+  .app-btn-primary:hover:not(:disabled)::after {
+    transform: translateX(120%);
   }
 
   .app-btn-secondary {
@@ -753,6 +1005,64 @@
   }
 }
 
+/* ============================================================
+   点击火花：按钮按下时在指针处迸发粒子与扩散光环
+   ============================================================ */
+.app-spark-layer {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.app-spark {
+  position: fixed;
+  border-radius: 999px;
+  background-color: var(--spark-color, var(--color-brand));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--spark-color, var(--color-brand)) 60%, transparent);
+  pointer-events: none;
+  animation: app-spark-fly 640ms cubic-bezier(0.16, 0.84, 0.44, 1) forwards;
+}
+
+@keyframes app-spark-fly {
+  0% {
+    opacity: 1;
+    transform: translate(-50%, -50%) scale(1) rotate(0deg);
+  }
+  65% {
+    opacity: 0.95;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--dx, 0px)), calc(-50% + var(--dy, 0px))) scale(0.2)
+      rotate(160deg);
+  }
+}
+
+.app-spark-ring {
+  position: fixed;
+  width: 14px;
+  height: 14px;
+  margin-left: -7px;
+  margin-top: -7px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--color-brand) 55%, transparent);
+  pointer-events: none;
+  animation: app-spark-ring 520ms ease-out forwards;
+}
+
+@keyframes app-spark-ring {
+  0% {
+    opacity: 0.85;
+    transform: scale(0.35);
+  }
+  100% {
+    opacity: 0;
+    transform: scale(4.2);
+  }
+}
+
 /* 移动端触控：按钮与表单控件至少 40px，高度不再随桌面密度压缩 */
 @media (max-width: 767px) {
   .app-btn,
@@ -790,6 +1100,25 @@
   /* 翻转改为即时切换 */
   .app-flip-inner {
     transition: none !important;
+  }
+
+  /* 关闭极光漂移、路由过渡与点击火花 */
+  .app-aurora::before,
+  .app-aurora::after {
+    animation: none !important;
+  }
+
+  .app-route-enter,
+  #main-content.app-route-leaving {
+    animation: none !important;
+  }
+
+  .app-spark-layer {
+    display: none;
+  }
+
+  .app-btn-primary::after {
+    display: none;
   }
 }
 

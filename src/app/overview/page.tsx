@@ -21,13 +21,23 @@ function StatCard({
   label,
   value,
   hint,
+  tile = false,
+  featured = false,
 }: {
   label: string;
   value: number | string;
   hint: string;
+  tile?: boolean;
+  featured?: boolean;
 }) {
   return (
-    <div className="app-card px-4 py-3">
+    <div
+      className={
+        tile
+          ? `app-stat-tile ${featured ? 'app-stat-tile-featured' : ''}`
+          : 'app-card px-4 py-3'
+      }
+    >
       <p className="text-meta app-subtle">{label}</p>
       <p className="mt-1 text-stat font-bold tabular-nums text-ink">{value}</p>
       <p className="mt-1 text-meta app-muted">{hint}</p>
@@ -73,15 +83,97 @@ export default async function OverviewPage({
   });
 
   return (
-    <main className="app-page app-page-wide">
-      <header>
-        <h1 className="app-heading">学习概览</h1>
-        <p className="mt-1 text-body app-muted">
-          {dateLabel} · 今日复习、内容资产与未来 7 天到期预测。
-        </p>
+    <main className="app-page app-page-wide app-page-dashboard">
+      <header className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <p className="text-meta font-semibold tracking-[0.16em] text-brand uppercase">
+            今日学习台
+          </p>
+          <h1 className="app-heading mt-1">学习概览</h1>
+          <p className="mt-1 text-body app-muted">
+            {dateLabel} · 今日复习、内容资产与未来 7 天到期预测。
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <AppLink href="/questions?tab=quiz" className="app-btn app-btn-secondary control-md">
+            去刷题
+          </AppLink>
+          <AppLink href="/review" className="app-btn app-btn-primary control-md">
+            开始复习
+          </AppLink>
+        </div>
       </header>
 
-      <section className="mt-4 app-card app-card-pad" aria-labelledby="overview-todos-heading">
+      <section
+        className="app-hero app-card app-card-pad mt-5"
+        aria-labelledby="overview-today-heading"
+      >
+        <div className="flex flex-wrap items-end justify-between gap-2">
+          <div>
+            <h2 id="overview-today-heading" className="app-subheading">
+              今日复习
+            </h2>
+            <p className="mt-1 text-meta app-subtle">
+              按每日配额推进；已复习、剩余与明日预计一眼可见。
+            </p>
+          </div>
+          <Badge tone="neutral">
+            每日上限 到期 {review.dueLimit} · 新卡 {review.newLimit}
+          </Badge>
+        </div>
+
+        <div className="app-stagger mt-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+          <StatCard
+            tile
+            featured
+            label="今日已复习"
+            value={review.reviewedTotal}
+            hint={`闪卡 ${review.reviewedFlashcards} · 题 ${review.reviewedQuestions} · 到期 ${review.reviewedDue} · 新卡 ${review.reviewedNew}`}
+          />
+          <StatCard
+            tile
+            label="今日还剩"
+            value={review.remainingTotal}
+            hint={`闪卡 ${review.remainingFlashcards} · 题 ${review.remainingQuestions}`}
+          />
+          <StatCard
+            tile
+            label="明日预计"
+            value={review.tomorrowTotal}
+            hint={`闪卡 ${review.tomorrowFlashcards} · 题 ${review.tomorrowQuestions}`}
+          />
+          <StatCard
+            tile
+            label="连续学习"
+            value={`${streak.current} 天`}
+            hint={streak.activeToday ? '今天已学习' : '今天还没学习'}
+          />
+          <StatCard
+            tile
+            label="今日状态"
+            value={review.limitReached ? '已达上限' : '可继续'}
+            hint={review.limitReached ? '今日队列暂停出题' : '按计划继续复习'}
+          />
+        </div>
+
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <AppLink href="/wrong-answers/practice" className="app-btn app-btn-primary control-md">
+            错题重练
+          </AppLink>
+          <AppLink href="/documents" className="app-btn app-btn-secondary control-md">
+            导入资料
+          </AppLink>
+          <span className="ml-auto text-meta app-subtle">
+            连续学习 {streak.current} 天 · 明日预计 {review.tomorrowTotal} 项
+          </span>
+        </div>
+      </section>
+
+      <div className="mt-5 grid gap-4 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.1fr)]">
+        <section
+          className="app-card app-card-pad app-reveal"
+          aria-labelledby="overview-todos-heading"
+        >
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <h2 id="overview-todos-heading" className="app-subheading-sm">
@@ -121,83 +213,30 @@ export default async function OverviewPage({
             })}
           </ul>
         )}
-      </section>
+        </section>
 
-      <section className="mt-4" aria-labelledby="overview-today-heading">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <h2 id="overview-today-heading" className="app-subheading">
-            今日复习
-          </h2>
-          <Badge tone="neutral">
-            每日上限 到期 {review.dueLimit} · 新卡 {review.newLimit}
-          </Badge>
-        </div>
-
-        <div className="app-stagger mt-4 grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-          <StatCard
-            label="今日已复习"
-            value={review.reviewedTotal}
-            hint={`闪卡 ${review.reviewedFlashcards} · 题 ${review.reviewedQuestions} · 到期 ${review.reviewedDue} · 新卡 ${review.reviewedNew}`}
-          />
-          <StatCard
-            label="今日还剩"
-            value={review.remainingTotal}
-            hint={`闪卡 ${review.remainingFlashcards} · 题 ${review.remainingQuestions}`}
-          />
-          <StatCard
-            label="明日预计"
-            value={review.tomorrowTotal}
-            hint={`闪卡 ${review.tomorrowFlashcards} · 题 ${review.tomorrowQuestions}`}
-          />
-          <StatCard
-            label="连续学习"
-            value={`${streak.current} 天`}
-            hint={streak.activeToday ? '今天已学习' : '今天还没学习'}
-          />
-          <StatCard
-            label="今日状态"
-            value={review.limitReached ? '已达上限' : '可继续'}
-            hint={review.limitReached ? '今日队列暂停出题' : '按计划继续复习'}
-          />
-        </div>
-
-        <div className="mt-4 flex flex-wrap gap-2">
-          <AppLink href="/review" className="app-btn app-btn-primary control-md">
-            开始复习
-          </AppLink>
-          <AppLink href="/wrong-answers/practice" className="app-btn app-btn-secondary control-md">
-            错题重练
-          </AppLink>
-          <AppLink href="/questions?tab=quiz" className="app-btn app-btn-secondary control-md">
-            去刷题
-          </AppLink>
-          <AppLink href="/documents" className="app-btn app-btn-secondary control-md">
-            导入资料
-          </AppLink>
-        </div>
-      </section>
-
-      <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-map-heading">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 id="overview-map-heading" className="app-subheading-sm">
-              学习地图下一步
-            </h2>
-            <p className="mt-1 text-meta app-subtle">
-              与学习地图页共用同一解锁口径；默认跟随地图页保存的显示模式，也可在此切换预览。
-            </p>
+        <section className="app-card app-card-pad app-reveal" aria-labelledby="overview-map-heading">
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 id="overview-map-heading" className="app-subheading-sm">
+                学习地图下一步
+              </h2>
+              <p className="mt-1 text-meta app-subtle">
+                与学习地图页共用同一解锁口径；默认跟随地图页保存的显示模式，也可在此切换预览。
+              </p>
+            </div>
+            <AppLink href="/map" className="app-btn app-btn-secondary control-md">
+              打开学习地图
+            </AppLink>
           </div>
-          <AppLink href="/map" className="app-btn app-btn-secondary control-md">
-            打开学习地图
-          </AppLink>
-        </div>
 
-        <div className="mt-3">
-          <MapNextSteps items={mapSteps} />
-        </div>
-      </section>
+          <div className="mt-3">
+            <MapNextSteps items={mapSteps} />
+          </div>
+        </section>
+      </div>
 
-      <section className="mt-6" aria-labelledby="overview-content-heading">
+      <section className="mt-6 app-reveal" aria-labelledby="overview-content-heading">
         <h2 id="overview-content-heading" className="app-subheading">
           内容资产
         </h2>
@@ -245,7 +284,7 @@ export default async function OverviewPage({
         </div>
       </section>
 
-      <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-tags-heading">
+      <section className="mt-6 app-card app-card-pad app-reveal" aria-labelledby="overview-tags-heading">
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <h2 id="overview-tags-heading" className="app-subheading-sm">
@@ -312,32 +351,87 @@ export default async function OverviewPage({
         </div>
       </section>
 
-      <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-trend-heading">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 id="overview-trend-heading" className="app-subheading-sm">
-              最近 7 天趋势
-            </h2>
-            <p className="mt-1 text-meta app-subtle">按作答记录与复习项的最后复习时间统计。</p>
+      <div className="app-reveal mt-6 grid gap-4 lg:grid-cols-2">
+        <section
+          className="app-card app-card-pad app-card-hover"
+          aria-labelledby="overview-trend-heading"
+        >
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 id="overview-trend-heading" className="app-subheading-sm">
+                最近 7 天趋势
+              </h2>
+              <p className="mt-1 text-meta app-subtle">按作答记录与复习项的最后复习时间统计。</p>
+            </div>
+            <div className="flex items-center gap-3 text-meta app-muted">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-3 rounded-sm bg-brand" aria-hidden />
+                作答
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-3 rounded-sm bg-accent" aria-hidden />
+                复习
+              </span>
+            </div>
           </div>
-          <div className="flex items-center gap-3 text-meta app-muted">
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-3 rounded-sm bg-brand" aria-hidden />
-              作答
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-3 rounded-sm bg-accent" aria-hidden />
-              复习
-            </span>
+
+          <div className="mt-4">
+            <TrendChart data={trend} />
           </div>
-        </div>
+        </section>
 
-        <div className="mt-4">
-          <TrendChart data={trend} />
-        </div>
-      </section>
+        <section
+          className="app-card app-card-pad app-card-hover"
+          aria-labelledby="overview-forecast-heading"
+        >
+          <div className="flex flex-wrap items-end justify-between gap-2">
+            <div>
+              <h2 id="overview-forecast-heading" className="app-subheading-sm">
+                未来 7 天到期预测
+              </h2>
+              <p className="mt-1 text-meta app-subtle">按到期日统计，已掌握的错题不计入。</p>
+            </div>
+            <div className="flex items-center gap-3 text-meta app-muted">
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-3 rounded-sm bg-accent" aria-hidden />
+                闪卡
+              </span>
+              <span className="inline-flex items-center gap-1">
+                <span className="h-2 w-3 rounded-sm bg-warning" aria-hidden />
+                题
+              </span>
+            </div>
+          </div>
 
-      <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-review-log-heading">
+          <ul className="mt-4 space-y-3">
+            {forecast.map((day) => (
+              <li key={day.date} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3">
+                <span className="text-meta app-muted">{day.label}</span>
+                <div className="h-2 overflow-hidden rounded-full bg-track">
+                  <div className="flex h-full">
+                    <div
+                      className="bg-accent"
+                      style={{ width: `${(day.flashcard / maxForecast) * 100}%` }}
+                    />
+                    <div
+                      className="bg-warning"
+                      style={{ width: `${(day.question / maxForecast) * 100}%` }}
+                    />
+                  </div>
+                </div>
+                <span className="text-meta app-subtle">
+                  {day.total} 项（闪卡 {day.flashcard} · 题 {day.question}）
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      </div>
+
+      <section
+        className="mt-6 app-card app-card-pad app-reveal"
+        aria-labelledby="overview-review-log-heading"
+      >
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <h2 id="overview-review-log-heading" className="app-subheading-sm">
@@ -437,51 +531,10 @@ export default async function OverviewPage({
         )}
       </section>
 
-      <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-forecast-heading">
-        <div className="flex flex-wrap items-end justify-between gap-2">
-          <div>
-            <h2 id="overview-forecast-heading" className="app-subheading-sm">
-              未来 7 天到期预测
-            </h2>
-            <p className="mt-1 text-meta app-subtle">按到期日统计，已掌握的错题不计入。</p>
-          </div>
-          <div className="flex items-center gap-3 text-meta app-muted">
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-3 rounded-sm bg-accent" aria-hidden />
-              闪卡
-            </span>
-            <span className="inline-flex items-center gap-1">
-              <span className="h-2 w-3 rounded-sm bg-warning" aria-hidden />
-              题
-            </span>
-          </div>
-        </div>
-
-        <ul className="mt-4 space-y-3">
-          {forecast.map((day) => (
-            <li key={day.date} className="grid grid-cols-[4.5rem_1fr_auto] items-center gap-3">
-              <span className="text-meta app-muted">{day.label}</span>
-              <div className="h-2 overflow-hidden rounded-full bg-track">
-                <div className="flex h-full">
-                  <div
-                    className="bg-accent"
-                    style={{ width: `${(day.flashcard / maxForecast) * 100}%` }}
-                  />
-                  <div
-                    className="bg-warning"
-                    style={{ width: `${(day.question / maxForecast) * 100}%` }}
-                  />
-                </div>
-              </div>
-              <span className="text-meta app-subtle">
-                {day.total} 项（闪卡 {day.flashcard} · 题 {day.question}）
-              </span>
-            </li>
-          ))}
-        </ul>
-      </section>
-
-      <section className="mt-6 app-card app-card-pad" aria-labelledby="overview-heatmap-heading">
+      <section
+        className="mt-6 app-card app-card-pad app-reveal"
+        aria-labelledby="overview-heatmap-heading"
+      >
         <div className="flex flex-wrap items-end justify-between gap-2">
           <div>
             <h2 id="overview-heatmap-heading" className="app-subheading-sm">
